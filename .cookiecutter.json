@@ -1,0 +1,30 @@
+{
+    "cookiecutter": {
+        "codeowner_github_usernames": "kingfetty",
+        "full_name": "Eric Fetty",
+        "email": "eric@kingfetty.com",
+        "github_org": "eric-fetty",
+        "app_name": "nautobot_aci_models",
+        "verbose_name": "Nautobot ACI Models",
+        "app_slug": "nautobot-aci-models",
+        "project_slug": "nautobot-app-aci-models",
+        "repo_url": "https://github.com/eric-fetty/nautobot-app-aci-models",
+        "base_url": "nautobot-aci-models",
+        "camel_name": "NautobotAciModels",
+        "project_short_description": "Nautobot ACI Models",
+        "model_class_name": "None",
+        "open_source_license": "Apache-2.0",
+        "docs_base_url": "https://docs.nautobot.com",
+        "docs_app_url": "https://docs.nautobot.com/projects/nautobot-aci-models/en/latest",
+        "__commercial": false,
+        "_extensions": [
+            "local_extensions.camel_case_to_kebab",
+            "local_extensions.camel_case_to_words",
+            "local_extensions.NautobotVersions"
+        ],
+        "_template": "https://github.com/nautobot/cookiecutter-nautobot-app",
+        "_output_dir": "/home/s011975/nb_apps",
+        "_repo_dir": "/home/s011975/.cookiecutters/cookiecutter-nautobot-app/nautobot-app",
+        "_checkout": null
+    }
+}

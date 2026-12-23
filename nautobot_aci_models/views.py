@@ -1,0 +1,310 @@
+"""Nautobot UI ViewSets and operational views (Overview, Settings, Wizard, Traces, Checklist, CSV)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import redirect, render
+from django.views import View
+from nautobot.apps.views import NautobotUIViewSet
+
+from nautobot_aci_models.api.serializers import SERIALIZERS_BY_MODEL
+from nautobot_aci_models.app_settings import (
+    get_all_settings,
+    get_pinned_plugins_config_keys,
+    get_setting,
+    set_setting,
+)
+from nautobot_aci_models.filters import FILTERSETS_BY_MODEL
+from nautobot_aci_models.forms import (
+    BULK_FORMS_BY_MODEL,
+    FILTER_FORMS_BY_MODEL,
+    FORMS_BY_MODEL,
+    AciSettingsForm,
+    NetworkSegmentWizardForm,
+)
+from nautobot_aci_models.models import (
+    Contract,
+    Fabric,
+    ReviewPlan,
+    Source,
+    StaticBinding,
+)
+from nautobot_aci_models.permissions import (
+    can_change_settings,
+    can_manage_source,
+    has_model_perm,
+    restrict_queryset,
+    user_can_access_root_and_object,
+)
+from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
+from nautobot_aci_models.services.csv_export import render_safe_csv
+from nautobot_aci_models.services.dashboard import get_dashboard_metrics
+from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissionError, commit_plan, preview_plan
+from nautobot_aci_models.services.reconciliation import purge_expired_data
+from nautobot_aci_models.services.schedules import sync_source_schedule
+from nautobot_aci_models.services.trace import trace_contract, trace_workload_path
+from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
+from nautobot_aci_models.tables import TABLES_BY_MODEL
+
+
+def _build_ui_viewset_for_spec(spec: ModelRouteSpec) -> type[NautobotUIViewSet]:
+    """Build a ``NautobotUIViewSet`` for ``spec.model``.
+
+    Args:
+        spec: ``ModelRouteSpec``.
+
+    Returns:
+        Concrete ``NautobotUIViewSet`` subclass.
+    """
+    model_cls = spec.model
+    attrs: dict[str, Any] = {
+        "__module__": __name__,
+        "__doc__": f"UI ViewSet for {model_cls._meta.verbose_name_plural}.",
+        "queryset": model_cls.objects.all(),
+        "filterset_class": FILTERSETS_BY_MODEL[model_cls],
+        "filterset_form_class": FILTER_FORMS_BY_MODEL[model_cls],
+        "form_class": FORMS_BY_MODEL[model_cls],
+        "bulk_update_form_class": BULK_FORMS_BY_MODEL[model_cls],
+        "serializer_class": SERIALIZERS_BY_MODEL[model_cls],
+        "table_class": TABLES_BY_MODEL[model_cls],
+        "lookup_field": "pk",
+    }
+    return type(f"{model_cls.__name__}UIViewSet", (NautobotUIViewSet,), attrs)
+
+
+UI_VIEWSETS_BY_MODEL: dict[type, type[NautobotUIViewSet]] = {}
+for _spec in MODEL_ROUTE_SPECS:
+    _uvs = _build_ui_viewset_for_spec(_spec)
+    UI_VIEWSETS_BY_MODEL[_spec.model] = _uvs
+    globals()[_uvs.__name__] = _uvs
+
+
+class OverviewDashboardView(LoginRequiredMixin, View):
+    """Zero-state onboarding and scoped ACI KPI overview dashboard."""
+
+    template_name = "nautobot_aci_models/overview.html"
+
+    def get(self, request: HttpRequest) -> HttpResponse:
+        """Render zero-state onboarding or scoped dashboard KPIs."""
+        page_size = get_setting("dashboard_page_size")
+        fabric_id = request.GET.get("fabric") or None
+        orchestrator_id = request.GET.get("orchestrator") or None
+        authority = request.GET.get("authority") or None
+        status_name = request.GET.get("status") or None
+
+        metrics = get_dashboard_metrics(
+            request.user,
+            fabric_id=fabric_id,
+            orchestrator_id=orchestrator_id,
+            authority=authority,
+            status_name=status_name,
+            page_size=page_size,
+        )
+        context = {
+            **metrics,
+            "can_create_fabric": has_model_perm(request.user, Fabric, "add"),
+            "can_manage_sources": has_model_perm(request.user, Source, "add"),
+            "selected_fabric": fabric_id or "",
+            "selected_authority": authority or "",
+            "selected_status": status_name or "",
+        }
+        return render(request, self.template_name, context)
+
+
+class SettingsView(LoginRequiredMixin, View):
+    """Constance runtime settings and operational schedule/cleanup controls.
+
+    GET is readable by all authenticated users in read-only mode when lacking change
+    permissions; POST is strictly gated behind superuser or explicit settings change
+    permission (HTTP 403 otherwise).
+    """
+
+    template_name = "nautobot_aci_models/settings.html"
+
+    def _build_context(self, request: HttpRequest, form: AciSettingsForm) -> dict[str, Any]:
+        can_edit = can_change_settings(request.user)
+        if not can_edit:
+            for field in form.fields.values():
+                field.disabled = True
+        sources = list(restrict_queryset(Source.objects.all(), request.user, "view"))
+        return {
+            "form": form,
+            "can_edit": can_edit,
+            "pinned_keys": get_pinned_plugins_config_keys(),
+            "sources": sources,
+        }
+
+    def get(self, request: HttpRequest) -> HttpResponse:
+        """Render settings page (read-only for viewers without settings change rights)."""
+        form = AciSettingsForm(initial=get_all_settings())
+        return render(request, self.template_name, self._build_context(request, form))
+
+    def post(self, request: HttpRequest) -> HttpResponse:
+        """Handle settings updates, retention cleanup, or source schedule changes."""
+        if not can_change_settings(request.user):
+            raise PermissionDenied("You do not have permission to modify ACI Models settings.")
+
+        action = request.POST.get("action", "save_settings")
+        if action == "retention_cleanup":
+            counts = purge_expired_data()
+            messages.success(request, f"Retention cleanup completed: {counts}")
+            return redirect("plugins:nautobot_aci_models:settings")
+
+        if action == "update_schedule":
+            source_id = request.POST.get("source_id")
+            preset = request.POST.get("schedule_preset", "disabled")
+            source = Source.objects.filter(pk=source_id).first()
+            if source is None or not can_manage_source(request.user, source):
+                raise PermissionDenied("You do not have permission to schedule this Source.")
+            source.schedule_preset = preset
+            source.validated_save()
+            sync_source_schedule(source, request.user)
+            messages.success(request, f"Updated schedule for '{source.name}' to '{preset}'.")
+            return redirect("plugins:nautobot_aci_models:settings")
+
+        form = AciSettingsForm(request.POST)
+        if form.is_valid():
+            for key, value in form.cleaned_data.items():
+                set_setting(key, value)
+            messages.success(request, "Saved Nautobot ACI Models runtime settings.")
+            return redirect("plugins:nautobot_aci_models:settings")
+        return render(request, self.template_name, self._build_context(request, form))
+
+
+class FirstRunWizardView(LoginRequiredMixin, View):
+    """Offline design wizard compiling ``network_segment`` recipe with preview & digest-gated commit."""
+
+    template_name = "nautobot_aci_models/wizard.html"
+
+    def get(self, request: HttpRequest) -> HttpResponse:
+        """Render the offline design & network-segment wizard."""
+        form = NetworkSegmentWizardForm()
+        return render(request, self.template_name, {"form": form, "plan": None, "findings": []})
+
+    def post(self, request: HttpRequest) -> HttpResponse:
+        """Preview or commit a compiled network-segment plan."""
+        action = request.POST.get("action", "preview")
+        if action == "commit":
+            plan_id = request.POST.get("plan_id")
+            digest = request.POST.get("digest", "")
+            plan = ReviewPlan.objects.filter(pk=plan_id).first()
+            if plan is None:
+                raise Http404("ReviewPlan not found.")
+            try:
+                committed = commit_plan(request.user, plan, digest=digest)
+                messages.success(request, f"Committed ReviewPlan {committed.pk}: {committed.commit_result}")
+                return redirect("plugins:nautobot_aci_models:overview")
+            except (PlanConflictError, PlanPermissionError) as exc:
+                messages.error(request, str(exc))
+                return redirect("plugins:nautobot_aci_models:wizard")
+
+        form = NetworkSegmentWizardForm(request.POST)
+        plan = None
+        findings = []
+        if form.is_valid():
+            cd = form.cleaned_data
+            gateways = [line.strip() for line in (cd.get("gateways") or "").splitlines() if line.strip()]
+            plan, findings = preview_plan(
+                request.user,
+                recipe="network_segment",
+                recipe_args={
+                    "fabric": cd["fabric"],
+                    "tenant": cd["tenant"],
+                    "context": cd["context"],
+                    "application": cd["application"],
+                    "segment": cd["segment"],
+                    "vid": cd["vid"],
+                    "domain": cd["domain"],
+                    "paths": [cd["path"]],
+                    "gateway_mode": cd["gateway_mode"],
+                    "gateways": gateways,
+                },
+            )
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "plan": plan, "findings": [f.to_dict() for f in findings]},
+        )
+
+
+class FabricChecklistView(LoginRequiredMixin, View):
+    """Core mapping checklist and live semantic validation findings for one Fabric."""
+
+    template_name = "nautobot_aci_models/fabric_checklist.html"
+
+    def get(self, request: HttpRequest, pk: Any) -> HttpResponse:
+        """Render core mapping checklist and validation results for a visible Fabric."""
+        fabric = restrict_queryset(Fabric.objects.filter(pk=pk), request.user, "view").first()
+        if fabric is None:
+            raise Http404("Fabric not found.")
+        checklist = build_core_mapping_checklist(fabric)
+        findings = [f.to_dict() for f in validate_fabric(fabric)]
+        return render(
+            request,
+            self.template_name,
+            {"fabric": fabric, "checklist": checklist, "findings": findings},
+        )
+
+
+class WorkloadTraceView(LoginRequiredMixin, View):
+    """Forward VLAN -> Path -> AAEP -> EPG -> BD -> VRF -> Subnet -> L3Out trace screen."""
+
+    template_name = "nautobot_aci_models/trace_workload.html"
+
+    def get(self, request: HttpRequest, pk: Any) -> HttpResponse:
+        """Render forward trace for an authorized StaticBinding."""
+        binding = (
+            StaticBinding.objects.filter(pk=pk)
+            .select_related("fabric", "epg__application__tenant", "epg__bridge_domain__context", "path", "domain")
+            .first()
+        )
+        if binding is None or not user_can_access_root_and_object(request.user, binding, "view"):
+            raise Http404("StaticBinding not found.")
+        trace = trace_workload_path(request.user, binding)
+        return render(request, self.template_name, {"binding": binding, "trace": trace})
+
+
+class ContractTraceView(LoginRequiredMixin, View):
+    """Reverse Contract -> Subjects -> ServiceGraph -> Providers/Consumers/Sites trace screen."""
+
+    template_name = "nautobot_aci_models/trace_contract.html"
+
+    def get(self, request: HttpRequest, pk: Any) -> HttpResponse:
+        """Render reverse trace for an authorized Contract."""
+        contract = Contract.objects.filter(pk=pk).select_related("fabric", "tenant").first()
+        if contract is None or not user_can_access_root_and_object(request.user, contract, "view"):
+            raise Http404("Contract not found.")
+        trace = trace_contract(request.user, contract)
+        return render(request, self.template_name, {"contract": contract, "trace": trace})
+
+
+class SafeCsvExportView(LoginRequiredMixin, View):
+    """Formula-injection-safe CSV export for any authorized app model list."""
+
+    def get(self, request: HttpRequest, model_slug: str) -> HttpResponse:
+        """Stream a scoped CSV export for ``model_slug``."""
+        spec = next((s for s in MODEL_ROUTE_SPECS if s.slug == model_slug), None)
+        if spec is None:
+            raise Http404("Unknown model export slug.")
+        qs = restrict_queryset(spec.model.objects.all(), request.user, "view")
+        if "fabric" in request.GET and hasattr(spec.model, "fabric"):
+            qs = qs.filter(fabric_id=request.GET["fabric"])
+        if "authority" in request.GET and hasattr(spec.model, "authority"):
+            qs = qs.filter(authority=request.GET["authority"])
+
+        fields = [
+            f.name
+            for f in spec.model._meta.concrete_fields
+            if f.name not in ("_custom_field_data", "canonical_key", "key_digest")
+        ]
+        rows = [[getattr(obj, f) for f in fields] for obj in qs[:5000]]
+        csv_body = render_safe_csv(fields, rows)
+        resp = HttpResponse(csv_body, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="aci-{model_slug}.csv"'
+        resp["Cache-Control"] = "private, no-store"
+        return resp

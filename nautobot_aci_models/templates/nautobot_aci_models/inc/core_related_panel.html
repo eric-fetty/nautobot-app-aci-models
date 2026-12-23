@@ -1,0 +1,16 @@
+<table class="table table-hover table-sm mb-0">
+    <thead>
+        <tr>
+            <th>ACI Type</th>
+            <th>Record</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in aci_rows %}
+            <tr>
+                <td>{{ row.kind }}</td>
+                <td><a href="{{ row.url }}">{{ row.name }}</a></td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>

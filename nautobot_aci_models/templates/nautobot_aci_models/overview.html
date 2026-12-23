@@ -1,0 +1,236 @@
+{% extends "base.html" %}
+
+{% block title %}Cisco ACI Overview{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h1 class="mb-0">Cisco ACI Overview</h1>
+            <div class="d-flex gap-2">
+                {% if can_create_fabric %}
+                    <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary">Create Fabric</a>
+                {% endif %}
+                <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary">Design Wizard</a>
+                <a href="{% url 'plugins:nautobot_aci_models:settings' %}" class="btn btn-outline-primary">Settings</a>
+            </div>
+        </div>
+
+        {% if is_zero_state %}
+            <div class="card mb-4">
+                <div class="card-header">
+                    <strong>Get Started with Nautobot ACI Models</strong>
+                </div>
+                <div class="card-body">
+                    <p class="mb-3">
+                        No ACI Fabrics or Multi-Site Orchestrators are visible yet. Start offline without a controller,
+                        import a validated <code>nautobot-aci/intent/v1</code> document, or connect a read-only APIC/NDO/ND source.
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-3">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <h2 class="h5">Create Fabric</h2>
+                                    <p class="small">Define a Fabric key, display name, and Pod 1 offline — no hardware or controller required.</p>
+                                    {% if can_create_fabric %}
+                                        <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary btn-sm">Create Fabric</a>
+                                    {% else %}
+                                        <span class="badge bg-warning">Requires Operator / Admin permission</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <h2 class="h5">Import Intent</h2>
+                                    <p class="small">Preview and commit a deterministic <code>intent-v1</code> document or network segment recipe.</p>
+                                    <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary btn-sm">Open Design Wizard</a>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <h2 class="h5">Connect Read-Only Controller</h2>
+                                    <p class="small">Bind an administrator-configured External Integration and Secrets Group for staged drift discovery.</p>
+                                    {% if can_manage_sources %}
+                                        <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-outline-primary btn-sm">Add Discovery Source</a>
+                                    {% else %}
+                                        <span class="badge bg-warning">Requires Administrator permission</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <h2 class="h5">Try the Synthetic Lab</h2>
+                                    <p class="small">Follow the offline synthetic tutorials using redistributable JSON fixtures (never seeds a live DB).</p>
+                                    <a href="{% url 'plugins:nautobot_aci_models:docs' %}" class="btn btn-outline-primary btn-sm">Read Synthetic Lab Guide</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        {% else %}
+            <form method="get" class="row g-2 mb-3">
+                <div class="col-md-3">
+                    <label for="id_authority" class="form-label">Authority</label>
+                    <select id="id_authority" name="authority" class="form-select form-select-sm">
+                        <option value="">All Authorities</option>
+                        <option value="local" {% if selected_authority == "local" %}selected{% endif %}>Local</option>
+                        <option value="discovered" {% if selected_authority == "discovered" %}selected{% endif %}>Discovered</option>
+                        <option value="orchestrated" {% if selected_authority == "orchestrated" %}selected{% endif %}>Orchestrated</option>
+                        <option value="system" {% if selected_authority == "system" %}selected{% endif %}>System</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label for="id_status" class="form-label">Status</label>
+                    <select id="id_status" name="status" class="form-select form-select-sm">
+                        <option value="">All Statuses</option>
+                        <option value="Planned" {% if selected_status == "Planned" %}selected{% endif %}>Planned</option>
+                        <option value="Active" {% if selected_status == "Active" %}selected{% endif %}>Active</option>
+                        <option value="Decommissioning" {% if selected_status == "Decommissioning" %}selected{% endif %}>Decommissioning</option>
+                    </select>
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
+                </div>
+            </form>
+
+            <div class="row g-3 mb-4">
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">Fabrics</div>
+                            <div class="h3 mb-1">{{ kpis.fabrics }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:fabric_list' %}" class="small">View All ({{ kpis.fabrics }})</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">Unmapped Nodes</div>
+                            <div class="h3 mb-1">{{ kpis.unmapped_nodes }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:fabricnode_list' %}" class="small">View All ({{ kpis.total_nodes }})</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">EPGs / Bindings</div>
+                            <div class="h3 mb-1">{{ kpis.epgs }} / {{ kpis.static_bindings }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:staticbinding_list' %}" class="small">View Bindings</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">Blocking Findings</div>
+                            <div class="h3 mb-1">{{ kpis.blocking_findings }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:finding_list' %}" class="small">View Findings</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">Stale Objects</div>
+                            <div class="h3 mb-1">{{ kpis.stale_objects }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:ownership_list' %}" class="small">View Ownership</a>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="text-muted small">Template Drift</div>
+                            <div class="h3 mb-1">{{ kpis.template_inconsistencies }}</div>
+                            <a href="{% url 'plugins:nautobot_aci_models:placement_list' %}" class="small">View Placements</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card mb-4">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <strong>ACI Fabrics</strong>
+                    <a href="{% url 'plugins:nautobot_aci_models:csv_export' model_slug='fabrics' %}" class="btn btn-outline-primary btn-sm">Export CSV</a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>Fabric Key</th>
+                                <th>Display Name</th>
+                                <th>APIC Release</th>
+                                <th>Cluster Kind</th>
+                                <th>Pods</th>
+                                <th>Nodes</th>
+                                <th>EPGs</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for fab in fabrics %}
+                                <tr>
+                                    <td><a href="{{ fab.get_absolute_url }}">{{ fab.key }}</a></td>
+                                    <td>{{ fab.display_name }}</td>
+                                    <td>{{ fab.raw_release|default:"Unverified" }}</td>
+                                    <td>{{ fab.get_cluster_kind_display }}</td>
+                                    <td>{{ fab.pod_count }}</td>
+                                    <td>{{ fab.node_count }}</td>
+                                    <td>{{ fab.epg_count }}</td>
+                                    <td>
+                                        <a href="{% url 'plugins:nautobot_aci_models:fabric_checklist' pk=fab.pk %}" class="btn btn-outline-primary btn-sm">Mapping Checklist</a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {% if recent_findings %}
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <strong>Open Findings</strong>
+                        <a href="{% url 'plugins:nautobot_aci_models:finding_list' %}" class="small">View All</a>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Severity</th>
+                                    <th>Code</th>
+                                    <th>Message</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for item in recent_findings %}
+                                    <tr>
+                                        <td>
+                                            {% if item.severity == "error" or item.severity == "blocking" %}
+                                                <span class="badge bg-danger">{{ item.severity|upper }}</span>
+                                            {% elif item.severity == "warning" %}
+                                                <span class="badge bg-warning">{{ item.severity|upper }}</span>
+                                            {% else %}
+                                                <span class="badge bg-info">{{ item.severity|upper }}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td><code>{{ item.code }}</code></td>
+                                        <td>{{ item.message }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% endif %}
+        {% endif %}
+    </div>
+{% endblock %}

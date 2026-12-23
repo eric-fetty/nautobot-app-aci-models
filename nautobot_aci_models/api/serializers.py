@@ -1,0 +1,144 @@
+"""DRF ModelSerializers and workflow serializers for nautobot_aci_models."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from nautobot.apps.api import NautobotModelSerializer
+from rest_framework import serializers
+
+from nautobot_aci_models.intent.canonical import (
+    CanonicalCodecError,
+    normalize_ip_address,
+    normalize_ip_interface,
+    normalize_mac_address,
+    normalize_strict_prefix,
+)
+from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
+
+_NORMALIZED_FIELD_FNS = {
+    "address_with_mask": normalize_ip_interface,
+    "local_ip": normalize_ip_interface,
+    "prefix": normalize_strict_prefix,
+    "neighbor_prefix": normalize_strict_prefix,
+    "cidr": normalize_strict_prefix,
+    "tep": normalize_ip_address,
+    "virtual_tep": normalize_ip_address,
+    "router_id": normalize_ip_address,
+    "peer_ip": normalize_ip_address,
+    "remote_address": normalize_ip_address,
+    "gateway": normalize_ip_address,
+    "mac": normalize_mac_address,
+}
+
+
+class AciBaseModelSerializer(NautobotModelSerializer):
+    """Base serializer normalizing constrained network fields before DRF max_length validation."""
+
+    def to_internal_value(self, data: Any) -> Any:
+        """Canonicalize IP, CIDR, and MAC strings prior to DRF field validation."""
+        if isinstance(data, dict):
+            mutable = dict(data)
+            for fname, norm_fn in _NORMALIZED_FIELD_FNS.items():
+                if fname in mutable and isinstance(mutable[fname], str) and mutable[fname].strip():
+                    try:
+                        mutable[fname] = norm_fn(mutable[fname])
+                    except CanonicalCodecError as exc:
+                        raise serializers.ValidationError({fname: str(exc)}) from exc
+            data = mutable
+        return super().to_internal_value(data)
+
+
+def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSerializer]:
+    """Build a ``NautobotModelSerializer`` explicitly excluding internal computed digest columns.
+
+    Args:
+        spec: ``ModelRouteSpec``.
+
+    Returns:
+        Concrete serializer subclass.
+    """
+    model_cls = spec.model
+    read_only_names = ["id", "created", "last_updated"]
+    for hidden in ("canonical_key", "key_digest", "path_key", "endpoint_a", "endpoint_b", "target_key", "scope_key", "kind"):
+        if hasattr(model_cls, hidden) and hidden in ("canonical_key", "key_digest", "path_key", "endpoint_a", "endpoint_b", "target_key", "scope_key"):
+            read_only_names.append(hidden)
+
+    meta_cls = type(
+        "Meta",
+        (),
+        {
+            "model": model_cls,
+            "fields": "__all__",
+            "read_only_fields": tuple(read_only_names),
+        },
+    )
+    return type(
+        f"{model_cls.__name__}Serializer",
+        (AciBaseModelSerializer,),
+        {
+            "__module__": __name__,
+            "__doc__": f"REST serializer for {model_cls._meta.verbose_name}.",
+            "Meta": meta_cls,
+        },
+    )
+
+
+SERIALIZERS_BY_MODEL: dict[type, type[AciBaseModelSerializer]] = {}
+for _spec in MODEL_ROUTE_SPECS:
+    _ser_cls = _build_serializer_for_spec(_spec)
+    SERIALIZERS_BY_MODEL[_spec.model] = _ser_cls
+    globals()[_ser_cls.__name__] = _ser_cls
+
+
+class PlanPreviewRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST plans/preview/``."""
+
+    document = serializers.JSONField(required=False, allow_null=True)
+    recipe = serializers.CharField(required=False, allow_blank=True, default="")
+    recipe_args = serializers.JSONField(required=False, default=dict)
+    base_revision = serializers.CharField(required=False, allow_blank=True, default="")
+    request_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class PlanCommitRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST plans/{id}/commit/``."""
+
+    digest = serializers.CharField(max_length=64)
+    request_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ExportRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST exports/``."""
+
+    root = serializers.ListField(child=serializers.CharField(), min_length=2, max_length=2)
+    scoped_keys = serializers.ListField(required=False, allow_null=True)
+    format = serializers.ChoiceField(
+        choices=("intent-v1", "apic-plan-v1", "ndo-plan-v1", "nd-plan-v1"),
+        default="intent-v1",
+    )
+    adapter_profile = serializers.CharField(required=False, allow_blank=True, default="")
+    request_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class SourceTestRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST sources/{id}/test/``."""
+
+    request_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class SourceCollectRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST sources/{id}/collect/``."""
+
+    datasets = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+    scope_key = serializers.CharField(required=False, default="all", max_length=255)
+    request_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class AdoptionPreviewRequestSerializer(serializers.Serializer):
+    """Input serializer for ``POST runs/{id}/adoption-preview/``."""
+
+    record_keys = serializers.ListField(required=False, default=list)
+    fields = serializers.ListField(child=serializers.CharField(), required=False, default=list)
+    mode = serializers.ChoiceField(choices=("track", "adopt"), default="track")
+    request_id = serializers.UUIDField(required=False, allow_null=True)

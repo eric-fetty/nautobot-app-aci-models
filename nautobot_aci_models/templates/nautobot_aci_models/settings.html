@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block title %}Nautobot ACI Models Settings{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h1 class="mb-0">Nautobot ACI Models Settings</h1>
+            <a href="{% url 'plugins:nautobot_aci_models:overview' %}" class="btn btn-outline-primary">Back to Overview</a>
+        </div>
+
+        {% if not can_edit %}
+            <div class="alert alert-info" role="alert">
+                Read-only mode: you can inspect runtime settings, but modifying global ACI Models settings requires superuser or explicit source-administration permissions.
+            </div>
+        {% endif %}
+
+        {% if pinned_keys %}
+            <div class="alert alert-warning" role="alert">
+                The following setting keys are currently pinned in <code>PLUGINS_CONFIG</code> and take precedence over Constance:
+                <code>{{ pinned_keys|join:", " }}</code>.
+            </div>
+        {% endif %}
+
+        <div class="card mb-4">
+            <div class="card-header"><strong>Runtime Configuration (Constance)</strong></div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="save_settings">
+                    {% for field in form %}
+                        <div class="mb-3">
+                            <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
+                            {{ field }}
+                            {% if field.help_text %}
+                                <div class="form-text">{{ field.help_text }}</div>
+                            {% endif %}
+                            {% if field.errors %}
+                                <div class="text-danger small">{{ field.errors }}</div>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                    {% if can_edit %}
+                        <button type="submit" class="btn btn-primary">Save Settings</button>
+                    {% endif %}
+                </form>
+            </div>
+        </div>
+
+        {% if can_edit %}
+            <div class="card mb-4">
+                <div class="card-header"><strong>Operational Maintenance</strong></div>
+                <div class="card-body">
+                    <form method="post" class="d-inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="retention_cleanup">
+                        <button type="submit" class="btn btn-outline-primary">Run Retention Cleanup Now</button>
+                    </form>
+                </div>
+            </div>
+        {% endif %}
+
+        {% if sources %}
+            <div class="card">
+                <div class="card-header"><strong>Discovery Source Collection Schedules</strong></div>
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0">
+                        <thead>
+                            <tr>
+                                <th>Source</th>
+                                <th>Profile</th>
+                                <th>Schedule</th>
+                                <th>Last Success (UTC)</th>
+                                {% if can_edit %}
+                                    <th>Update Schedule</th>
+                                {% endif %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for src in sources %}
+                                <tr>
+                                    <td><a href="{{ src.get_absolute_url }}">{{ src.name }}</a></td>
+                                    <td>{{ src.adapter_profile }}</td>
+                                    <td>{{ src.get_schedule_preset_display }}</td>
+                                    <td>{{ src.last_success_at|default:"Never" }}</td>
+                                    {% if can_edit %}
+                                        <td>
+                                            <form method="post" class="d-flex gap-2">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="action" value="update_schedule">
+                                                <input type="hidden" name="source_id" value="{{ src.pk }}">
+                                                <select name="schedule_preset" class="form-select form-select-sm">
+                                                    <option value="disabled" {% if src.schedule_preset == "disabled" %}selected{% endif %}>Disabled</option>
+                                                    <option value="hourly" {% if src.schedule_preset == "hourly" %}selected{% endif %}>Hourly</option>
+                                                    <option value="daily" {% if src.schedule_preset == "daily" %}selected{% endif %}>Daily</option>
+                                                    <option value="weekly" {% if src.schedule_preset == "weekly" %}selected{% endif %}>Weekly</option>
+                                                </select>
+                                                <button type="submit" class="btn btn-outline-primary btn-sm">Apply</button>
+                                            </form>
+                                        </td>
+                                    {% endif %}
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

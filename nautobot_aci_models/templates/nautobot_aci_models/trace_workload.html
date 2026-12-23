@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Workload Path Trace — VLAN {{ trace.vlan }}{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h1 class="mb-0">Workload Trace: VLAN {{ trace.vlan }} on <code>{{ trace.path }}</code></h1>
+            <a href="{{ binding.get_absolute_url }}" class="btn btn-outline-primary">Back to Static Binding</a>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><strong>End-to-End Forwarding &amp; Policy Relationship Chain</strong></div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    <dt class="col-sm-3">Fabric</dt>
+                    <dd class="col-sm-9"><code>{{ trace.fabric }}</code></dd>
+                    <dt class="col-sm-3">Access Path</dt>
+                    <dd class="col-sm-9"><code>{{ trace.path }}</code> (VLAN {{ trace.vlan }}, mode: {{ trace.mode }})</dd>
+                    <dt class="col-sm-3">Resolving Domain</dt>
+                    <dd class="col-sm-9">{{ trace.domain.name }} ({{ trace.domain.kind }}) / VLAN Pool: {{ trace.domain.vlan_pool|default:"None" }}</dd>
+                    <dt class="col-sm-3">EPG</dt>
+                    <dd class="col-sm-9">{{ trace.epg.tenant }} / {{ trace.epg.application }} / <strong>{{ trace.epg.name }}</strong></dd>
+                    <dt class="col-sm-3">Bridge Domain (BD)</dt>
+                    <dd class="col-sm-9">{{ trace.bridge_domain.name }} (Unicast Routing: {{ trace.bridge_domain.unicast_routing }})</dd>
+                    <dt class="col-sm-3">VRF (Context)</dt>
+                    <dd class="col-sm-9">{{ trace.context.name }} (Enforcement: {{ trace.context.enforcement }})</dd>
+                    <dt class="col-sm-3">Gateway Subnets</dt>
+                    <dd class="col-sm-9">
+                        {% for sub in trace.subnets %}
+                            <code>{{ sub.address }}</code>
+                        {% empty %}
+                            None (L2-Only)
+                        {% endfor %}
+                    </dd>
+                    <dt class="col-sm-3">Associated L3Outs</dt>
+                    <dd class="col-sm-9">{{ trace.l3outs|join:", "|default:"None" }}</dd>
+                </dl>
+                <p class="small text-muted mt-3 mb-0">{{ trace.note }}</p>
+            </div>
+        </div>
+    </div>
+{% endblock %}

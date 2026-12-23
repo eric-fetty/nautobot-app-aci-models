@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}Core Mapping Checklist — {{ fabric.display_name }}{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h1 class="mb-0">Core Mapping Checklist: {{ fabric.display_name }} (<code>{{ fabric.key }}</code>)</h1>
+            <a href="{{ fabric.get_absolute_url }}" class="btn btn-outline-primary">Back to Fabric</a>
+        </div>
+
+        <div class="card mb-4">
+            <div class="card-header"><strong>Optional Nautobot Core Inventory Links</strong></div>
+            <div class="table-responsive">
+                <table class="table table-sm mb-0">
+                    <thead>
+                        <tr>
+                            <th>Step</th>
+                            <th>Core Area</th>
+                            <th>Status</th>
+                            <th>Outstanding</th>
+                            <th>Guidance</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in checklist %}
+                            <tr>
+                                <td>{{ item.step }}</td>
+                                <td>{{ item.area }}</td>
+                                <td>
+                                    {% if item.mapped %}
+                                        <span class="badge bg-success">Mapped</span>
+                                    {% else %}
+                                        <span class="badge bg-warning">Unmapped Draft</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ item.outstanding }}</td>
+                                <td>{{ item.hint }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><strong>Live Semantic Validation Findings ({{ findings|length }})</strong></div>
+            {% if findings %}
+                <ul class="list-group list-group-flush">
+                    {% for f in findings %}
+                        <li class="list-group-item">
+                            <span class="badge bg-warning">{{ f.severity|upper }}</span>
+                            <code>{{ f.code }}</code> — {{ f.message }}
+                            <div class="small text-muted">{{ f.remediation }}</div>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <div class="card-body text-muted">No blocking or advisory findings detected for this Fabric.</div>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Contract Reverse Trace — {{ contract.name }}{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h1 class="mb-0">Contract Reverse Trace: {{ contract.name }}</h1>
+            <a href="{{ contract.get_absolute_url }}" class="btn btn-outline-primary">Back to Contract</a>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><strong>Affected Endpoints, Service Graphs, and Sites</strong></div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    <dt class="col-sm-3">Contract Kind / Scope</dt>
+                    <dd class="col-sm-9">{{ trace.kind }} / {{ trace.scope }}</dd>
+                    <dt class="col-sm-3">Providers</dt>
+                    <dd class="col-sm-9">{{ trace.providers|join:", "|default:"None" }}</dd>
+                    <dt class="col-sm-3">Consumers</dt>
+                    <dd class="col-sm-9">{{ trace.consumers|join:", "|default:"None" }}</dd>
+                    <dt class="col-sm-3">Inherited EPGs</dt>
+                    <dd class="col-sm-9">{{ trace.inherited_targets|join:", "|default:"None" }}</dd>
+                    <dt class="col-sm-3">Affected Sites</dt>
+                    <dd class="col-sm-9">{{ trace.affected_sites|join:", " }}</dd>
+                    <dt class="col-sm-3">Policy Verdict</dt>
+                    <dd class="col-sm-9"><span class="badge bg-info">{{ trace.policy_verdict }}</span></dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+{% endblock %}
