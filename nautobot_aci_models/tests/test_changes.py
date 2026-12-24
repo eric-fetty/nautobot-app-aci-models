@@ -64,6 +64,7 @@ from nautobot_aci_models.services.planner import (
     draft_change,
     save_design,
 )
+from nautobot_aci_models.services.retire import draft_retirement, plan_retirement
 from nautobot_aci_models.services.reversal import set_control
 from nautobot_aci_models.services.schedules import job_arguments
 from nautobot_aci_models.services.ticket import render_ticket
@@ -358,7 +359,24 @@ class DeployTests(ChangeTestCase):
         self.assertIn("permission to deploy", deployer.deploy_obstacle(user, change))
         permission.constraints = {"fabric__key": "east"}
         permission.save()
-        self.assertEqual(deployer.deploy_obstacle(User.objects.get(pk=user.pk), change), "")
+        self.assertIn("permission to add", deployer.deploy_obstacle(User.objects.get(pk=user.pk), change))
+
+    def test_operators_can_undo_what_they_deployed_but_not_delete_other_records(self) -> None:
+        user = User.objects.create_user(username="aci_operator", password="pass")
+        for name in ("ACI Models - Operator (Read/Write)", "ACI Models - Deployer"):
+            ObjectPermission.objects.get(name=name).users.add(user)
+        change = self.draft(user)
+        prepare_change(change, transport=self.apic)
+        change = deploy_change(user, change, digest=change.deploy_digest, transport=self.apic)
+        self.assertEqual(change.status, "deployed", change.result)
+        undo = draft_undo(user, change)
+        prepare_change(undo, transport=self.apic)
+        undo = deploy_change(user, undo, digest=undo.deploy_digest, transport=self.apic)
+        self.assertEqual((undo.status, undo.result.get("nautobot_error")), ("deployed", None))
+        self.assertFalse(EndpointGroup.objects.filter(name="epg-db").exists())
+
+        retirement = draft_retirement(user, plan_retirement(user, self.app))
+        self.assertIn("permission to delete", deployer.deploy_obstacle(user, retirement))
 
 
 class ApprovalTests(ChangeTestCase):
@@ -534,7 +552,7 @@ class ImpactAndPageTests(ChangeTestCase):
     def test_impact_counts_everything_but_names_only_visible_records(self) -> None:
         impact = impact_of_record(self.admin, self.bd)
         self.assertEqual((impact.epg_total, impact.port_total, impact.hidden_epgs), (1, 1, 0))
-        self.assertEqual(impact.headline, "Affects 1 EPG and 1 port.")
+        self.assertEqual(impact.headline, "Used by 1 EPG and 1 port.")
         stranger = User.objects.create_user(username="aci_stranger", password="pass")
         impact = impact_of_record(stranger, self.bd)
         self.assertEqual((impact.epgs, impact.ports, impact.hidden_epgs), ([], [], 1))

@@ -56,6 +56,7 @@ from nautobot_aci_models.services.planner import (
     check_unaltered,
     close_drift,
     compute_base_revision,
+    removal_action,
     store_change,
 )
 from nautobot_aci_models.services.reconciliation import adopt_or_track_object
@@ -128,6 +129,10 @@ def deploy_obstacle(user: Any, change: Change) -> str:
         return (
             "You don't have permission to deploy changes. Ask an administrator for the ACI Models Deployer permission."
         )
+    try:
+        check_permissions(user, change)
+    except ChangePermissionError as exc:
+        return str(exc)
     return ""
 
 
@@ -391,7 +396,6 @@ def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
     obstacle = deploy_obstacle(user, change)
     if obstacle:
         raise ChangePermissionError(obstacle)
-    check_permissions(user, change)
     with transaction.atomic():
         # Locking the fabric makes deployments to it take turns.
         Fabric.objects.select_for_update().get(pk=change.fabric_id)
@@ -558,7 +562,12 @@ def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict
 
     with transaction.atomic():
         return apply_operations(
-            user, operations, root_obj=change.fabric, authority_for=_authority_for, after_write=_after_write
+            user,
+            operations,
+            root_obj=change.fabric,
+            authority_for=_authority_for,
+            after_write=_after_write,
+            removal=removal_action(change),
         )
 
 

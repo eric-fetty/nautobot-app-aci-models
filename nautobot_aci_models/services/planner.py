@@ -642,7 +642,7 @@ def apply_record_operation(
         existing = _lookup_existing_by_key(key)
     action = "add" if existing is None else "change"
     if existing is not None and not user_can_access_object(user, existing, "change"):
-        raise ChangePermissionError(f"User no longer holds 'change' permission for {rtype} {key}.")
+        raise ChangePermissionError(f"You don't have permission to change {record_label(key)}.")
     obj = existing if existing is not None else model_cls(authority=authority)
 
     # Populate key fields from structured key tuple
@@ -957,6 +957,7 @@ def apply_operations(
     root_obj: Fabric | Orchestrator | None,
     authority_for: Callable[[dict[str, Any]], str],
     after_write: Callable[[dict[str, Any], Any], None] | None = None,
+    removal: str = "delete",
 ) -> dict[str, int]:
     """Write record operations to Nautobot. The caller provides the transaction.
 
@@ -966,6 +967,7 @@ def apply_operations(
         root_obj: Existing fabric or orchestrator, or ``None`` when the operations create it.
         authority_for: Returns the authority for a record that an operation creates.
         after_write: Called with each operation and the record it created or updated.
+        removal: Permission needed to delete a record; see :func:`removal_action`.
 
     Returns:
         Number of records created, updated, deleted and left alone.
@@ -987,17 +989,17 @@ def apply_operations(
     # Children were listed after their parents, so removing in reverse order never leaves an orphan.
     for op in reversed(operations):
         if op["op"] == "delete":
-            counts["deleted"] += _delete_record(user, op["before"]["key"])
+            counts["deleted"] += _delete_record(user, op["before"]["key"], removal)
     return counts
 
 
-def _delete_record(user: Any, key: list[Any]) -> int:
+def _delete_record(user: Any, key: list[Any], action: str) -> int:
     """Delete one record and the tracking data that belongs to it."""
     obj = _lookup_existing_by_key(key)
     if obj is None:
         return 0
-    if not user_can_access_object(user, obj, "delete"):
-        raise ChangePermissionError(f"User does not hold 'delete' permission for {record_label(key)}.")
+    if not user_can_access_object(user, obj, action):
+        raise ChangePermissionError(f"You don't have permission to delete {record_label(key)}.")
     Ownership.objects.filter(model_label=obj.intent_type, object_uuid=obj.pk).delete()
     obj.allow_managed_write = True
     try:
@@ -1015,16 +1017,40 @@ def check_permissions(user: Any, change: Change) -> None:
         user: User saving or deploying the change.
         change: Reviewed change.
     """
-    actions = {"create": "add", "delete": "delete"}
-    for rtype, action in {
-        (op["target"], actions.get(op["op"], "change")) for op in change.operations if op["op"] != "noop"
-    }:
-        if not has_model_perm(user, INTENT_MODEL_REGISTRY[rtype], action):
-            raise ChangePermissionError(f"User no longer holds '{action}' permission for {rtype}.")
-    if change.fabric_id and not user_can_access_object(user, change.fabric, "view"):
-        raise ChangePermissionError("User no longer has access to the target Fabric.")
-    if change.orchestrator_id and not user_can_access_object(user, change.orchestrator, "view"):
-        raise ChangePermissionError("User no longer has access to the target Orchestrator.")
+    actions = {"create": "add", "delete": removal_action(change)}
+    keys_by_action: dict[str, list[list[Any]]] = {}
+    for op in change.operations:
+        if op["op"] != "noop":
+            keys_by_action.setdefault(actions.get(op["op"], "change"), []).append(op["key"])
+    for action, keys in keys_by_action.items():
+        for rtype in {key[0] for key in keys}:
+            model = INTENT_MODEL_REGISTRY[rtype]
+            if not has_model_perm(user, model, action):
+                raise ChangePermissionError(f"You don't have permission to {action} {model._meta.verbose_name_plural}.")
+        # Find out now, not after the fabric was changed. Records that don't exist yet have nothing to check.
+        records = _load_by_keys(keys)
+        permitted = _permitted_pks(user, records.values(), action)
+        for record in records.values():
+            if record.pk not in permitted:
+                label = record_label(record.get_intent_key())
+                raise ChangePermissionError(f"You don't have permission to {action} {label}.")
+    for root in (change.fabric, change.orchestrator):
+        if root is not None and not user_can_access_object(user, root, "view"):
+            raise ChangePermissionError(f"You don't have permission to see {root}.")
+
+
+def removal_action(change: Change) -> str:
+    """Return the permission needed to delete the records of a change.
+
+    Whoever could add records can also take them back, so an undo doesn't need the delete permission.
+
+    Args:
+        change: Change that deletes records.
+
+    Returns:
+        Permission action.
+    """
+    return "add" if change.undoes_id else "delete"
 
 
 def check_unaltered(change: Change) -> None:
