@@ -126,6 +126,7 @@ nav:
           - Data Model and Invariants: "dev/aci-model.md"
           - Automation and Reconciliation: "dev/aci-automation.md"
           - Acceptance and Research: "dev/aci-acceptance.md"
+          - APIC Field Coverage Plan: "dev/apic-coverage-plan.md"
       - Release Checklist: "dev/release_checklist.md"
       - Code Reference:
           - "dev/code_reference/index.md"

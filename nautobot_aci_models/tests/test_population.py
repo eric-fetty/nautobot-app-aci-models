@@ -186,11 +186,12 @@ class RecordBuilderTests(PlainTestCase):
         objects = snapshot()
         objects["ports"] = []
         by_type, record_set = build(objects)
-        self.assertNotIn("StaticBinding", by_type)
+        self.assertIsNone(by_type["AccessPath"][0].refs["protection_group"])
+        self.assertEqual(by_type["StaticBinding"][0].key[2][2], VPC_PATH)
         self.assertIn("leaves 101 and 102", record_set.findings[0].message)
 
         by_type, record_set = build(objects, known_vpc_pairs={(101, 102): 10})
-        self.assertEqual(by_type["StaticBinding"][0].key[2][2], VPC_PATH)
+        self.assertEqual(by_type["AccessPath"][0].refs["protection_group"], ["ProtectionGroup", FABRIC, 10])
         self.assertEqual(record_set.findings, [])
 
     def test_contract_variants_and_security_groups(self) -> None:
@@ -309,18 +310,24 @@ class PopulationTests(PopulationTestCase):
     def test_missing_vrf_is_one_finding_that_closes_when_fixed(self) -> None:
         good = self.objects["tenant"][3]
         self.objects["tenant"][3] = mo("fvRsCtx", "uni/tn-shop/BD-web/rsctx", tnFvCtxName="gone", tDn="")
-        result = self.populate()
-        self.assertFalse(BridgeDomain.objects.exists() or EndpointGroup.objects.exists())
-        self.assertTrue(AciTenant.objects.exists())
-        finding = Finding.objects.get(code="NOT_IMPORTED")
+        self.populate()
+        self.assertIsNone(BridgeDomain.objects.get().context)
+        self.assertTrue(EndpointGroup.objects.exists() and StaticBinding.objects.exists())
+        finding = Finding.objects.get(code="INCOMPLETE_ON_CONTROLLER")
         self.assertIn("VRF 'gone' does not exist on the controller", finding.message)
-        self.assertIn(f"{result.totals()['skipped'] - 1} record(s) that depend on them", finding.message)
 
         self.objects["tenant"][3] = good
         self.populate()
         finding.refresh_from_db()
         self.assertTrue(finding.resolved)
-        self.assertTrue(StaticBinding.objects.exists())
+        self.assertEqual(BridgeDomain.objects.get().context.name, "prod")
+
+    def test_a_missing_application_profile_is_one_finding_for_all_that_depend_on_it(self) -> None:
+        self.objects["tenant"] = [e for e in self.objects["tenant"] if "fvAp" not in e]
+        result = self.populate()
+        self.assertFalse(EndpointGroup.objects.exists())
+        finding = Finding.objects.get(code="NOT_IMPORTED")
+        self.assertIn(f"{result.totals()['skipped'] - 1} record(s) that depend on them", finding.message)
 
     def test_removed_objects_go_stale_and_are_not_deleted(self) -> None:
         self.populate()

@@ -6,6 +6,7 @@ If your fabric already exists, you do not have to type it in. The app can read a
 - **It previews first.** The job starts in dry-run mode and tells you what it would create.
 - **It leaves your work alone.** Records you made yourself are never changed. Differences are reported instead.
 - **It never deletes.** Objects that disappear from the APIC are marked stale.
+- **It leaves your inventory alone.** Devices, interfaces, and addresses are untouched, unless you [ask for them](#fill-in-nautobots-own-inventory).
 
 This works for APIC. The app can also read NDO and Nexus Dashboard, but it only lists what it found. It cannot compare their settings or populate from them.
 
@@ -64,7 +65,7 @@ Both are off until an administrator turns them on.
 
 A discovery source connects one fabric to one APIC cluster.
 
-1. If the fabric is not in Nautobot yet, add it under **Cisco ACI > Fabrics**. It needs only a key, a display name, and a cluster kind. Leave it empty: the job fills in the rest.
+1. If the fabric is not in Nautobot yet, add it under **Cisco ACI > Fabrics**. It needs only a key, a display name, and a cluster kind. Leave the rest blank: the job fills in the release, fabric ID, infrastructure VLAN, and AS number. It never changes a value that you entered.
 2. Go to **Cisco ACI > Discovery Sources** and add a source:
 
     | Field | Value |
@@ -122,9 +123,12 @@ A real fabric often contains leftovers and mistakes. When a record cannot be cre
 
 | Finding | Meaning | What to do |
 | --- | --- | --- |
-| `NOT_IMPORTED` | The object refers to something that does not exist, such as a deleted VRF, or breaks a rule, such as two untagged EPGs on one port | Correct it in APIC, then populate again |
-| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair, but APIC has no vPC protection group for those two leaves | Create the group in APIC. If you cannot, add it under **Cisco ACI > vPC Protection Groups** with an unused group ID, then populate again |
+| `NOT_IMPORTED` | The object refers to something that does not exist, such as a deleted domain, breaks a rule, or needs a permission you don't have | Correct it in APIC, then populate again |
+| `INCOMPLETE_ON_CONTROLLER` | The object was imported, but the APIC itself lacks something. Examples are a bridge domain whose VRF was deleted, and two untagged EPGs on one port | Correct it in APIC. It normally has a fault there too |
+| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair, but APIC has no vPC protection group for those two leaves. The ports were imported, and show both leaves | Create the group in APIC. If you cannot, add it under **Cisco ACI > vPC Protection Groups** with an unused group ID, then populate again |
 | `UNREGISTERED_NODE` | Configuration names a switch that has not joined the fabric. A placeholder named `node-<ID>` was created so its bindings are not lost | Nothing, if the switch is planned. Its real name and serial number replace the placeholder after it joins |
+| `UNSUPPORTED_CLASS` | This APIC release does not have some of the data that the app can read | Nothing |
+| `CORE_NOT_LINKED` | A device, address, or VLAN could not be linked or created. See [Fill in Nautobot's own inventory](#fill-in-nautobots-own-inventory) | The message says what is missing |
 
 Findings close by themselves when a later run no longer sees the problem.
 
@@ -145,7 +149,48 @@ What happens to each record depends on who owns it:
 | **Local**, where Nautobot is in charge | Not changed. Listed on [What Changed](what_changed.md#choose-who-is-in-charge) as a difference | Nothing |
 | **Orchestrated**, or from another source | Not changed. Reported as a conflict | Nothing |
 
+When somebody removes a setting on the APIC, such as the AAEP of a policy group, it also becomes blank in Nautobot.
+
 To compare without updating anything, use **Compare Only**. Leave **Populate After Collection** off, because the comparison job honors it.
+
+## Fill in Nautobot's own inventory
+
+By default, population creates ACI records only. It can also connect them to Nautobot's devices, interfaces, IP addresses, prefixes, VLANs, and cables. Edit the discovery source and choose **Nautobot Inventory**:
+
+| Setting | What happens |
+| --- | --- |
+| **Off** | Nothing. This is the default |
+| **Link existing objects** | ACI records are linked to objects that already exist. Those objects are not changed |
+| **Link, create and fill in blanks** | Missing objects are also created, and blank fields are filled in |
+
+In both modes, the app never overwrites a value, never deletes, and never guesses:
+
+| Object | How it is matched | What creating it needs |
+| --- | --- | --- |
+| Device | Serial number. Never by name | A role for that kind of node, a location, and a device type with exactly that model name or part number |
+| Interface, port channel | Device and name. `Ethernet1/7` and `eth1/7` are the same | The device. Interfaces get the type **Other**, because APIC reports only the speed in use |
+| Software version | Release and platform | A platform on the device |
+| Prefix, IP address | Exact address and mask in the namespace | An **IPAM Namespace** on the source |
+| VLAN group | Named after the fabric and pool, such as `east-servers` | Nothing |
+| VLAN | Group and VLAN ID | Nothing. Only VLANs that ports use are created |
+| Cable | Both ends are known interfaces | Neither end has a cable yet |
+| VRF, tenant | Only when [you map them](#map-vrfs-and-tenants) | Never created |
+| Line cards, power supplies, fans, optics | Device and name | **Include Hardware Components** on the source |
+
+Before you choose the third setting, run the job with **Dry Run** selected. The log lists what would be created, and why anything would be left out.
+
+Everything also needs *your* permission on the Nautobot objects. If another discovery tool manages an object, its fields are not filled in.
+
+### Map VRFs and tenants
+
+A VRF called `prod` in ACI is not always the VRF called `prod` in IPAM, so you have to say which is which. Go to **Cisco ACI > Core Aliases** and add one for each:
+
+| Core Model Label | Portable Alias | Local Core Object UUID |
+| --- | --- | --- |
+| `ipam.vrf` | ACI tenant and VRF, such as `shop/prod` | The VRF's UUID |
+| `tenancy.tenant` | ACI tenant, such as `shop` | The tenant's UUID |
+
+Addresses in a mapped VRF go to that VRF's namespace. The others go to the source's namespace. A namespace can hold each network only once, so if two VRFs use the same network, map at least one of them.
 
 ## Take over a discovered record
 
@@ -160,16 +205,20 @@ You do not need either one to build on a record. Changes can add networks to dis
 
 | Area | Imported |
 | --- | --- |
-| Fabric | Pods, APIC members, leaf and spine switches, links between switches, explicit vPC protection groups |
-| Ports | Access paths for ports, port channels, vPCs, and FEX ports. Members of bundles that are up |
-| Access policy | VLAN pools and blocks, domains, AAEPs, interface policies, policy groups, switch and interface profiles, selectors, port blocks |
-| Tenants | Tenants, VRFs, bridge domains, subnets, application profiles, EPGs, EPG domains, static bindings |
-| Policy | Filters, contracts, subjects, taboo and out-of-band contracts, contract interfaces, provided and consumed contracts including vzAny, ESGs with EPG, IP, and tag selectors |
-| External | L2Outs, L3Outs, external EPGs and subnets, node and interface profiles, routed interfaces, addresses, BGP peers, static routes |
+| Fabric | Release, fabric ID, infrastructure VLAN, and AS number. Pods, APIC members, leaf and spine switches with their model and release, links between switches, vPC protection groups, TEP pools |
+| Ports | Access paths for ports, port channels, vPCs, and FEX ports. Members of bundles that are up. Ports that are configured or shut down directly |
+| Access policy | VLAN pools and blocks, domains, AAEPs and the EPGs bound to them, interface policies, policy groups (also spine and breakout), switch and interface profiles, selectors, port blocks |
+| Tenants | Tenants, VRFs with route targets, bridge domains, subnets, application profiles, EPGs, EPG domains, static bindings, DHCP relay policies |
+| Policy | Filters, contracts, subjects, taboo and out-of-band contracts, contract interfaces, provided, consumed, intra-EPG, and inherited contracts including vzAny, ESGs with EPG, IP, and tag selectors |
+| External | L2Outs, L3Outs, external EPGs and subnets, node and interface profiles, routed interfaces with their OSPF, EIGRP, and BFD policies, addresses, BGP peers, static routes, route maps and where they apply |
+| Management | In-band and out-of-band EPGs, management addresses of switches and APICs |
+| Fabric policies | NTP, DNS, syslog, firmware, and maintenance policies, and the switches or pods that use them |
 
-**Not imported:** route maps, floating SVIs, micro-segmented EPGs, spine and breakout policy groups, port overrides, L2Out interfaces, contract inheritance, EPGs bound through an AAEP, service graphs, management EPGs, VMM controllers, and endpoints. The app reads some of these for comparison and shows them as **Unverified**.
+Aliases and descriptions are included. So are the VNIDs and policy tags (pcTag) that the APIC generates. Those are for troubleshooting. They are read-only, and never count as a difference.
 
-VMM domains, FEX, ESGs, and OSPF and EIGRP L3Outs were tested only with sample data. See the [Compatibility Matrix](../admin/compatibility_matrix.md#controller-releases).
+**Not imported:** floating SVIs, micro-segmented EPGs, port overrides, L2Out interfaces, service graphs, multicast, VMM controllers, Fibre Channel VSANs, remote leaf locations, Multi-Pod and Multi-Site links, standby APICs, and endpoints. The app reads some of these for comparison and shows them as **Unverified**.
+
+VMM domains, FEX, ESGs, OSPF and EIGRP L3Outs, contract inheritance, DHCP relay, route targets, and the actions of route maps were tested only with sample data. See the [Compatibility Matrix](../admin/compatibility_matrix.md#controller-releases).
 
 ## Use a private certificate authority
 

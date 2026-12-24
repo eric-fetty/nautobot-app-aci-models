@@ -95,6 +95,9 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
             if counts:
                 detail = ", ".join(f"{rtype} {count}" for rtype, count in sorted(counts.items()))
                 self.logger.info("%s: %d (%s)", _OUTCOME_LABELS[outcome], sum(counts.values()), detail)
+        if result.inventory:
+            detail = ", ".join(f"{count} {name}" for name, count in sorted(result.inventory.items()))
+            self.logger.info("Nautobot inventory: %s", detail)
         for finding in result.findings:
             self.logger.warning("%s", finding.message, extra={"grouping": finding.code})
         if dry_run:

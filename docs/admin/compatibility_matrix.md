@@ -48,8 +48,8 @@ Try it on a lab fabric or an unused tenant first.
 
 | Product | Releases | How it was tested |
 | --- | --- | --- |
-| APIC | 6.0(9d) | Read and populated from a live lab fabric with about 14,000 objects, including 9,000 static bindings |
+| APIC | 6.0(9d) | Read and populated from a live lab fabric with about 14,000 objects, including 9,000 static bindings. Nautobot inventory was linked and created from the same fabric |
 | APIC | 6.1(x), 6.2(x) | Sample data only |
 | NDO, Nexus Dashboard | 4.4(x), 4.2.1 | Simulated responses only. Cannot populate |
 
-The lab fabric had no VMM domains, FEX, ESGs, or OSPF or EIGRP L3Outs, and used password login with a self-signed certificate. Those features, token login, failover between APICs, and private certificate authorities were tested only with sample data. Preview before you rely on them.
+The lab fabric had no VMM domains, FEX, ESGs, OSPF or EIGRP L3Outs, inherited contracts, DHCP relay, route targets, or route maps that change routes, and used password login with a self-signed certificate. Those features, token login, failover between APICs, and private certificate authorities were tested only with sample data. Preview before you rely on them.

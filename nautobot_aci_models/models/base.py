@@ -129,9 +129,8 @@ def ensure_same_fabric(fabric_id: Any, other: Any, field_name: str) -> None:
     """
     if other is None:
         return
-    other_fabric_id = getattr(other, "fabric_id", None)
-    if other_fabric_id is None and other.__class__.__name__ == "Fabric":
-        other_fabric_id = other.pk
+    # On the fabric itself, "fabric_id" is the number that APIC gave it.
+    other_fabric_id = other.pk if other.__class__.__name__ == "Fabric" else getattr(other, "fabric_id", None)
     if fabric_id and other_fabric_id and other_fabric_id != fabric_id:
         raise ValidationError({field_name: "Referenced object must belong to the same Fabric scope."})
 
@@ -151,6 +150,16 @@ def ensure_same_orchestrator(orchestrator_id: Any, other: Any, field_name: str) 
         other_orch_id = other.pk
     if orchestrator_id and other_orch_id and other_orch_id != orchestrator_id:
         raise ValidationError({field_name: "Referenced object must belong to the same Orchestrator scope."})
+
+
+def in_different_contexts(first_id: Any, second_id: Any) -> bool:
+    """Return True when two VRFs are known and differ. Discovered records can lack one, which proves nothing.
+
+    Args:
+        first_id: UUID of a VRF context, or ``None``.
+        second_id: UUID of a VRF context, or ``None``.
+    """
+    return bool(first_id and second_id and first_id != second_id)
 
 
 def ensure_exactly_one(values: dict[str, Any], message: str) -> str:
@@ -229,7 +238,8 @@ class AciIntentModel(PrimaryModel):
                     )
                 if existing.key_digest and existing.key_digest != digest:
                     raise ValidationError("Identity key and parent scope cannot be modified after creation.")
-                if hasattr(self, "fabric_id") and existing.fabric_id != self.fabric_id:
+                # On the fabric itself, "fabric_id" is the number that APIC gave it.
+                if hasattr(self, "fabric") and existing.fabric_id != self.fabric_id:
                     raise ValidationError({"fabric": "Fabric scope cannot be changed after creation."})
                 if hasattr(self, "orchestrator_id") and existing.orchestrator_id != self.orchestrator_id:
                     raise ValidationError({"orchestrator": "Orchestrator scope cannot be changed after creation."})
@@ -279,6 +289,17 @@ class AciFabricScopedModel(AciIntentModel):  # pylint: disable=abstract-method
         db_index=True,
         verbose_name="Fabric",
     )
+
+    class Meta:
+        """Meta attributes."""
+
+        abstract = True
+
+
+class AciAliasModel(AciFabricScopedModel):  # pylint: disable=abstract-method
+    """Abstract base for fabric records that APIC lets people give a second name."""
+
+    alias = models.CharField(max_length=255, blank=True, default="", verbose_name="Alias")
 
     class Meta:
         """Meta attributes."""

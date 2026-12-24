@@ -24,6 +24,7 @@ from nautobot_aci_models.adapters import (
     ND_4_2_OPENAPI_OPERATIONS,
     NDO_OPENAPI_OPERATIONS,
     OPT_IN_APIC_CLASSES,
+    OPTIONAL_APIC_CLASSES,
     BaseVendorAdapter,
     get_adapter,
 )
@@ -286,6 +287,9 @@ def _retry_delay(header: str | None) -> float:
 class BaseControllerTransport:
     """Protocol shared by live HTTPS transport and offline ``FixtureTransport``."""
 
+    # Classes that the controller rejected because its release does not have them.
+    unsupported_classes: frozenset[str] = frozenset()
+
     def close(self) -> None:
         """Release any open controller session."""
 
@@ -530,6 +534,8 @@ class BoundedHttpsTransport(BaseControllerTransport):
             raise TransportError("UNAUTHORIZED", f"Controller rejected credentials (HTTP {resp.status_code}).")
         if resp.status_code >= 500:
             raise TransportError("SERVER_ERROR", f"Controller returned HTTP {resp.status_code}.")
+        if resp.status_code == 400:
+            raise TransportError("BAD_REQUEST", "Controller did not understand the request (HTTP 400).")
         if resp.status_code != 200:
             raise TransportError("HTTP_ERROR", f"Controller returned unexpected HTTP {resp.status_code}.")
         body = bytearray()
@@ -566,8 +572,11 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         self._request_json("POST", "/api/aaaLogout.json", payload=payload)
 
     def _read_identity(self) -> tuple[str, str]:
-        """Read the fabric domain and version from ``topSystem``."""
-        data = self._request_json("GET", "/api/class/topSystem.json?page=0&page-size=1")
+        """Read the fabric domain and the release of an APIC. Switches report a release of their own."""
+        condition = quote('eq(topSystem.role,"controller")')
+        data = self._request_json(
+            "GET", f"/api/class/topSystem.json?query-target-filter={condition}&page=0&page-size=1"
+        )
         imdata = data.get("imdata") or [{}]
         first = imdata[0] if isinstance(imdata, list) and isinstance(imdata[0], dict) else {}
         attrs = (first.get("topSystem") or {}).get("attributes") or {}
@@ -586,8 +595,15 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         tenant = validate_scope(adapter, [dataset], scope_filter or "all")
         pages: list[dict[str, Any]] = []
         for cls_name in APIC_DATASET_CLASSES[dataset]:
-            if cls_name not in OPT_IN_APIC_CLASSES:
+            if cls_name in OPT_IN_APIC_CLASSES or cls_name in self.unsupported_classes:
+                continue
+            try:
                 pages.extend(self._fetch_class(cls_name, tenant, page_size))
+            except TransportError as exc:
+                # A release that lacks a class rejects the request. The rest of the snapshot is still complete.
+                if exc.code != "BAD_REQUEST" or cls_name not in OPTIONAL_APIC_CLASSES:
+                    raise
+                self.unsupported_classes |= {cls_name}
         return pages
 
     def read_objects(self, dns: list[str]) -> dict[str, dict[str, str] | None]:

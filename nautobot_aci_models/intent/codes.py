@@ -53,6 +53,9 @@ class FindingCode:
     UNREGISTERED_NODE = "UNREGISTERED_NODE"
     MISSING_PROTECTION_GROUP = "MISSING_PROTECTION_GROUP"
     NOT_IMPORTED = "NOT_IMPORTED"
+    INCOMPLETE_ON_CONTROLLER = "INCOMPLETE_ON_CONTROLLER"
+    UNSUPPORTED_CLASS = "UNSUPPORTED_CLASS"
+    CORE_NOT_LINKED = "CORE_NOT_LINKED"
     CAPACITY_ADVISORY = "CAPACITY_ADVISORY"
     REDACTED_SECRET = "REDACTED_SECRET"  # noqa: S105
     VSAN_CONFLICT = "VSAN_CONFLICT"
@@ -92,6 +95,9 @@ REMEDIATION_GUIDE: dict[str, str] = {
     FindingCode.UNREGISTERED_NODE: "Register the switch in APIC, or remove the configuration that names it. The placeholder is updated on the next run.",
     FindingCode.MISSING_PROTECTION_GROUP: "Create the vPC protection group in APIC, or add it in Nautobot under Protection Groups, then populate again.",
     FindingCode.NOT_IMPORTED: "Correct the object in APIC, then populate again.",
+    FindingCode.INCOMPLETE_ON_CONTROLLER: "Correct the object in APIC. Nautobot follows on the next run.",
+    FindingCode.UNSUPPORTED_CLASS: "Nothing, unless you expected this data. The APIC release does not have these classes.",
+    FindingCode.CORE_NOT_LINKED: "Correct the Nautobot object, or complete the discovery source, then populate again.",
     FindingCode.CAPACITY_ADVISORY: "Verify scale against the Cisco Verified Scalability Guide for the target release and hardware.",
     FindingCode.REDACTED_SECRET: "Never store credentials or secrets in intent records; bind a Nautobot SecretsGroup instead.",
     FindingCode.VSAN_CONFLICT: "Ensure the VSAN belongs to the FC domain pool and does not conflict on the Bridge Domain or cross spines.",

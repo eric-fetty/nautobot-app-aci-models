@@ -67,7 +67,9 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
     )
     vzany_contracts = list(
         restrict_queryset(
-            ContractBinding.objects.filter(context_id=ctx.pk).select_related("contract", "contract_interface"),
+            ContractBinding.objects.filter(context__isnull=False, context=ctx).select_related(
+                "contract", "contract_interface"
+            ),
             user,
             "view",
         )
@@ -106,9 +108,9 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
             "arp_flooding": bd.arp_flooding,
         },
         "context": {
-            "name": ctx.name,
-            "enforcement": ctx.enforcement,
-            "preferred_group_enabled": ctx.preferred_group_enabled,
+            "name": ctx.name if ctx else "",
+            "enforcement": ctx.enforcement if ctx else "",
+            "preferred_group_enabled": bool(ctx and ctx.preferred_group_enabled),
         },
         "subnets": [{"address": s[0], "public": s[1], "shared": s[2]} for s in subnets],
         "l3outs": l3outs,

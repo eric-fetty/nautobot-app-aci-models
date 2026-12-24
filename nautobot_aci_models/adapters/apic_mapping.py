@@ -24,7 +24,8 @@ class AttrMap:
 
     ``values`` holds explicit intent -> APIC translations. ``unset`` lists APIC values that mean
     "not configured". ``default`` is sent when the intent record omits the field. Blank values
-    are left out of requests unless ``render_blank`` is set.
+    are left out of requests unless ``render_blank`` is set. ``read_only`` attributes are read and compared,
+    but never sent to a controller or checked before a deployment.
     """
 
     field: str
@@ -34,6 +35,7 @@ class AttrMap:
     default: Any = None
     render_blank: bool = False
     kind: str = "str"  # "str" | "vlan" | "port" | "csv" | "mac"
+    read_only: bool = False
 
     def encode(self, value: Any) -> str | None:
         """Return the APIC value for an intent value, or ``None`` to leave the attribute out."""
@@ -75,6 +77,14 @@ def _bool(field: str, attr: str, default: bool = False) -> AttrMap:
     return AttrMap(field, attr, values=_YES_NO, default=default)
 
 
+def _read(
+    field: str, attr: str, values: dict[Any, str] | None = None, unset: tuple[str, ...] = (), kind: str = "str"
+) -> AttrMap:
+    return AttrMap(field, attr, values=values, unset=unset, kind=kind, read_only=True)
+
+
+_ENABLED = {True: "enabled", False: "disabled"}
+_ALIAS = _read("alias", "nameAlias")
 _DESCR = AttrMap("description", "descr")
 _DESCR_ALWAYS = AttrMap("description", "descr", render_blank=True)
 _IMMEDIACY = AttrMap("deployment_immediacy", "instrImedcy", default="immediate")
@@ -89,6 +99,8 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
             AttrMap("enforcement", "pcEnfPref", default="enforced"),
             AttrMap("enforcement_direction", "pcEnfDir", default="ingress"),
             _bool("bd_enforcement", "bdEnforcedEnable"),
+            _read("ip_dp_learning", "ipDataPlaneLearning", _ENABLED),
+            _ALIAS,
             _DESCR_ALWAYS,
         ),
     ),
@@ -110,20 +122,39 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
             _bool("multicast_enabled", "mcastAllow"),
             _bool("l2_stretch", "intersiteL2Stretch"),
             _bool("intersite_bum", "intersiteBumTrafficAllow"),
+            _read("l2_multicast_flood", "unkMcastAct", {"bd_flood": "flood", "opt_flood": "opt-flood"}),
+            _read("host_routes", "hostBasedRouting", _YES_NO),
+            _read("limit_ip_learning", "limitIpLearnToSubnets", _YES_NO),
+            _read("multicast_arp_drop", "mcastARPDrop", _YES_NO),
+            _read("ipv6_multicast_enabled", "ipv6McastAllow", _YES_NO),
+            _read("virtual_mac", "vmac", unset=("not-applicable",), kind="mac"),
+            _ALIAS,
             _DESCR_ALWAYS,
         ),
     ),
-    "fvAp": ("ApplicationProfile", (_DESCR_ALWAYS,)),
+    "fvAp": ("ApplicationProfile", (_ALIAS, _DESCR_ALWAYS)),
     "fvAEPg": (
         "EndpointGroup",
         (
             AttrMap("preferred_group_member", "prefGrMemb", values={True: "include", False: "exclude"}, default=False),
             AttrMap("intra_epg_isolation", "pcEnfPref", values={True: "enforced", False: "unenforced"}, default=False),
             AttrMap("qos_class", "prio", unset=("unspecified",)),
+            _read("shutdown", "shutdown", _YES_NO),
+            _read("flood_on_encap", "floodOnEncap", _ENABLED),
+            _ALIAS,
             _DESCR_ALWAYS,
         ),
     ),
-    "fvSubnet": ("GatewaySubnet", (_bool("is_virtual", "virtual"), _DESCR)),
+    "fvSubnet": (
+        "GatewaySubnet",
+        (
+            _bool("is_virtual", "virtual"),
+            _read("preferred", "preferred", _YES_NO),
+            _read("ip_dp_learning", "ipDPLearning", _ENABLED),
+            _ALIAS,
+            _DESCR,
+        ),
+    ),
     "fvRsDomAtt": (
         "EpgDomain",
         (
@@ -134,6 +165,9 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
                 values={"pre_provision": "pre-provision", "immediate": "immediate", "lazy": "lazy"},
                 default="immediate",
             ),
+            _read("primary_encap", "primaryEncap", unset=("unknown",), kind="vlan"),
+            _read("secondary_encap", "encap", unset=("unknown",), kind="vlan"),
+            _read("switching_mode", "switchingMode"),
         ),
     ),
     "fvRsPathAtt": (
@@ -146,7 +180,7 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
             _DESCR,
         ),
     ),
-    "vzFilter": ("Filter", (_DESCR,)),
+    "vzFilter": ("Filter", (_ALIAS, _DESCR)),
     "vzEntry": (
         "FilterEntry",
         (
@@ -160,6 +194,7 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
             AttrMap("tcp_flags", "tcpRules", kind="csv", unset=("unspecified",)),
             _bool("stateful", "stateful"),
             _bool("apply_to_frag", "applyToFrag"),
+            _ALIAS,
             _DESCR,
         ),
     ),
@@ -179,11 +214,29 @@ APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
             ),
             _PRIORITY,
             AttrMap("dscp", "targetDscp", unset=("unspecified",)),
+            _ALIAS,
             _DESCR,
         ),
     ),
-    "vzSubj": ("Subject", (_bool("reverse_ports", "revFltPorts", default=True), _PRIORITY, _DESCR)),
-    "vzRsSubjFiltAtt": ("SubjectFilter", (AttrMap("action", "action", default="permit"),)),
+    "vzSubj": (
+        "Subject",
+        (
+            _bool("reverse_ports", "revFltPorts", default=True),
+            _PRIORITY,
+            _read("match_criteria", "provMatchT"),
+            _read("consumer_match_criteria", "consMatchT"),
+            _read("dscp", "targetDscp", unset=("unspecified",)),
+            _ALIAS,
+            _DESCR,
+        ),
+    ),
+    "vzRsSubjFiltAtt": (
+        "SubjectFilter",
+        (
+            AttrMap("action", "action", default="permit"),
+            _read("priority", "priorityOverride", unset=("default", "unspecified")),
+        ),
+    ),
     "fvRsProv": ("ContractBinding", ()),
     "fvRsCons": ("ContractBinding", ()),
 }
@@ -200,20 +253,41 @@ APIC_FLAG_MAPS: dict[str, dict[str, dict[str, str]]] = {
 # Values APIC reports when nothing is configured, equivalent to a blank intent field.
 APIC_DEFAULTS: dict[tuple[str, str], Any] = {("BridgeDomain", "mac"): "00:22:bd:f8:19:ff"}
 
+# Values that mean the same as a blank field in a design. Unlike the ones above, discovered records show them.
+APIC_EQUIVALENTS: dict[tuple[str, str], Any] = {
+    **APIC_DEFAULTS,
+    ("BgpPeer", "allowed_self_as_count"): 3,
+    ("BgpPeer", "weight"): 0,
+    ("InterfacePolicy", "storm_action"): "drop",
+    ("Subject", "consumer_match_criteria"): "AtleastOne",
+    ("Subject", "match_criteria"): "AtleastOne",
+}
+
 # Non-blank model defaults for intent fields that have no mapping above; any other value earns a warning.
 _UNMAPPED_FIELD_DEFAULTS: dict[tuple[str, str], Any] = {
     ("BridgeDomain", "l2_multicast_flood"): "bd_flood",
     ("EndpointGroup", "epg_type"): "standard",
     ("Subject", "direction"): "both",
+    ("BridgeDomain", "limit_ip_learning"): True,
+    ("BridgeDomain", "multicast_arp_drop"): True,
+    ("Context", "ip_dp_learning"): True,
+    ("GatewaySubnet", "ip_dp_learning"): True,
+    ("Subject", "consumer_match_criteria"): "AtleastOne",
+    ("Subject", "match_criteria"): "AtleastOne",
 }
 # References that other objects express.
 _HANDLED_REFS = frozenset({"context", "bridge_domain", "domain"})
 
 
+def writable_maps(vendor_class: str) -> tuple[AttrMap, ...]:
+    """Return the attribute maps of a class that may be sent to a controller."""
+    return tuple(item for item in APIC_ATTRIBUTE_MAPS.get(vendor_class, ("", ()))[1] if not item.read_only)
+
+
 def encode_attributes(vendor_class: str, fields: dict[str, Any]) -> dict[str, str]:
     """Translate mapped intent fields into APIC attributes for ``vendor_class``."""
     attrs: dict[str, str] = {}
-    for item in APIC_ATTRIBUTE_MAPS[vendor_class][1]:
+    for item in writable_maps(vendor_class):
         encoded = item.encode(fields.get(item.field))
         if encoded is not None:
             attrs[item.attr] = encoded
@@ -240,15 +314,16 @@ def decode_attributes(vendor_class: str, attrs: dict[str, Any]) -> dict[str, Any
 
 def describe_unrendered(vendor_class: str, record: dict[str, Any]) -> list[str]:
     """List configured fields and references on ``record`` that no APIC attribute expresses."""
-    rtype, maps = APIC_ATTRIBUTE_MAPS[vendor_class]
-    covered = {item.field for item in maps}
+    rtype = APIC_ATTRIBUTE_MAPS[vendor_class][0]
+    covered = {item.field for item in writable_maps(vendor_class)}
     for flags in APIC_FLAG_MAPS.get(vendor_class, {}).values():
         covered.update(flags.values())
     omitted = []
     for fname, value in sorted(record.get("fields", {}).items()):
-        if fname in covered or value in (None, "", False, [], {}):
+        default = _UNMAPPED_FIELD_DEFAULTS.get((rtype, fname))
+        if fname in covered or value in (None, "", [], {}) or (value is False and default is not True):
             continue
-        if value != _UNMAPPED_FIELD_DEFAULTS.get((rtype, fname)):
+        if value != default:
             omitted.append(fname)
     for rname, value in sorted(record.get("refs", {}).items()):
         # Links to Nautobot core objects never reach a controller, so leaving them out is expected.

@@ -151,13 +151,6 @@ def _policy_group_has_port_local_vlan(pg: PolicyGroup) -> bool:
     ).exists()
 
 
-def _path_leaf_ids(path: AccessPath) -> list[Any]:
-    """Return the primary keys of the leaf switches a path lands on."""
-    if path.kind == PathKindChoices.VPC and path.protection_group_id:
-        return [path.protection_group.node_a_id, path.protection_group.node_b_id]
-    return [path.node_id] if path.node_id else []
-
-
 def validate_fabric(fabric: Fabric) -> list[FindingItem]:
     """Run complete cross-row validation on a Fabric and return structured findings.
 
@@ -358,11 +351,11 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                 )
 
         # Track leaf member(s) for portGlobal vs portLocal checks.
-        for lid in _path_leaf_ids(b.path):
+        for lid in b.path.leaf_ids:
             leaf_vid_usage[(lid, b.encap_vid)].append((b, is_port_local))
 
     for b in discovered_bindings:
-        for lid in _path_leaf_ids(b.path):
+        for lid in b.path.leaf_ids:
             if (lid, b.encap_vid) in leaf_vid_usage:
                 pgs, _ = resolve_effective_policy_groups_for_path(b.path)
                 leaf_vid_usage[(lid, b.encap_vid)].append((b, any(_policy_group_has_port_local_vlan(pg) for pg in pgs)))

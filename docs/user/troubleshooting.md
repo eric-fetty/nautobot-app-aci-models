@@ -179,7 +179,10 @@ See [Read what was not imported](discovery.md#read-what-was-not-imported) for th
 | --- | --- |
 | `NOT_IMPORTED` | Records could not be created. The message gives the reason |
 | `UNREGISTERED_NODE` | Configuration names a switch that has not joined the fabric |
-| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair that has no protection group |
+| `INCOMPLETE_ON_CONTROLLER` | Records were created, but the APIC lacks something they refer to. The message says what |
+| `UNSUPPORTED_CLASS` | The APIC release does not have some of the data that the app can read |
+| `CORE_NOT_LINKED` | A Nautobot object, such as a device or VLAN, could not be linked or created. The message gives the reason |
+| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair that has no protection group. They show both leaves instead |
 | `CONFIG_DRIFT` | A record of yours differs from the controller |
 | `PARTIAL_SNAPSHOT` | A run did not finish. The last complete result is kept |
 | `STALE_OBJECT` | A tracked object was missing from two complete runs |

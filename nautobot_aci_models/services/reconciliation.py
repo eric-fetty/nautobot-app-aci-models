@@ -24,6 +24,7 @@ from nautobot_aci_models.adapters.base import (
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import (
     AuthorityChoices,
+    CoreInventoryModeChoices,
     DriftStatusChoices,
     FindingSeverityChoices,
     SyncRunStatusChoices,
@@ -147,17 +148,20 @@ class MetadataStamper:
                 # Direct .update() avoids generating ObjectChange audit noise on unchanged runs.
                 ObjectMetadata.objects.filter(pk=existing_ld.pk).update(_value=now_iso)
 
-    def stamp_created(self, tracked: list[tuple[Any, list[str]]]) -> None:
+    def stamp_created(self, tracked: list[tuple[Any, list[str]]], names: tuple[str, ...] = ()) -> None:
         """Stamp many newly tracked objects at once.
 
         Args:
             tracked: ``(object, managed field names)`` pairs that have no metadata from this source yet.
+            names: Metadata types to stamp; all of them when empty.
         """
         now_iso = timezone.now().isoformat()
         by_type: dict[ContentType, list[tuple[Any, list[str]]]] = {}
         for obj, managed_fields in tracked:
             by_type.setdefault(self._get_ct(obj), []).append((obj, managed_fields))
         for name, metadata_type in self.types.items():
+            if names and name not in names:
+                continue
             rows = []
             for ct, pairs in by_type.items():
                 if ct.pk not in self.allowed_cts[name]:
@@ -179,6 +183,22 @@ class MetadataStamper:
                     if obj.pk not in stamped
                 )
             ObjectMetadata.objects.bulk_create(rows, batch_size=WRITE_BATCH_SIZE)
+
+    def update_managed(self, model_cls: type, object_ids: list[Any], managed_fields: list[str]) -> None:
+        """Change the list of managed fields for many objects without creating change-log entries.
+
+        Args:
+            model_cls: Model that every ID belongs to.
+            object_ids: Primary keys of the objects.
+            managed_fields: Field names that discovery manages now.
+        """
+        if "Managed By Discovery" in self.types:
+            ObjectMetadata.objects.filter(
+                metadata_type=self.types["Managed By Discovery"],
+                assigned_object_type=ContentType.objects.get_for_model(model_cls),
+                assigned_object_id__in=object_ids,
+                _value=self.source_label,
+            ).update(scoped_fields=managed_fields)
 
     def stamp_seen(self, model_cls: type, object_ids: list[Any]) -> None:
         """Refresh ``Last Discovered`` for many objects without creating change-log entries.
@@ -278,6 +298,9 @@ def collect_source_snapshot(
     """
     adapter = get_adapter(source.adapter_profile)
     target_datasets = resolve_datasets(adapter, list(source.enabled_datasets or []), datasets)
+    if source.core_inventory == CoreInventoryModeChoices.FILL and scope_key == "all" and not datasets:
+        # Interfaces, modules and optics are only read when something will use them.
+        target_datasets = [*target_datasets, *({"hardware"} - set(target_datasets))]
     validate_scope(adapter, target_datasets, scope_key)
 
     run = SyncRun.objects.create(
@@ -296,7 +319,9 @@ def collect_source_snapshot(
         observations, findings, page_count = _read_snapshot(adapter, source, transport, target_datasets, scope_key)
         run.status = SyncRunStatusChoices.VALIDATING
         run.page_count = page_count
-        run.save(update_fields=["status", "page_count", "last_updated"])
+        expected = adapter.expected_classes(target_datasets, scope_key)
+        run.collected_classes = sorted(set(expected) - transport.unsupported_classes)
+        run.save(update_fields=["status", "page_count", "collected_classes", "last_updated"])
         _stage_snapshot(run, adapter, observations, findings)
         if run.is_complete_baseline:
             run.summary["history"] = collect_history(run, transport)
@@ -375,7 +400,9 @@ def _stage_snapshot(
         unique_obs[(ob.vendor_class, ob.external_key_digest)] = ob
 
     record_set = build_snapshot_records(
-        source, [(ob.vendor_class, ob.external_key, ob.normalized_fields) for ob in unique_obs.values()]
+        source,
+        [(ob.vendor_class, ob.external_key, ob.normalized_fields) for ob in unique_obs.values()],
+        run.collected_classes,
     )
     keys = [ob.resolved_intent_key for ob in unique_obs.values()] + [r.key for r in record_set.records.values()]
     local_objects = load_local_objects(keys)
@@ -430,7 +457,7 @@ def _stage_snapshot(
             observed_external_keys = {ob.external_key for ob in unique_obs.values()}
             observed_external_keys.update(record.external_key for record in record_set.records.values())
             drift_counts[DriftStatusChoices.MISSING_REMOTE] = _update_ownership_staleness(
-                source, run.scope_key, observed_external_keys, _covered_record_types(adapter, run.datasets), now
+                source, run.scope_key, observed_external_keys, _covered_record_types(adapter, run), now
             )
             _sync_drift_findings(run, differences, compared, now)
             Source.objects.filter(pk=source.pk).update(last_success_at=now, last_updated=now)
@@ -441,12 +468,17 @@ def _stage_snapshot(
         run.save()
 
 
-def build_snapshot_records(source: Source, observations: list[tuple[str, str, dict[str, Any]]]) -> RecordSet:
+def build_snapshot_records(
+    source: Source,
+    observations: list[tuple[str, str, dict[str, Any]]],
+    collected_classes: list[str] | None = None,
+) -> RecordSet:
     """Translate a snapshot into intent records, using vPC pairs already modeled for the fabric.
 
     Args:
         source: Discovery source that was read.
         observations: ``(vendor class, external key, attributes)`` for every collected object.
+        collected_classes: Classes the run read completely. Runs from before 1.1 did not record them.
 
     Returns:
         Records, contributions and findings.
@@ -458,7 +490,10 @@ def build_snapshot_records(source: Source, observations: list[tuple[str, str, di
         )
     }
     return get_adapter(source.adapter_profile).build_records(
-        source.get_root_object().get_intent_key(), observations, known_vpc_pairs=pairs
+        source.get_root_object().get_intent_key(),
+        observations,
+        known_vpc_pairs=pairs,
+        collected_classes=collected_classes or None,
     )
 
 
@@ -505,6 +540,10 @@ def with_key_relations(queryset: Any, record_type: str) -> Any:
 def compare_record(local_obj: Any, record: IntentRecord, adapter: BaseVendorAdapter) -> list[tuple[str, Any, Any]]:
     """Return ``(name, desired, observed)`` for each field or reference the controller reports differently.
 
+    A blank value in a design accepts the controller's default. Discovered records show what the controller has,
+    so there a blank value is a difference. Records that people own but discovery completes, such as the fabric,
+    differ only where somebody entered something else.
+
     Args:
         local_obj: Record in Nautobot.
         record: The same record as described by the controller.
@@ -520,7 +559,10 @@ def compare_record(local_obj: Any, record: IntentRecord, adapter: BaseVendorAdap
             desired = local[section].get(name)
             desired = None if desired in ("", []) else desired
             observed = None if observed in ("", []) else observed
-            if desired is None and observed == adapter.vendor_defaults.get((record.key[0], name)):
+            if desired is None and record.fill_blank:
+                continue
+            is_default = observed == adapter.vendor_defaults.get((record.key[0], name))
+            if desired is None and is_default and local_obj.authority != AuthorityChoices.DISCOVERED:
                 continue
             if desired != observed:
                 changes.append((name, desired, observed))
@@ -576,9 +618,14 @@ def _classify_unmapped(ob: DecodedObservation, local_objects: dict[str, Any]) ->
     return DriftStatusChoices.UNVERIFIED
 
 
-def _covered_record_types(adapter: BaseVendorAdapter, datasets: list[str]) -> set[str]:
-    """Return the record types whose absence is proven by a complete read of ``datasets``."""
-    return {rtype for rtype, names in adapter.record_type_datasets.items() if names <= set(datasets)}
+def _covered_record_types(adapter: BaseVendorAdapter, run: SyncRun) -> set[str]:
+    """Return the record types whose absence is proven by what a run read completely."""
+    datasets, classes = set(run.datasets), set(run.collected_classes)
+    return {
+        rtype
+        for rtype, names in adapter.record_type_datasets.items()
+        if names <= datasets and adapter.record_type_classes.get(rtype, frozenset()) <= classes
+    }
 
 
 def _sync_drift_findings(
