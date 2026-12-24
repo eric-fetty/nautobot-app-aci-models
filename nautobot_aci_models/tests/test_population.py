@@ -193,6 +193,28 @@ class RecordBuilderTests(PlainTestCase):
         self.assertEqual(by_type["StaticBinding"][0].key[2][2], VPC_PATH)
         self.assertEqual(record_set.findings, [])
 
+    def test_spine_and_fex_profiles_are_left_out(self) -> None:
+        selectors = ("accportprof-leaf/hports-a", "fexprof-fex/hports-a", "spaccportprof-spine/shports-a")
+        objects = snapshot()
+        objects["ports"] += [
+            mo("infraAccPortP", "uni/infra/accportprof-leaf", name="leaf"),
+            mo("infraHPortS", "uni/infra/accportprof-leaf/hports-a-typ-range", name="a"),
+            mo("infraHPortS", "uni/infra/fexprof-fex/hports-a-typ-range", name="a"),
+            *(
+                mo("infraPortBlk", f"uni/infra/{selector}-typ-range/portblk-b", fromCard="1", fromPort="1")
+                for selector in selectors
+            ),
+            mo("infraNodeP", "uni/infra/nprof-leaf", name="leaf"),
+            mo("infraLeafS", "uni/infra/nprof-leaf/leaves-a-typ-range", name="a"),
+            mo("infraNodeBlk", "uni/infra/nprof-leaf/leaves-a-typ-range/nodeblk-b", from_="101", to_="101"),
+            mo("infraNodeBlk", "uni/infra/spprof-spine/spines-a-typ-range/nodeblk-b", from_="201", to_="201"),
+        ]
+        by_type, record_set = build(objects)
+        for record_type in ("PortSelector", "PortBlock", "NodeBlock"):
+            self.assertEqual(len(by_type[record_type]), 1, record_type)
+        self.assertEqual(by_type["StaticBinding"][0].refs["domain"][4], "servers")
+        self.assertEqual(record_set.findings, [])
+
     def test_contract_variants_and_security_groups(self) -> None:
         esg = "uni/tn-shop/ap-store/esg-all"
         by_type, _ = build(

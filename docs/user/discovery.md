@@ -32,6 +32,11 @@ Nautobot keeps the username and password in **Secrets**. The app never stores or
 
     ![Secrets group with an HTTP(S) username and password](../images/discovery-secrets-group.png)
 
+!!! note "Local accounts when the APIC uses TACACS+, RADIUS, or LDAP"
+    The app tries the username in the APIC's default login domain first. If the APIC answers 401, the app tries it once more as a local account. It uses the login domain named `local`, in any capitalization, or the built-in `fallback` domain if there is none.
+
+    The first try can show up as a failed login on your authentication server each time the app connects. To avoid that, or if your local domain has another name, store the username as `apic:<domain>\<user>`. The app then uses only that domain. The APIC's login page lists the domain names.
+
 ## Step 2: Add the APIC address
 
 Go to **Extensibility > External Integrations** and add one:
@@ -167,7 +172,7 @@ You do not need either one to build on a record. Changes can add networks to dis
 | Policy | Filters, contracts, subjects, taboo and out-of-band contracts, contract interfaces, provided and consumed contracts including vzAny, ESGs with EPG, IP, and tag selectors |
 | External | L2Outs, L3Outs, external EPGs and subnets, node and interface profiles, routed interfaces, addresses, BGP peers, static routes |
 
-**Not imported:** route maps, floating SVIs, micro-segmented EPGs, spine and breakout policy groups, port overrides, L2Out interfaces, contract inheritance, EPGs bound through an AAEP, service graphs, management EPGs, VMM controllers, and endpoints. The app reads some of these for comparison and shows them as **Unverified**.
+**Not imported:** route maps, floating SVIs, micro-segmented EPGs, spine and breakout policy groups, spine and FEX profiles, port overrides, L2Out interfaces, contract inheritance, EPGs bound through an AAEP, service graphs, management EPGs, VMM controllers, and endpoints. The app reads some of these for comparison and shows them as **Unverified**.
 
 VMM domains, FEX, ESGs, and OSPF and EIGRP L3Outs were tested only with sample data. See the [Compatibility Matrix](../admin/compatibility_matrix.md#controller-releases).
 

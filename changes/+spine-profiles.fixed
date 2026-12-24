@@ -1,0 +1,1 @@
+Fixed collection failing with `INTERNAL_ERROR` on fabrics that have spine or FEX interface profiles. These profiles are now left out.

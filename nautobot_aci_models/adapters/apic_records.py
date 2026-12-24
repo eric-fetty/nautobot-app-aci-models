@@ -696,13 +696,17 @@ class _SnapshotReader:
     def _read_profiles(self) -> None:
         for cls_name, dn, attrs, key in self.each("infraAccPortP"):
             self.add(key, cls_name, dn, _descr(attrs))
+        # Spine and FEX profiles use the same classes as leaf profiles, but no record describes them.
         for cls_name, dn, attrs, key in self.each("infraHPortS"):
-            self.add(key, cls_name, dn, _descr(attrs))
+            if key:
+                self.add(key, cls_name, dn, _descr(attrs))
         for cls_name, dn, attrs, key in self.each("infraRsAccBaseGrp"):
             group = self.groups.get(str(attrs.get("tDn") or ""))
             if key and group and self.get(key) is not None:
                 self.add(key, cls_name, dn, refs={"policy_group": group})
         for cls_name, dn, attrs, key in self.each("infraPortBlk", "infraSubPortBlk"):
+            if key is None:
+                continue
             fields = {name: _number(attrs.get(attr)) for name, attr in _PORT_BLOCK_ATTRS.items() if attr in attrs}
             self.add(key, cls_name, dn, fields | _descr(attrs))
         for cls_name, dn, attrs, key in self.each("infraNodeP"):
@@ -714,7 +718,8 @@ class _SnapshotReader:
                 draft["refs"]["interface_profiles"].append(target)
                 self.contributions[(cls_name, dn)] = canonical_json_bytes(key)
         for cls_name, dn, attrs, key in self.each("infraLeafS", "infraNodeBlk"):
-            self.add(key, cls_name, dn, _descr(attrs))
+            if key:
+                self.add(key, cls_name, dn, _descr(attrs))
 
     # Tenants
 
