@@ -22,6 +22,7 @@ from nautobot.extras.models import (
     Status,
 )
 from nautobot.extras.utils import refresh_job_model_from_job_class
+from nautobot.ipam.models import VLAN, VLANGroup
 from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.app_settings import set_setting
@@ -35,6 +36,7 @@ from nautobot_aci_models.models import (
     Context,
     Contract,
     ContractBinding,
+    CoreAlias,
     Domain,
     EndpointGroup,
     Fabric,
@@ -234,7 +236,7 @@ class DeployTests(ChangeTestCase):
         self.apic.lose_contact = ""
         # Checked too early, the answer is still open. Later, what the fabric shows is final.
         self.assertEqual(check_outcome(self.admin, change, transport=self.apic).status, "unknown")
-        change.result["started_at"] = (timezone.now() - timedelta(minutes=10)).isoformat()
+        change.result["sent_at"] = (timezone.now() - timedelta(minutes=10)).isoformat()
         change.save()
         self.assertEqual(check_outcome(self.admin, change, transport=self.apic).status, "failed")
 
@@ -264,6 +266,46 @@ class DeployTests(ChangeTestCase):
         self.bd.refresh_from_db()
         self.assertEqual((self.bd.arp_flooding, self.bd.description), (False, ""))
         self.assertEqual(self.bd.ip_learning, False)
+
+    def test_undo_restores_a_link_to_nautobot_and_a_deleted_record_comes_back_whole(self) -> None:
+        vlans = [
+            VLAN.objects.create(
+                vid=vid, name=f"v{vid}", vlan_group=group, status=Status.objects.get_for_model(VLAN).first()
+            )
+            for group in [VLANGroup.objects.create(name="shop")]
+            for vid in (120, 121)
+        ]
+        StaticBinding.objects.filter(pk=self.binding.pk).update(vlan=vlans[0], mode="untagged")
+        self.apic.objects[self.dn(7)]["mode"] = "untagged"
+        CoreAlias.objects.create(fabric=self.fabric, core_model="ipam.vlan", alias="new", target_uuid=vlans[1].pk)
+        document = {
+            "schema": "nautobot-aci/intent/v1",
+            "root": ["Fabric", "east"],
+            "records": [
+                {
+                    "key": self.binding.get_intent_key(),
+                    "fields": {"encap_vid": 121},
+                    "refs": {"vlan": {"core": "ipam.vlan", "alias": "new"}},
+                }
+            ],
+        }
+        change = self.deploy(draft_change(self.admin, document=document)[0])
+        self.binding.refresh_from_db()
+        self.assertEqual((self.binding.encap_vid, self.binding.vlan), (121, vlans[1]), change.result)
+        undo = draft_undo(self.admin, change)
+        prepare_change(undo, transport=self.apic)
+        undo = deploy_change(self.admin, undo, digest=undo.deploy_digest, transport=self.apic)
+        self.binding.refresh_from_db()
+        self.assertIsNone(undo.result.get("nautobot_error"))
+        self.assertEqual((self.binding.encap_vid, self.binding.vlan), (120, vlans[0]))
+
+        change = self.edit(self.binding, encap_vid=122)
+        prepare_change(change, transport=self.apic)
+        StaticBinding.objects.filter(pk=self.binding.pk).update(authority="local")
+        StaticBinding.objects.get(pk=self.binding.pk).delete()
+        change = deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
+        restored = StaticBinding.objects.get(epg=self.epg)
+        self.assertEqual((restored.encap_vid, restored.mode, restored.domain), (122, "untagged", self.domain))
 
     def test_comparing_never_overwrites_a_deployment_that_started_meanwhile(self) -> None:
         change = self.draft()
@@ -494,7 +536,9 @@ class ApprovalTests(ChangeTestCase):
         approver.groups.add(group)
         self.client.force_login(approver)
         workflow = change.scheduled_job.associated_approval_workflows.get()
+        # Being asked is enough to read this change, but not any other.
         self.assertContains(self.client.get(change.get_absolute_url()), workflow.get_absolute_url())
+        self.assertEqual(self.client.get(self.draft(vid=133).get_absolute_url()).status_code, 404)
         self.assertContains(self.client.get(workflow.get_absolute_url()), change.get_absolute_url())
         url = reverse("extras:approvalworkflowstage_approve", args=(workflow.approval_workflow_stages.get().pk,))
         self.client.post(url, {"comments": "Looks right"})
@@ -599,6 +643,15 @@ class JobAndApiTests(ChangeTestCase):
         self.assertEqual(self.run_job(job, arguments).status, "FAILURE")
         change.refresh_from_db()
         self.assertEqual(change.status, "canceled")
+        leftover = JobResult.objects.create(name="old", job_model=job, user=self.admin)
+        Change.objects.filter(pk=change.pk).update(job_result=leftover)
+        later = timezone.now() + timedelta(days=2)
+        change = request_deployment(self.admin, change, digest=change.deploy_digest, start_time=later)
+        # The first job is still in the queue. It must not run the request that was made for later.
+        with self.assertRaises(ChangeConflictError):
+            deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic, job_result=leftover)
+        withdraw_request(self.admin, change)
+        change.refresh_from_db()
         with queue:
             request_deployment(self.admin, change, digest=change.deploy_digest)
         self.assertEqual(self.run_job(job, {**arguments, "digest": "0" * 64}).status, "FAILURE")

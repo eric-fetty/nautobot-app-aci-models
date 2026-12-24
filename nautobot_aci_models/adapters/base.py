@@ -36,7 +36,8 @@ def is_sensitive_key(name: str) -> bool:
     Returns:
         True when the value must not be stored or shown.
     """
-    return bool(_SENSITIVE_KEY_RE.search(name)) and name.lower() not in ("ownerkey", "key", "namealias")
+    # APIC keeps the SNMP community of a trap destination in "secName".
+    return name.lower() == "secname" or (bool(_SENSITIVE_KEY_RE.search(name)) and name.lower() != "ownerkey")
 
 
 def redact_text(text: str, extra_sentinels: tuple[str, ...] = ()) -> str:

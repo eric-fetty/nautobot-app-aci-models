@@ -204,8 +204,10 @@ class PutBackTests(HistoryTestCase):
     def test_community_strings_are_not_stored(self) -> None:
         self.audit("uni/fabric/snmppol-default/community-s3cr3t", "creation", "name:s3cr3t", descr="community s3cr3t")
         self.audit("uni/fabric/snmppol-default/user-ops", "modification", "authKey (Old: s3cr3t, New: other)")
+        self.audit("uni/fabric/snmpgroup-g/trapdest-a", "creation", "secName:s3cr3t, ver:v2c")
+        self.audit("uni/tn-shop/hsrpGroupPol-p", "creation", "key:s3cr3t, name:p")
         refresh_events(self.source, transport=self.apic)
-        self.assertEqual(FabricEvent.objects.count(), 2)
+        self.assertEqual(FabricEvent.objects.count(), 4)
         for event in FabricEvent.objects.all():
             stored = f"{event.external_key} {event.summary} {event.differences}"
             self.assertNotIn("s3cr3t", stored)

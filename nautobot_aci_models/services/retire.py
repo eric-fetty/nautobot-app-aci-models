@@ -126,8 +126,9 @@ def add_live_endpoints(result: Retirement) -> None:
         result.endpoint_error = "This fabric isn't connected to an APIC, so active devices can't be checked."
         return
     epgs = [record["key"] for record in result.records if record["key"][0] == "EndpointGroup"]
-    client = build_source_transport(source)
+    client = None
     try:
+        client = build_source_transport(source)
         for key in epgs:
             rows = client.read_related(record_dn(key), "query-target=children&target-subtree-class=fvCEp")
             for row in rows:
@@ -138,7 +139,8 @@ def add_live_endpoints(result: Retirement) -> None:
     except TransportError as exc:
         result.endpoint_error = f"Active devices can't be checked: {redact_text(exc.message)}"
     finally:
-        client.close()
+        if client is not None:
+            client.close()
 
 
 def draft_retirement(user: Any, result: Retirement) -> Change:

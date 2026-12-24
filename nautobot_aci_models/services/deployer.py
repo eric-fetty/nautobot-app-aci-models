@@ -38,7 +38,12 @@ from nautobot_aci_models.adapters.apic_deploy import (
 from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
-from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
+from nautobot_aci_models.intent.canonical import (
+    canonical_json_bytes,
+    canonical_json_str,
+    compute_key_digest,
+    sha256_canonical,
+)
 from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
 from nautobot_aci_models.models import (
     AciTenant,
@@ -60,7 +65,7 @@ from nautobot_aci_models.services.planner import (
     check_unaltered,
     close_drift,
     compute_base_revision,
-    remember_core_links,
+    existing_keys,
     removal_action,
     store_change,
 )
@@ -402,7 +407,8 @@ def _changed_inside(client: ApicHttpsTransport, change: Change) -> list[str]:
     for item in change.device_operations:
         if item["action"] == "delete" and item.get("raw"):
             node = client.read_tree(item["dn"])
-            if node is not None and not same_tree(restorable_tree(node, item["dn"]), item["raw"]):
+            taken = any(orchestrated_inside(row) for row in client.read_related(item["dn"], "rsp-subtree=full"))
+            if taken or (node is not None and not same_tree(restorable_tree(node, item["dn"]), item["raw"])):
                 changed.append(f"Something inside {record_label(item['key'])} was added, removed or changed")
     return changed
 
@@ -428,6 +434,14 @@ def _claim_in_turn(user: Any, change: Change, digest: str, job_result: Any, say:
         time.sleep(TURN_CHECK_SECONDS)
 
 
+def _is_current_request(change: Change, job_result: Any) -> bool:
+    """Return False for a job left over from a request that was canceled and made again."""
+    if change.scheduled_job_id != job_result.scheduled_job_id:
+        return False
+    # The job can start before its number is stored on the change.
+    return change.scheduled_job_id is not None or change.job_result_id in (None, job_result.pk)
+
+
 def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
     """Check everything that can be checked without the controller, then take the fabric's turn."""
     obstacle = deploy_obstacle(user, change)
@@ -439,6 +453,8 @@ def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
         locked = Change.objects.select_for_update().get(pk=change.pk)
         # A job may have waited for its turn, and the change may have been canceled in the meantime.
         allowed = _DEPLOYABLE if job_result is None else (ChangeStatusChoices.SCHEDULED,)
+        if locked.status in allowed and job_result is not None and not _is_current_request(locked, job_result):
+            raise ChangeConflictError("ALREADY_USED", "This deployment was replaced by a later request.")
         if locked.status not in allowed:
             raise ChangeConflictError("ALREADY_USED", f"This change is already {locked.get_status_display().lower()}.")
         busy = Change.objects.filter(fabric_id=locked.fabric_id, status=ChangeStatusChoices.DEPLOYING).first()
@@ -470,6 +486,8 @@ def _send(client: ApicWriteTransport, change: Change, say: Callable[[str], None]
         say(
             f"Sending request {index} of {len(requests)} to tenant {request['tenant']} ({len(request['dns'])} objects)."
         )
+        change.result = {**change.result, "sent_at": timezone.now().isoformat()}
+        change.save(update_fields=["result", "last_updated"])
         try:
             client.send(request["path"], request["body"])
         except ChangeRejectedError as exc:
@@ -597,7 +615,10 @@ def _only_differences(op: dict[str, Any]) -> dict[str, Any]:
 
 def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict[str, int]:
     """Apply the confirmed record changes to Nautobot."""
-    operations = [_only_differences(op) for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
+    operations = [op for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
+    found = existing_keys([op["key"] for op in operations if op["op"] == "update"])
+    # A record that somebody deleted since is created again, which takes all of its values.
+    operations = [_only_differences(op) if canonical_json_bytes(op["key"]) in found else op for op in operations]
     source = apic_source(change.fabric)
     authorities: dict[str, str] = {}
 
@@ -706,8 +727,9 @@ def can_check_outcome(change: Change) -> bool:
 
 
 def _is_older_than(change: Change, age: timedelta) -> bool:
-    """Return True when the deployment started longer ago than ``age``."""
-    started = parse_datetime(str((change.result or {}).get("started_at", "")))
+    """Return True when the last thing a deployment did was longer ago than ``age``."""
+    result = change.result or {}
+    started = parse_datetime(str(result.get("sent_at") or result.get("started_at") or ""))
     return started is None or timezone.now() - started > age
 
 
@@ -752,9 +774,7 @@ def _reverse(op: dict[str, Any], sent: dict[str, dict[str, Any]]) -> dict[str, A
     if op["op"] in ("delete", "withdraw"):
         raw = items.get(record_dn(record["key"]), {}).get("raw")
         entry = {**base, "op": "create" if op["op"] == "delete" else "noop", "before": None, "after": op["before"]}
-        if "core_links" in op:
-            refs = {name: value for name, value in op["before"]["refs"].items() if name not in op["core_links"]}
-            entry.update(core_links=op["core_links"], after={**op["before"], "refs": refs})
+        entry.update(_restored_links(op))
         return {**entry, "raw": raw} if raw else entry
     if not items:
         return None
@@ -766,9 +786,19 @@ def _reverse(op: dict[str, Any], sent: dict[str, dict[str, Any]]) -> dict[str, A
         "op": "update",
         "before": op["after"],
         "after": op["before"],
+        **_restored_links(op),
         "attributes": {dn: item["was"] for dn, item in items.items()},
         "expect": {dn: item["set"] for dn, item in items.items()},
     }
+
+
+def _restored_links(op: dict[str, Any]) -> dict[str, Any]:
+    """Put links to Nautobot records back by ID instead of by alias."""
+    links = op.get("previous_links")
+    if not links:
+        return {}
+    refs = {name: value for name, value in op["before"]["refs"].items() if name not in links}
+    return {"core_links": links, "after": {**op["before"], "refs": refs}}
 
 
 def store_change_for(
@@ -798,7 +828,6 @@ def store_change_for(
         New draft.
     """
     root_key = fabric.get_intent_key()
-    remember_core_links(operations)
     change, _findings = store_change(
         user,
         root_key=root_key,

@@ -18,7 +18,7 @@ from nautobot_aci_models.models import (
     StaticBinding,
     VmmController,
 )
-from nautobot_aci_models.permissions import restrict_queryset
+from nautobot_aci_models.permissions import restrict_queryset, visible_workflow_records
 
 
 def _extract_object(context: dict[str, Any], *extra_keys: str) -> Any:
@@ -235,7 +235,7 @@ class _ReviewChangeButton(Button):
         record = _extract_object(context)
         workflow = getattr(record, "approval_workflow", record)
         found = Change.objects.filter(scheduled_job_id=workflow.object_under_review_object_id)
-        return restrict_queryset(found, context["request"].user, "view").first()
+        return visible_workflow_records(found, context["request"].user).first()
 
     def should_render(self, context: dict[str, Any]) -> bool:
         """Show the button only on requests that deploy a change."""

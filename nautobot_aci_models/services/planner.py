@@ -542,6 +542,7 @@ def store_change(
     Returns:
         Tuple ``(change, findings)``.
     """
+    _remember_core_links(operations)
     counts = {"create": 0, "update": 0, "delete": 0, "noop": 0, "blocked": 0}
     for op in operations:
         counts[op["op"]] = counts.get(op["op"], 0) + 1
@@ -1001,29 +1002,42 @@ def apply_operations(
     return counts
 
 
-def remember_core_links(operations: list[dict[str, Any]]) -> None:
-    """Note which Nautobot records a deleted record is linked to, so that an undo can link them again.
-
-    Documents name such links by an alias, which only works when somebody has mapped it.
+def existing_keys(keys: list[list[Any]]) -> set[bytes]:
+    """Return which records exist in Nautobot.
 
     Args:
-        operations: Record operations; deletions are completed in place.
+        keys: Record keys.
+
+    Returns:
+        Canonical bytes of the keys that were found.
     """
-    records = _load_by_keys([op["key"] for op in operations if op["op"] == "delete"])
+    return set(_load_by_keys(keys))
+
+
+def _remember_core_links(operations: list[dict[str, Any]]) -> None:
+    """Note the links to Nautobot records that an operation removes or replaces, so that an undo can restore them.
+
+    Documents name such links by an alias, which only works when somebody has mapped it.
+    """
+    records = _load_by_keys([op["key"] for op in operations if op["op"] in ("delete", "update")])
     for op in operations:
-        record = records.get(canonical_json_bytes(op["key"])) if op["op"] == "delete" else None
+        record = records.get(canonical_json_bytes(op["key"])) if op["op"] in ("delete", "update") else None
         if record is None:
             continue
         links = {}
-        for name in [name for name, spec in RECORD_SCHEMAS[op["key"][0]].refs.items() if _is_core_ref(spec)]:
+        for name, spec in RECORD_SCHEMAS[op["key"][0]].refs.items():
+            if not _is_core_ref(spec):
+                continue
+            if op["op"] == "update" and op["before"]["refs"].get(name) == op["after"]["refs"].get(name):
+                continue
             if record._meta.get_field(name).many_to_many:
                 pks = [str(pk) for pk in getattr(record, name).values_list("pk", flat=True)]
             else:
                 pks = [str(getattr(record, f"{name}_id"))] if getattr(record, f"{name}_id") else []
-            if pks:
+            if pks or op["op"] == "update":
                 links[name] = pks
         if links:
-            op["core_links"] = links
+            op["previous_links"] = links
 
 
 def _delete_record(user: Any, key: list[Any], action: str) -> int:
@@ -1226,7 +1240,10 @@ def apic_source(fabric: Fabric | None) -> Source | None:
     if fabric is None:
         return None
     return Source.objects.filter(
-        fabric=fabric, active=True, adapter_profile__in=AdapterProfileChoices.APIC_PROFILES
+        fabric=fabric,
+        active=True,
+        adapter_profile__in=AdapterProfileChoices.APIC_PROFILES,
+        primary_integration__isnull=False,
     ).first()
 
 

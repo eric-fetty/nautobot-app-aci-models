@@ -56,7 +56,7 @@ The settings page links to the definition, and warns you while a group has no me
 - **Your edits are kept.** Turning the setting off and on again does not reset the definition.
 - **If somebody deletes the definition,** deployments stop instead of running without approval. Turn the setting off and on to create it again.
 
-Approvers can see the names of all fabrics, and every change that was submitted for deployment. To limit an approver group to certain fabrics, add constraints to those permissions. Give approvers the Viewer profile too if they should open the EPGs and ports a change mentions.
+Approvers can read every change that is submitted for their approval, even on fabrics they cannot open otherwise. Give them the Viewer profile too if they should open the EPGs and ports a change mentions.
 
 ## What protects the fabric
 

@@ -24,7 +24,7 @@ from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices
-from nautobot_aci_models.models import Change, Fabric
+from nautobot_aci_models.models import Change
 from nautobot_aci_models.services.deployer import compute_deploy_digest, deploy_obstacle
 from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError
 from nautobot_aci_models.services.schedules import job_arguments
@@ -39,8 +39,6 @@ _PARKED_CONSTRAINTS = {"job_model__module_name": JOB_MODULE, "job_model__job_cla
 
 # What Nautobot asks of an approver, limited to the approvals of this app: name, model, actions, constraints.
 _APPROVER_PERMISSIONS = (
-    ("ACI Models - Approver (Fabrics)", Fabric, ["view"], {}),
-    ("ACI Models - Approver (Changes)", Change, ["view"], {"scheduled_job__isnull": False}),
     (
         "ACI Models - Approver (Requests)",
         ApprovalWorkflow,
@@ -205,11 +203,12 @@ def request_deployment(user: Any, change: Change, *, digest: str, start_time: da
             )
         change.purge_at = None
         if needs_approval or start_time is not None:
-            change.scheduled_job = schedule
+            change.scheduled_job, change.job_result = schedule, None
             change.status = ChangeStatusChoices.AWAITING_APPROVAL if needs_approval else ChangeStatusChoices.SCHEDULED
             change.save()
             return change
         schedule.delete()
+        change.scheduled_job, change.job_result = None, None
         change.status = ChangeStatusChoices.SCHEDULED
         change.save()
     change.job_result = JobResult.enqueue_job(job, user, **job_arguments(JobResult.enqueue_job, arguments))
