@@ -56,6 +56,8 @@ You get `404 Not Found`. You can open the changes you created. To open other peo
 
 It follows a controller, so it is read-only in the forms. Use [New Change](changes.md), or [take it over](discovery.md#take-over-a-discovered-record) first.
 
+The same applies to bulk actions. Lists that hold only read-only records have no **Edit Selected** or **Delete Selected** button. If you select a mix for bulk edit, the read-only records are left out, and a message says how many.
+
 ### What Changed does not say who did it
 
 The change was found by comparing two reads, not in the audit log. Either the audit log no longer had it, or the APIC account may not read it. Collect more often, and check the message on the page.
@@ -76,7 +78,7 @@ The source page shows the last error, and the job log has the detail.
 | --- | --- | --- |
 | `MISSING_SECRETS` | The integration has no secrets group, or the group has no username and password for HTTP(S) | Check [step 1](discovery.md#step-1-store-the-credentials). The secret types must be **Username** and **Password** |
 | `SECRET_PROVIDER_ERROR` | Nautobot could not read a secret | Set the variable, file, or vault entry on the web server *and* every worker, then restart them |
-| `UNAUTHORIZED` | The APIC refused the login | Check the account. A login domain other than the default goes in the username, as `apic:<domain>\<user>` |
+| `UNAUTHORIZED` | The APIC refused the login, both in its default login domain and as a local account | Check the username and password. For any other login domain, put it in the username, as `apic:<domain>\<user>` |
 | `TIMEOUT`, `CONNECTION_ERROR` | The APIC could not be reached, or its certificate was not trusted | Test from the worker, not from your computer. See [Use a private certificate authority](discovery.md#use-a-private-certificate-authority) |
 | `TLS_VERIFICATION_REQUIRED` | The integration turns certificate checks off | Turn **Verify SSL** back on and set **CA File Path** |
 | `IDENTITY_MISMATCH` | A different cluster answered | Check the address and the source's expected identity |

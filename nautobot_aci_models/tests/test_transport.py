@@ -214,6 +214,64 @@ class ApicTransportTests(TransportTestCase):
         self.assert_code("UNAUTHORIZED", ApicHttpsTransport([integration(), integration("apic2")]).test_connection)
         self.assertFalse(any("apic2" in url for _, url, _ in self.calls))
 
+    def login_names(self) -> list[str]:
+        """Return the username sent with each login."""
+        return [
+            kwargs["json"]["aaaUser"]["attributes"]["name"] for _, url, kwargs in self.calls if "aaaLogin.json" in url
+        ]
+
+    def refuse_logins(self, status: int, accepted: str = "", domains: object = None) -> None:
+        """Refuse every login with ``status`` except the one for ``accepted``."""
+        original = super().respond
+
+        def _respond(method: str, url: str) -> object:
+            if "aaaLogin.json" in url and self.login_names()[-1] != accepted:
+                return FakeResponse({}, status)
+            if "aaaListDomains" in url:
+                return domains or {"imdata": []}
+            return original(method, url)
+
+        self.respond = _respond
+
+    def test_login_falls_back_to_a_local_account(self) -> None:
+        listed = {"imdata": [{"name": "TACACS"}, {"name": "LOCAL"}, {"name": "DefaultAuth"}]}
+        for domains, local in (
+            (listed, "apic:LOCAL\\user"),
+            ({"imdata": [{"name": "TACACS"}]}, "apic:fallback\\user"),
+            (FakeResponse({}, 403), "apic:fallback\\user"),
+        ):
+            with self.subTest(local=local, domains=domains):
+                self.calls.clear()
+                self.refuse_logins(401, accepted=local, domains=domains)
+                client = ApicHttpsTransport([integration()])
+                client.test_connection()
+                self.assertEqual(self.login_names(), ["user", local])
+
+                with mock.patch.object(transport_module, "SESSION_REFRESH_SECONDS", -1):
+                    client.read_tree("uni/tn-shop")
+                self.assertEqual(self.login_names(), ["user", local, local])
+
+    def test_login_refused_everywhere_stops_after_the_local_attempt(self) -> None:
+        self.refuse_logins(401)
+        self.assert_code("UNAUTHORIZED", ApicHttpsTransport([integration(), integration("apic2")]).test_connection)
+        self.assertEqual(self.login_names(), ["user", "apic:fallback\\user"])
+
+    def test_local_fallback_needs_a_401_and_a_username_without_a_domain(self) -> None:
+        for status, username in ((403, "user"), (503, "user"), (401, "apic:corp\\user")):
+            with (
+                self.subTest(status=status, username=username),
+                mock.patch.object(
+                    transport_module,
+                    "resolve_integration_credentials",
+                    lambda _integration, name=username: TransportCredentials(name, "pass"),
+                ),
+            ):
+                self.calls.clear()
+                self.refuse_logins(status)
+                with self.assertRaises(TransportError):
+                    ApicHttpsTransport([integration()]).test_connection()
+                self.assertEqual(self.login_names(), [username])
+
     def test_retry_after_accepts_seconds_and_dates(self) -> None:
         for header in ("3", format_datetime(timezone.now()), "nonsense"):
             with self.subTest(header=header):

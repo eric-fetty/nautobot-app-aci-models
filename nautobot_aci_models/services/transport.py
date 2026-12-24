@@ -45,6 +45,9 @@ MAX_SINGLE_READS = 40
 MAX_RETRY_AFTER_SECONDS = 10
 # APIC and Nexus Dashboard sessions can expire after 10 minutes; a run may last 15.
 SESSION_REFRESH_SECONDS = 8 * 60
+# Built-in APIC login domain for local accounts. APIC can refuse it while its remote servers are
+# reachable (the "Fallback Check" setting), so a domain named "local" is preferred when there is one.
+APIC_FALLBACK_DOMAIN = "fallback"
 
 _FALLBACK_ACCESS_TYPES = (
     SecretsGroupAccessTypeChoices.TYPE_HTTP,
@@ -72,9 +75,10 @@ _KNOWN_TRAILING_PREFIXES = ("/api", "/api/v0", "/api/v1", "/mso/api/v1")
 class TransportError(RuntimeError):
     """Sanitized transport failure with stable machine error code."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Initialize transport error with code and redacted message."""
+    def __init__(self, code: str, message: str, *, status: int = 0) -> None:
+        """Initialize transport error with code, redacted message and the HTTP status, if there was one."""
         self.code = code
+        self.status = status
         self.message = redact_text(message)
         super().__init__(self.message)
 
@@ -527,7 +531,11 @@ class BoundedHttpsTransport(BaseControllerTransport):
         if 300 <= resp.status_code < 400:
             raise TransportError("REDIRECT_FORBIDDEN", "HTTP redirects are forbidden on controller endpoints.")
         if resp.status_code in (401, 403):
-            raise TransportError("UNAUTHORIZED", f"Controller rejected credentials (HTTP {resp.status_code}).")
+            raise TransportError(
+                "UNAUTHORIZED",
+                f"Controller rejected credentials (HTTP {resp.status_code}).",
+                status=resp.status_code,
+            )
         if resp.status_code >= 500:
             raise TransportError("SERVER_ERROR", f"Controller returned HTTP {resp.status_code}.")
         if resp.status_code != 200:
@@ -551,13 +559,52 @@ class BoundedHttpsTransport(BaseControllerTransport):
 class ApicHttpsTransport(BoundedHttpsTransport):
     """APIC class-query client."""
 
+    # Username that only worked as a local account, so later logins skip the default domain.
+    _local_username = ""
+
     def _login(self, integration: Any, credentials: TransportCredentials) -> None:
-        """Log in with ``aaaLogin``, or use a configured bearer token."""
+        """Log in with ``aaaLogin``, or use a configured bearer token.
+
+        APIC checks a plain username only against its default login domain, such as TACACS+. When that
+        returns 401, the login is tried once more as a local account. A username that names its own
+        login domain (``apic:<domain>``) is used as is.
+        """
         del integration
         if credentials.token:
             self._session.headers["Authorization"] = f"Bearer {credentials.token}"
             return
-        payload = {"aaaUser": {"attributes": {"name": credentials.username, "pwd": credentials.password}}}
+        username = credentials.username
+        if username != self._local_username:
+            try:
+                self._send_login(username, credentials.password)
+                return
+            except TransportError as exc:
+                if exc.status != 401 or "\\" in username:
+                    raise
+        try:
+            self._send_login(f"apic:{self._local_domain()}\\{username}", credentials.password)
+        except TransportError as exc:
+            if exc.status != 401:
+                raise
+            raise TransportError(
+                "UNAUTHORIZED",
+                "APIC rejected the credentials in its default login domain and as a local account (HTTP 401).",
+                status=401,
+            ) from exc
+        self._local_username = username
+
+    def _local_domain(self) -> str:
+        """Return the login domain for local accounts, from the list APIC shows on its login page."""
+        try:
+            rows = self._request_json("GET", "/api/aaaListDomains.json").get("imdata")
+        except TransportError:
+            return APIC_FALLBACK_DOMAIN
+        names = [str(row.get("name") or "") for row in rows or [] if isinstance(row, dict)]
+        return next((name for name in names if name.casefold() == "local"), APIC_FALLBACK_DOMAIN)
+
+    def _send_login(self, name: str, password: str) -> None:
+        """Send one ``aaaLogin`` request."""
+        payload = {"aaaUser": {"attributes": {"name": name, "pwd": password}}}
         self._request_json("POST", "/api/aaaLogin.json", payload=payload)
 
     def _logout(self) -> None:
