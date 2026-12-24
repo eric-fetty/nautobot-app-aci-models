@@ -130,9 +130,9 @@ class ChangeAPIViewSet(ReadOnlyModelViewSet):
             change.save()
         return change_response(change, findings)
 
-    def retrieve(self, request: Request, pk: Any = None) -> Response:
+    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Return one change with its operations, blockers and result."""
-        del request, pk
+        del request, args, kwargs
         return change_response(self.get_object())
 
     def _run(self, work: Any) -> Response:

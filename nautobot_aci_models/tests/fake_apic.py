@@ -92,7 +92,7 @@ class FakeApic:
             self._apply(state, child, dn)
 
     @staticmethod
-    def _name(cls: str, attributes: dict[str, str], parent: str) -> str:
+    def _name(vendor_class: str, attributes: dict[str, str], parent: str) -> str:
         """Work out the DN of a restored child from its naming attribute."""
         names = {
             "fvAEPg": lambda: f"epg-{attributes['name']}",
@@ -107,4 +107,4 @@ class FakeApic:
             "vzEntry": lambda: f"e-{attributes['name']}",
             "vzRsSubjFiltAtt": lambda: f"rssubjFiltAtt-{attributes['tnVzFilterName']}",
         }
-        return f"{parent}/{names[cls]()}"
+        return f"{parent}/{names[vendor_class]()}"

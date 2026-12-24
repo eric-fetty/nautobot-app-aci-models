@@ -6,7 +6,6 @@ from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.http import HttpResponse
 from nautobot.apps.api import NautobotModelViewSet, ReadOnlyModelViewSet
 from rest_framework import permissions, status
 from rest_framework.exceptions import APIException
@@ -26,7 +25,6 @@ from nautobot_aci_models.api.serializers import (
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AuthorityChoices
 from nautobot_aci_models.filters import FILTERSETS_BY_MODEL
-from nautobot_aci_models.intent.canonical import canonical_json_bytes
 from nautobot_aci_models.intent.registry import build_intent_json_schema
 from nautobot_aci_models.models import (
     Change,
@@ -154,7 +152,7 @@ class DesignAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     root_model: type[Fabric] | type[Orchestrator] = Fabric
 
-    def get(self, request: Request, pk: Any) -> Response | HttpResponse:
+    def get(self, request: Request, pk: Any) -> Response:
         """Return the design, optionally for one tenant and with records that follow the controller."""
         root = restrict_queryset(self.root_model.objects.filter(pk=pk), request.user, "view").first()
         if root is None:
@@ -165,7 +163,7 @@ class DesignAPIView(APIView):
         )
         if document is None:
             return invalid_input(findings)
-        return private_no_store(HttpResponse(canonical_json_bytes(document), content_type="application/json"))
+        return private_no_store(Response(document))
 
 
 class SourceTestAPIView(APIView):

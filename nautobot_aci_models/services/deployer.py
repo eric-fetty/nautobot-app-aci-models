@@ -487,7 +487,7 @@ def _conclude(
         result["faults"] = _new_faults(client, change, faults_before or set())
     if status != ChangeStatusChoices.DEPLOYED:
         # The APIC's own explanation is the same for every object in a refused request.
-        result["error"] = next((outcome[dn] for dn in outcome if outcome[dn] != CONFIRMED), "")
+        result["error"] = next((message for message in outcome.values() if message != CONFIRMED), "")
     return _finish(change, status, **result)
 
 

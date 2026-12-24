@@ -199,6 +199,6 @@ class FabricEvent(PrimaryModel):
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """Copy the fabric from the source."""
-        if self.source_id and not self.fabric_id:
+        if self.source_id:
             self.fabric_id = self.source.fabric_id
         super().save(*args, **kwargs)
