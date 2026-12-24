@@ -443,7 +443,7 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                     severity=FindingSeverity.BLOCKING,
                     record_key=l3.get_intent_key(),
                     field_name="protocols",
-                    message=f"L3Out '{l3.name}' protocol combination {sorted(proto_set)} is unverified for rendering.",
+                    message=f"L3Out '{l3.name}' protocol combination {sorted(proto_set)} is unverified.",
                 )
             )
 

@@ -11,13 +11,17 @@ APP_NAME = "nautobot_aci_models"
 
 SETTING_DEFAULTS: dict[str, Any] = {
     "collection_enabled": False,
+    "deploy_enabled": False,
+    "require_approval": False,
     "endpoint_sampling": False,
+    "snapshot_full_hours": 48,
     "snapshot_retention_days": 30,
     "sample_retention_hours": 24,
     "dashboard_page_size": 50,
 }
 
 SETTING_BOUNDS: dict[str, tuple[int, int]] = {
+    "snapshot_full_hours": (1, 336),
     "snapshot_retention_days": (1, 365),
     "sample_retention_hours": (1, 24),
     "dashboard_page_size": (10, 100),

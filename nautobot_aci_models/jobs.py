@@ -1,19 +1,21 @@
-"""Registered Nautobot Jobs for ACI intent planning, export, read-only collection, population, and retention cleanup."""
+"""Nautobot Jobs that draft and deploy changes, read controllers, populate records, and clean up."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from django.core.exceptions import ValidationError
-from nautobot.apps.jobs import BooleanVar, ChoiceVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
+from django.db import transaction
+from nautobot.apps.jobs import BooleanVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
 
+from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
-from nautobot_aci_models.choices import ExportFormatChoices, SyncRunStatusChoices
+from nautobot_aci_models.choices import ChangeStatusChoices, SyncRunStatusChoices
 from nautobot_aci_models.intent.canonical import parse_strict_json
-from nautobot_aci_models.models import Fabric, Orchestrator, ReviewPlan, Source, SyncRun
-from nautobot_aci_models.permissions import can_manage_source, user_can_access_object
-from nautobot_aci_models.services.exporter import create_export_artifact
-from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.models import Change, Source, SyncRun
+from nautobot_aci_models.permissions import can_manage_source
+from nautobot_aci_models.services.approvals import approval_obstacle
+from nautobot_aci_models.services.deployer import deploy_change, is_current_request
+from nautobot_aci_models.services.planner import draft_change
 from nautobot_aci_models.services.population import OUTCOMES, populate_from_run
 from nautobot_aci_models.services.reconciliation import (
     collect_source_snapshot,
@@ -22,6 +24,7 @@ from nautobot_aci_models.services.reconciliation import (
 )
 from nautobot_aci_models.services.transport import build_source_transport
 
+WAITING_STATUSES = (ChangeStatusChoices.AWAITING_APPROVAL, ChangeStatusChoices.SCHEDULED)
 # Large fabrics hold tens of thousands of objects; Nautobot's default limit is 5 minutes.
 COLLECTION_SOFT_TIME_LIMIT = 2 * 60 * 60
 COLLECTION_TIME_LIMIT = COLLECTION_SOFT_TIME_LIMIT + 5 * 60
@@ -63,6 +66,7 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
         if run.status == SyncRunStatusChoices.FAILED:
             self.fail("Collection failed (%s): %s", run.error_code, run.summary.get("error", ""))
         else:
+            self.report_history(run.summary.get("history", {}))
             self.logger.info(
                 "Read %d objects in %d pages (status: %s).",
                 run.object_count,
@@ -71,6 +75,17 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
                 extra={"object": run},
             )
         return run
+
+    def report_history(self, history: dict[str, Any]) -> None:
+        """Log what changed on the fabric since the last read, and keep the history small."""
+        if history.get("audit_error"):
+            self.logger.warning(
+                "The APIC audit log could not be read, so What Changed can't name people: %s", history["audit_error"]
+            )
+        total = history.get("audit_events", 0) + history.get("snapshot_events", 0)
+        if total:
+            self.logger.info("Recorded %d fabric events. See What Changed.", total)
+        purge_expired_data()
 
     def populate(self, run: SyncRun, *, dry_run: bool, tenants: list[str] | None = None) -> dict[str, Any]:
         """Create and refresh discovered records, log the detail, and return the totals."""
@@ -87,110 +102,85 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
         return {"dry_run": dry_run, **result.totals(), "findings": len(result.findings)}
 
 
-class AciPreviewPlanJob(Job):
-    """Validate and preview an ``intent-v1`` JSON document without writing inventory."""
+class AciDraftChangeJob(Job):
+    """Create a draft change from an ``intent-v1`` JSON document."""
 
-    document_json = StringVar(description="Canonical nautobot-aci/intent/v1 JSON document.")
+    document_json = StringVar(label="Document", description="Design in nautobot-aci/intent/v1 JSON format.")
 
     class Meta:
         """Meta attributes."""
 
-        name = "ACI: Preview Intent Plan"
-        description = "Validate and diff a nautobot-aci/intent/v1 document without modifying Nautobot inventory."
+        name = "ACI: Draft Change From Document"
+        description = "Check a JSON design against Nautobot and create a draft change. No records are changed."
         has_sensitive_variables = False
 
     def run(self, *args: Any, document_json: str = "", **kwargs: Any) -> dict[str, Any]:
-        """Execute preview_plan with current user's permissions."""
+        """Create the draft with the current user's permissions."""
         del args, kwargs
-        doc = parse_strict_json(document_json)
-        plan, findings = preview_plan(self.user, document=doc)
-        if plan is None:
+        change, findings = draft_change(self.user, document=parse_strict_json(document_json))
+        if change is None:
             for finding in findings:
                 self.logger.error("%s: %s", finding.code, finding.message)
-            self.fail("Preview blocked with %d finding(s); no plan was created.", len(findings))
-            return {"plan_id": None, "findings": [f.to_dict() for f in findings]}
-        self.logger.info("Preview created plan %s (digest=%s, counts=%s).", plan.pk, plan.digest[:12], plan.counts)
-        return {"plan_id": str(plan.pk), "digest": plan.digest, "counts": plan.counts}
+            self.fail("No draft was created, because the document has %d problem(s).", len(findings))
+            return {"change_id": None, "findings": [f.to_dict() for f in findings]}
+        self.logger.info("Created a draft: %s.", change.counts, extra={"object": change})
+        return {"change_id": str(change.pk), "digest": change.digest, "counts": change.counts}
 
 
-class AciCommitPlanJob(Job):
-    """Commit an approved ReviewPlan by UUID and exact reviewed SHA-256 digest."""
+class AciDeployChangeJob(Job):
+    """Send one reviewed change to its fabric, check the result, and update Nautobot."""
 
-    plan_id = StringVar(description="ReviewPlan UUID.")
-    digest = StringVar(description="Exact reviewed SHA-256 digest.")
-
-    class Meta:
-        """Meta attributes."""
-
-        name = "ACI: Commit Reviewed Plan"
-        description = "Apply an approved ReviewPlan transactionally to Nautobot (never writes to APIC/NDO)."
-        has_sensitive_variables = False
-
-    def run(self, *args: Any, plan_id: str = "", digest: str = "", **kwargs: Any) -> dict[str, Any]:
-        """Commit the plan after rechecking user authorization and base revision."""
-        del args, kwargs
-        try:
-            plan = ReviewPlan.objects.filter(pk=plan_id.strip()).first()
-        except ValidationError as exc:
-            raise ValueError(f"'{plan_id}' is not a valid ReviewPlan UUID.") from exc
-        if plan is None:
-            raise ValueError(f"ReviewPlan '{plan_id}' was not found. It may have expired; run a new preview.")
-        committed = commit_plan(self.user, plan, digest=digest)
-        self.logger.info("Committed ReviewPlan %s (%s).", committed.pk, committed.commit_result)
-        return {"plan_id": str(committed.pk), "status": committed.status, "result": committed.commit_result}
-
-
-class AciExportArtifactJob(Job):
-    """Generate a protected export artifact for a Fabric or Orchestrator."""
-
-    fabric = ObjectVar(model=Fabric, required=False, description="Target ACI Fabric.")
-    orchestrator = ObjectVar(model=Orchestrator, required=False, description="Target Multi-Site Orchestrator.")
-    export_format = ChoiceVar(
-        choices=ExportFormatChoices.CHOICES,
-        default=ExportFormatChoices.INTENT_V1,
-        description="Output artifact format.",
+    change = ObjectVar(model=Change, description="Change to deploy. Compare it with the fabric on its page first.")
+    digest = StringVar(
+        label="Deployment digest", description="Shown under Technical Details. It proves which version was reviewed."
     )
 
     class Meta:
         """Meta attributes."""
 
-        name = "ACI: Export Intent or Vendor Plan"
-        description = "Resolve dependency closure and export a canonical native or allowlisted vendor plan artifact."
+        name = "ACI: Deploy Change"
+        description = "Send a reviewed change to the APIC, read it back, and record the result."
         has_sensitive_variables = False
+        soft_time_limit = 15 * 60
+        time_limit = 20 * 60
 
-    def run(
-        self,
-        *args: Any,
-        fabric: Fabric | None = None,
-        orchestrator: Orchestrator | None = None,
-        export_format: str = ExportFormatChoices.INTENT_V1,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        """Export artifact strictly scoped to the requesting user's permissions."""
+    def _give_up(self, change: Change, status: str, reason: str) -> None:
+        """Close the request this job belongs to, but never a later one for the same change."""
+        with transaction.atomic():
+            locked = Change.objects.select_for_update().get(pk=change.pk)
+            if locked.status in WAITING_STATUSES and is_current_request(locked, self.job_result):
+                locked.status, locked.result = status, {"error": redact_text(reason)}
+                locked.save(update_fields=["status", "result", "last_updated"])
+
+    def run(self, *args: Any, change: Change | None = None, digest: str = "", **kwargs: Any) -> dict[str, Any]:
+        """Deploy the change with the permissions of the person who requested it."""
         del args, kwargs
-        root = fabric or orchestrator
-        if root is None:
-            raise ValueError("Specify either a Fabric or an Orchestrator to export.")
-        if not user_can_access_object(self.user, root, "view"):
-            raise PermissionError("User lacks view permission on the selected root.")
-        artifact, findings = create_export_artifact(self.user, root, export_format=export_format)
-        if artifact is None:
-            for finding in findings:
-                if finding.is_blocking:
-                    self.logger.error("%s: %s", finding.code, finding.message)
-            self.fail("Export blocked with %d finding(s); no artifact was created.", len(findings))
-            return {"artifact_id": None, "findings": [f.to_dict() for f in findings]}
-        self.logger.info(
-            "Exported artifact %s (%d bytes, sha256=%s).",
-            artifact.pk,
-            artifact.byte_length,
-            artifact.content_digest[:12],
-        )
-        return {
-            "artifact_id": str(artifact.pk),
-            "content_digest": artifact.content_digest,
-            "byte_length": artifact.byte_length,
-        }
+        if change is None:
+            raise ValueError("Change is required.")
+        if not is_current_request(change, self.job_result):
+            raise ValueError("This change was canceled or requested again since this job was queued.")
+        obstacle = approval_obstacle(change, self.job_result)
+        if obstacle:
+            self._give_up(change, ChangeStatusChoices.DENIED, obstacle)
+            raise PermissionError(obstacle)
+        if change.status != ChangeStatusChoices.SCHEDULED:
+            raise ValueError(f"This change is {change.get_status_display().lower()}. Deploy it from its own page.")
+        try:
+            change = deploy_change(
+                self.user, change, digest=digest.strip(), job_result=self.job_result, log=self.logger.info
+            )
+        except Exception as exc:
+            # Refused before anything was sent. Say so on the change instead of leaving it waiting.
+            self._give_up(change, ChangeStatusChoices.FAILED, str(exc))
+            raise
+        output = {"change_id": str(change.pk), "status": change.status}
+        for fault in change.result.get("faults", []):
+            self.logger.warning("The APIC raised fault %s: %s", fault["code"], fault["message"])
+        if change.status == ChangeStatusChoices.DEPLOYED:
+            self.logger.info("Deployed and confirmed.", extra={"object": change})
+        else:
+            self.fail("%s: %s", change.get_status_display(), change.result.get("error", ""))
+        return output
 
 
 class AciTestSourceJob(Job):
@@ -296,7 +286,7 @@ class AciPopulateFabricJob(_CollectionJob):
 
 
 class AciRetentionCleanupJob(Job):
-    """Purge superseded snapshots, closed findings, expired plans/artifacts, and expired endpoint samples."""
+    """Purge superseded snapshots, closed findings, unused drafts, and expired endpoint samples."""
 
     dry_run = BooleanVar(default=False, description="Log retention configuration without deleting rows.")
 
@@ -304,7 +294,7 @@ class AciRetentionCleanupJob(Job):
         """Meta attributes."""
 
         name = "ACI: Retention Cleanup"
-        description = "Purge expired ACI snapshots, closed findings, review plans, artifacts, and endpoint samples."
+        description = "Purge expired ACI snapshots, closed findings, unused drafts, and endpoint samples."
         is_singleton = True
         has_sensitive_variables = False
 
@@ -324,9 +314,8 @@ class AciRetentionCleanupJob(Job):
 
 
 register_jobs(
-    AciPreviewPlanJob,
-    AciCommitPlanJob,
-    AciExportArtifactJob,
+    AciDraftChangeJob,
+    AciDeployChangeJob,
     AciTestSourceJob,
     AciCollectSourceJob,
     AciPopulateFabricJob,

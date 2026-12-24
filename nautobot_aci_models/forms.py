@@ -176,10 +176,32 @@ class AciSettingsForm(forms.Form):
         label="Enable Read-Only Controller Collection",
         help_text="Allow scheduled and on-demand read-only collection jobs for configured ACI/NDO/ND sources.",
     )
+    deploy_enabled = forms.BooleanField(
+        required=False,
+        label="Allow Deploying Changes to Fabrics",
+        help_text=(
+            "Let people with the deploy permission change fabrics. Each fabric also needs a deployment integration "
+            "on its discovery source. Nautobot workers must be able to reach the APIC over HTTPS."
+        ),
+    )
+    require_approval = forms.BooleanField(
+        required=False,
+        label="Require Approval Before Deploying",
+        help_text=(
+            "Uses Nautobot's job approvals. Turning this on creates an approval definition and an empty group, "
+            "'ACI Change Approvers'. Add people to the group, or edit the definition."
+        ),
+    )
     endpoint_sampling = forms.BooleanField(
         required=False,
         label="Enable Operational Endpoint Sampling",
-        help_text="Opt-in bounded operational endpoint cache (excluded from intent exports and change logs).",
+        help_text="Opt-in bounded operational endpoint cache (not part of designs or change logs).",
+    )
+    snapshot_full_hours = forms.IntegerField(
+        min_value=1,
+        max_value=336,
+        label="Keep Every Snapshot For (Hours)",
+        help_text="Older snapshots are thinned to one per day, which keeps hourly collection small (1-336).",
     )
     snapshot_retention_days = forms.IntegerField(
         min_value=1,

@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}What Changed{% endblock %}
+{% block content %}
+    {% if not fabrics %}
+        <div class="alert alert-info">There is no fabric to show yet. <a href="{% url 'plugins:nautobot_aci_models:overview' %}">Set one up first.</a></div>
+    {% else %}
+        <form method="get" class="card mb-16">
+            <div class="card-body d-flex flex-wrap gap-12 align-items-end">
+                <div><label class="form-label" for="wc-fabric">Fabric</label>
+                    <select class="form-select" id="wc-fabric" name="fabric">{% for item in fabrics %}<option value="{{ item.pk }}"{% if item.pk == fabric.pk %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></div>
+                <div><label class="form-label" for="wc-range">When</label>
+                    <select class="form-select" id="wc-range" name="range">
+                        {% for value, label in ranges %}<option value="{{ value }}"{% if value == chosen_range %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                        <option value="custom"{% if chosen_range == "custom" %} selected{% endif %}>Exact times</option>
+                    </select></div>
+                <div class="wc-custom"{% if chosen_range != "custom" %} hidden{% endif %}><label class="form-label" for="wc-start">From</label>
+                    <input class="form-control" type="datetime-local" id="wc-start" name="start"{% if chosen_range == "custom" %} value="{{ start|date:'Y-m-d\TH:i' }}"{% endif %}></div>
+                <div class="wc-custom"{% if chosen_range != "custom" %} hidden{% endif %}><label class="form-label" for="wc-end">To</label>
+                    <input class="form-control" type="datetime-local" id="wc-end" name="end"{% if chosen_range == "custom" %} value="{{ end|date:'Y-m-d\TH:i' }}"{% endif %}></div>
+                <div><label class="form-label" for="wc-tenant">Tenant</label>
+                    <select class="form-select" id="wc-tenant" name="tenant"><option value="">All</option>{% for item in tenants %}<option{% if item == filters.tenant %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></div>
+                <div><label class="form-label" for="wc-person">Who</label>
+                    <select class="form-select" id="wc-person" name="person"><option value="">Anybody</option>{% for item in people %}<option{% if item == filters.person %} selected{% endif %}>{{ item }}</option>{% endfor %}</select></div>
+                <div><label class="form-label" for="wc-action">Action</label>
+                    <select class="form-select" id="wc-action" name="action"><option value="">Any</option>{% for value, label in actions %}<option value="{{ value }}"{% if value == filters.action %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+                <div class="flex-grow-1"><label class="form-label" for="wc-q">Containing</label>
+                    <input class="form-control" type="search" id="wc-q" name="q" value="{{ filters.q }}" placeholder="VLAN 130, web, port 1/8"></div>
+                <button type="submit" class="btn btn-primary">Show</button>
+            </div>
+        </form>
+
+        {% if not source %}
+            <div class="alert alert-info">This fabric isn't connected to an APIC, so there is nothing to show. <a href="{% url 'plugins:nautobot_aci_models:source_add' %}">Add a discovery source.</a></div>
+        {% else %}
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-8 mb-12">
+                <span class="text-secondary">
+                    {{ total }} change{{ total|pluralize }}{% if is_truncated %} (only the newest are shown; choose a shorter time){% endif %}.
+                    {% if last_run %}Fabric last read {{ last_run.started_at|timesince }} ago.{% else %}The fabric has not been read yet.{% endif %}
+                    {% if last_run.summary.history.audit_error %}<strong>People can't be named, because the audit log could not be read: {{ last_run.summary.history.audit_error }}</strong>{% endif %}
+                </span>
+                {% if can_refresh %}
+                    <form method="post">
+                        {% csrf_token %}
+                        <input type="hidden" name="fabric" value="{{ fabric.pk }}">
+                        <input type="hidden" name="query" value="{{ query }}">
+                        <button type="submit" class="btn btn-secondary"><span class="mdi mdi-refresh" aria-hidden="true"></span> Check now</button>
+                    </form>
+                {% endif %}
+            </div>
+
+            {% if drift %}
+                <div class="card mb-16">
+                    <div class="card-header"><strong>Doesn't match your design ({{ drift_total }})</strong></div>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead><tr><th scope="col">What</th><th scope="col">Your design</th><th scope="col">On the APIC</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+                            <tbody>
+                                {% for item in drift %}
+                                    <tr>
+                                        <td>{{ item.name }}: {{ item.field }}<div class="small text-secondary">in {{ item.scope }}</div></td><td>{{ item.design }}</td><td>{{ item.fabric }}</td>
+                                        <td class="text-end text-nowrap">
+                                            <form method="post" class="d-inline" action="{% url 'plugins:nautobot_aci_models:draft_from_event' kind='accept' pk=item.pk %}">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button class="btn btn-secondary btn-sm" type="submit">Accept it</button></form>
+                                            <form method="post" class="d-inline" action="{% url 'plugins:nautobot_aci_models:draft_from_event' kind='enforce' pk=item.pk %}">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button class="btn btn-secondary btn-sm" type="submit">Put it back</button></form>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% endif %}
+
+            <div class="card">
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead><tr><th scope="col">When</th><th scope="col">What changed</th><th scope="col">Who</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            {% for group in page %}
+                                {% with event=group.event %}
+                                    <tr>
+                                        <td class="text-nowrap">{{ event.occurred_at|date:"M j, H:i:s" }}{% if event.origin == "snapshot" %}<div class="small text-secondary">or shortly before</div>{% endif %}</td>
+                                        <td>
+                                            {% if event.action == "created" %}<span class="mdi mdi-plus-circle text-success" title="Added"></span>{% elif event.action == "deleted" %}<span class="mdi mdi-minus-circle text-danger" title="Removed"></span>{% else %}<span class="mdi mdi-pencil-circle text-warning" title="Changed"></span>{% endif %}
+                                            {{ event.summary }}
+                                            {% if event.differences or group.details %}
+                                                <details class="small mt-4">
+                                                    <summary>{% if group.details %}{{ group.details|length }} more thing{{ group.details|length|pluralize }} inside{% else %}Details{% endif %}</summary>
+                                                    {% for item in group.details %}<div>{{ item.summary }}</div>{% endfor %}
+                                                    {% if event.action == "modified" or not group.details %}
+                                                        {% for row in event.differences %}<div>{{ row.label }}: {% if event.action == "modified" %}<del>{{ row.before }}</del> <span class="visually-hidden">changed to</span> <span class="mdi mdi-arrow-right" aria-hidden="true"></span> <strong>{{ row.after }}</strong>{% elif event.action == "deleted" %}{{ row.before }}{% else %}{{ row.after }}{% endif %}</div>{% endfor %}
+                                                    {% endif %}
+                                                    <code class="text-break">{{ event.external_key }}</code>
+                                                </details>
+                                            {% endif %}
+                                        </td>
+                                        <td>{% if event.change %}<a href="{{ event.change.get_absolute_url }}">{{ event.change }}</a><div class="small text-secondary">{{ event.change.deployed_by }}, from Nautobot</div>{% else %}{{ event.person|default:"Unknown" }}{% endif %}</td>
+                                        <td class="text-end">
+                                            {% if group.can_put_back %}
+                                                <form method="post" action="{% url 'plugins:nautobot_aci_models:draft_from_event' kind='put-back' pk=event.pk %}">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button class="btn btn-secondary btn-sm text-nowrap" type="submit">Put it back</button></form>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endwith %}
+                            {% empty %}
+                                <tr><td colspan="4" class="text-secondary">Nothing changed in this period{% if filters.tenant or filters.person or filters.action or filters.q %} that matches your filters{% endif %}.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if page.paginator.num_pages > 1 %}
+                    <div class="card-footer d-flex justify-content-between align-items-center">
+                        {% if page.has_previous %}<a class="btn btn-secondary btn-sm" href="?{{ query }}&amp;page={{ page.previous_page_number }}">Newer</a>{% else %}<span></span>{% endif %}
+                        <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+                        {% if page.has_next %}<a class="btn btn-secondary btn-sm" href="?{{ query }}&amp;page={{ page.next_page_number }}">Older</a>{% else %}<span></span>{% endif %}
+                    </div>
+                {% endif %}
+            </div>
+        {% endif %}
+    {% endif %}
+{% endblock %}
+{% block javascript %}
+    {{ block.super }}
+    <script>
+        const range = document.getElementById("wc-range");
+        const toggle = () => document.querySelectorAll(".wc-custom").forEach((item) => {
+            item.hidden = range.value !== "custom";
+            item.querySelector("input").disabled = item.hidden;
+        });
+        if (range) { range.addEventListener("change", toggle); toggle(); }
+    </script>
+{% endblock %}

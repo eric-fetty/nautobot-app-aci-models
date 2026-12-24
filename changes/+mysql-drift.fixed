@@ -1,0 +1,1 @@
+Fixed drift findings that stayed open on MySQL after the difference was gone.

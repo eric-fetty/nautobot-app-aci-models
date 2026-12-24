@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.db.models import Model, Q, QuerySet
+from nautobot.extras.models import ApprovalWorkflow
 
 APP_LABEL = "nautobot_aci_models"
 
@@ -125,12 +126,12 @@ def user_can_access_object(user: Any, obj: Model, action: str = "view") -> bool:
 
 
 def visible_workflow_records(queryset: QuerySet, user: Any) -> QuerySet:
-    """Return the plans or artifacts ``user`` may open: those granted by permission, plus their own.
+    """Return the changes ``user`` may open: those granted by permission, their own, and those they may approve.
 
-    Creators keep access only while they can still view the record's root.
+    Permission and authorship count only while the user can view the fabric or orchestrator.
 
     Args:
-        queryset: ``ReviewPlan`` or ``Artifact`` queryset.
+        queryset: ``Change`` queryset.
         user: Requesting user.
 
     Returns:
@@ -143,10 +144,15 @@ def visible_workflow_records(queryset: QuerySet, user: Any) -> QuerySet:
     for name in ("fabric", "orchestrator"):
         related = queryset.model._meta.get_field(name).related_model
         roots[name] = restrict_queryset(related.objects.all(), user, "view").values("pk")
-    # A plan that will create a new root has no root yet.
+    # A change that will create a new root has no root yet.
     root_visible = Q(fabric__in=roots["fabric"]) | Q(orchestrator__in=roots["orchestrator"])
     root_visible |= Q(fabric__isnull=True, orchestrator__isnull=True)
-    return queryset.filter(Q(pk__in=permitted) | (Q(created_by=user) & root_visible))
+    granted = root_visible & (Q(pk__in=permitted) | Q(created_by=user))
+    # Whoever is asked to approve a change must be able to read it.
+    asked = ApprovalWorkflow.objects.filter(
+        approval_workflow_stages__approval_workflow_stage_definition__approver_group__in=user.groups.all()
+    )
+    return queryset.filter(granted | Q(scheduled_job__in=asked.values("object_under_review_object_id")))
 
 
 def user_can_access_root_and_object(user: Any, obj: Model, action: str = "view") -> bool:

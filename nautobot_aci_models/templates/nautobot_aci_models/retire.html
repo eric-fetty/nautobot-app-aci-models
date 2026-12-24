@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% load form_helpers %}
+{% block title %}Retire an Application{% endblock %}
+{% block content %}
+    {% if not result %}
+        <form method="get" class="card">
+            <div class="card-body">
+                <p>Choose what to retire. You see what goes and what stays before anything is created.</p>
+                {% render_form form %}
+            </div>
+            <div class="card-footer"><button type="submit" class="btn btn-primary">Show what would be removed</button></div>
+        </form>
+    {% else %}
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="fabric" value="{{ form.cleaned_data.fabric.pk }}">
+            <input type="hidden" name="application" value="{{ form.cleaned_data.application.pk }}">
+            {% if form.cleaned_data.epg %}<input type="hidden" name="epg" value="{{ form.cleaned_data.epg.pk }}">{% endif %}
+            {% if problem %}<div class="alert alert-danger" role="alert">{{ problem }}</div>{% endif %}
+            {% if result.obstacles %}
+                <div class="alert alert-danger" role="alert"><strong>This can't be retired from here:</strong><ul class="mb-0">{% for text in result.obstacles %}<li>{{ text }}</li>{% endfor %}</ul></div>
+            {% endif %}
+            <div class="row">
+                <div class="col-lg-6">
+                    <div class="card mb-16"><div class="card-header"><strong>Will be removed ({{ result.removed|length }})</strong></div>
+                        <ul class="list-group list-group-flush">{% for item in result.removed %}<li class="list-group-item"><span class="mdi mdi-minus-circle text-danger" aria-hidden="true"></span> {{ item.name }}{% if item.scope %} <span class="small text-secondary">in {{ item.scope }}</span>{% endif %}</li>{% endfor %}</ul></div>
+                </div>
+                <div class="col-lg-6">
+                    <div class="card mb-16"><div class="card-header"><strong>Will stay ({{ result.kept|length }})</strong></div>
+                        <ul class="list-group list-group-flush">{% for item in result.kept %}<li class="list-group-item"><strong>{{ item.name }}</strong><div class="small text-secondary">{{ item.reason }}</div></li>{% empty %}<li class="list-group-item">Nothing is shared.</li>{% endfor %}</ul></div>
+                    <div class="card mb-16"><div class="card-header"><strong>Still in use right now ({{ result.endpoints|length }})</strong></div>
+                        {% if result.endpoint_error %}<div class="card-body">{{ result.endpoint_error }}</div>
+                        {% elif result.endpoints %}
+                            <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th scope="col">EPG</th><th scope="col">MAC</th><th scope="col">IP</th></tr></thead><tbody>{% for item in result.endpoints|slice:":100" %}<tr><td>{{ item.epg }}</td><td><code>{{ item.mac }}</code></td><td>{{ item.ip }}</td></tr>{% endfor %}</tbody></table></div>
+                            <div class="card-body"><div class="form-check"><input class="form-check-input" type="checkbox" name="accept_active" value="1" id="aci-active"><label class="form-check-label" for="aci-active">These devices may lose their connection</label></div></div>
+                        {% else %}<div class="card-body">The APIC sees no devices on these EPGs.</div>{% endif %}</div>
+                </div>
+            </div>
+            <div class="card"><div class="card-body">
+                <label class="form-label" for="aci-name">Type <strong>{{ target.name }}</strong> to continue</label>
+                <input class="form-control" id="aci-name" name="name" autocomplete="off" required>
+                <div class="form-text">This creates a draft. Nothing is removed until it is deployed, and you can undo it afterwards.</div>
+            </div><div class="card-footer d-flex gap-8">
+                {% if not result.obstacles %}<button type="submit" class="btn btn-primary">Review as a change</button>{% endif %}
+                <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:retire' %}">Choose something else</a>
+            </div></div>
+        </form>
+    {% endif %}
+{% endblock %}

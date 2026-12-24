@@ -1149,35 +1149,61 @@ class DriftStatusChoices(ChoiceSet):
     )
 
 
-class PlanStatusChoices(ChoiceSet):
-    """ReviewPlan lifecycle statuses."""
+class ChangeStatusChoices(ChoiceSet):
+    """Life of a change, from draft to deployed."""
 
-    PREVIEW = "preview"
-    COMMITTED = "committed"
+    DRAFT = "draft"
+    DESIGN_SAVED = "design_saved"
+    AWAITING_APPROVAL = "awaiting_approval"
+    SCHEDULED = "scheduled"
+    DEPLOYING = "deploying"
+    DEPLOYED = "deployed"
+    PARTLY_DEPLOYED = "partly_deployed"
     FAILED = "failed"
-    EXPIRED = "expired"
+    UNKNOWN = "unknown"
+    DENIED = "denied"
+    CANCELED = "canceled"
+    UNDONE = "undone"
 
     CHOICES = (
-        (PREVIEW, "Preview"),
-        (COMMITTED, "Committed"),
+        (DRAFT, "Draft"),
+        (DESIGN_SAVED, "Saved In Nautobot Only"),
+        (AWAITING_APPROVAL, "Awaiting Approval"),
+        (SCHEDULED, "Scheduled"),
+        (DEPLOYING, "Deploying"),
+        (DEPLOYED, "Deployed"),
+        (PARTLY_DEPLOYED, "Partly Deployed"),
         (FAILED, "Failed"),
-        (EXPIRED, "Expired"),
+        (UNKNOWN, "Outcome Unknown"),
+        (DENIED, "Denied"),
+        (CANCELED, "Canceled"),
+        (UNDONE, "Undone"),
     )
 
 
-class ExportFormatChoices(ChoiceSet):
-    """Supported export artifact formats."""
+class EventActionChoices(ChoiceSet):
+    """What happened to an object on the fabric."""
 
-    INTENT_V1 = "intent-v1"
-    APIC_PLAN_V1 = "apic-plan-v1"
-    NDO_PLAN_V1 = "ndo-plan-v1"
-    ND_PLAN_V1 = "nd-plan-v1"
+    CREATED = "created"
+    MODIFIED = "modified"
+    DELETED = "deleted"
 
     CHOICES = (
-        (INTENT_V1, "Native Intent v1 (JSON)"),
-        (APIC_PLAN_V1, "APIC Plan v1 (JSON)"),
-        (NDO_PLAN_V1, "NDO Plan v1 (JSON)"),
-        (ND_PLAN_V1, "Unified ND Plan v1 (JSON)"),
+        (CREATED, "Added"),
+        (MODIFIED, "Changed"),
+        (DELETED, "Removed"),
+    )
+
+
+class EventOriginChoices(ChoiceSet):
+    """Where the app learned about a fabric event."""
+
+    AUDIT_LOG = "audit_log"
+    SNAPSHOT = "snapshot"
+
+    CHOICES = (
+        (AUDIT_LOG, "APIC Audit Log"),
+        (SNAPSHOT, "Comparing Snapshots"),
     )
 
 

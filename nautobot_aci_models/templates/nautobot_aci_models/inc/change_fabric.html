@@ -1,0 +1,47 @@
+{% if blockers %}
+    <div class="alert alert-danger" role="alert">
+        <strong>This can't be deployed yet:</strong>
+        <ul class="mb-0">{% for text in blockers %}<li>{{ text }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if warnings %}
+    <div class="alert alert-warning" role="alert">
+        <ul class="mb-0">{% for text in warnings %}<li>{{ text }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if device_rows %}
+    <div class="table-responsive">
+        <table class="table table-sm mb-0">
+            <thead>
+                <tr><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Settings</th>{% if object.result.outcome %}<th scope="col">Result</th>{% endif %}</tr>
+            </thead>
+            <tbody>
+                {% for row in device_rows %}
+                    <tr>
+                        <td>
+                            {% if row.action == "delete" %}<span class="badge bg-danger">Remove</span>
+                            {% elif row.action == "update" %}<span class="badge bg-warning">Change</span>
+                            {% elif row.action == "restore" %}<span class="badge bg-success">Restore</span>
+                            {% else %}<span class="badge bg-success">Add</span>{% endif %}
+                        </td>
+                        <td>{{ row.name }}{% if row.scope %}<div class="small text-secondary">in {{ row.scope }}</div>{% endif %}<code class="small text-break">{{ row.dn }}</code></td>
+                        <td class="small">
+                            {% if row.action == "update" %}
+                                {% for item in row.values %}<div>{{ item.name }}: <del>{{ item.before|default:"blank" }}</del> <span class="visually-hidden">changes to</span> <span class="mdi mdi-arrow-right" aria-hidden="true"></span> <strong>{{ item.after|default:"blank" }}</strong></div>{% endfor %}
+                            {% elif row.values %}
+                                <details><summary>{{ row.values|length }} setting{{ row.values|length|pluralize }}</summary>{% for item in row.values %}<div>{{ item.name }}: <strong>{{ item.after }}</strong></div>{% endfor %}</details>
+                            {% endif %}
+                        </td>
+                        {% if object.result.outcome %}
+                            <td>{% if row.outcome == "confirmed" %}<span class="badge bg-success">Confirmed</span>{% else %}<span class="badge bg-danger">Not done</span> <span class="small">{{ row.outcome }}</span>{% endif %}</td>
+                        {% endif %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if omitted %}<p class="small text-secondary mt-8 mb-0">{{ omitted }} more not shown. The REST API returns the full list.</p>{% endif %}
+{% elif not blockers %}
+    <p class="mb-0">Nothing. The fabric already matches.</p>
+{% endif %}
+<p class="small text-secondary mt-8 mb-0">Compared with the live fabric on {{ prepared_at }}. It is checked again right before anything is sent.</p>

@@ -257,7 +257,7 @@ def evaluate_release_and_form_factor(
                 severity=FindingSeverity.BLOCKING,
                 record_key=record_key,
                 field_name="cluster_kind",
-                message=f"Cluster kind '{cluster_kind}' is not verified for production rendering.",
+                message=f"Cluster kind '{cluster_kind}' is not verified for production use.",
             )
         )
     elif cluster_kind == "mini":
@@ -302,7 +302,7 @@ def evaluate_release_and_form_factor(
                 severity=FindingSeverity.BLOCKING,
                 record_key=record_key,
                 field_name="deployment",
-                message="Legacy dual-fabric DCI or retired topology is inventory-only and cannot be rendered.",
+                message="Legacy dual-fabric DCI or retired topology is inventory-only.",
             )
         )
 
@@ -380,7 +380,7 @@ def evaluate_back_to_back_multipod(
                 severity=FindingSeverity.BLOCKING,
                 record_key=record_key,
                 field_name="remote_leaf",
-                message="Simultaneous Remote Leaf and back-to-back Multi-Pod is unverified and blocked for rendering.",
+                message="Simultaneous Remote Leaf and back-to-back Multi-Pod is unverified.",
             )
         )
     return findings

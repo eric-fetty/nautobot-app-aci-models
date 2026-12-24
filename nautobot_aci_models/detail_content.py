@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Model
 from django.urls import reverse
-from django.utils import timezone
-from django.utils.formats import date_format
 from nautobot.apps.ui import (
     Button,
     ButtonColorChoices,
-    KeyValueTablePanel,
     ObjectDetailContent,
     ObjectFieldsPanel,
     ObjectsTablePanel,
@@ -24,301 +19,22 @@ from nautobot.apps.ui import (
 from nautobot.extras.models import Job
 
 from nautobot_aci_models.app_settings import get_setting
-from nautobot_aci_models.choices import AdapterProfileChoices, DriftStatusChoices, PlanStatusChoices
-from nautobot_aci_models.intent.canonical import compute_key_digest
-from nautobot_aci_models.intent.paths import describe_access_path
+from nautobot_aci_models.change_content import build_change_content
+from nautobot_aci_models.choices import AdapterProfileChoices, DriftStatusChoices
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
-    Artifact,
+    Change,
     Finding,
     Ownership,
-    ReviewPlan,
     Source,
     SyncRun,
 )
 from nautobot_aci_models.permissions import can_manage_source, restrict_queryset
+from nautobot_aci_models.record_content import record_buttons, record_panels
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 from nautobot_aci_models.tables import TABLES_BY_MODEL
 
-# Large documents can hold thousands of records; the REST API returns the full list.
-MAX_OPERATION_ROWS = 500
-
 _INTERNAL_FIELDS = ("canonical_key", "key_digest")
-# Export payloads are served only by the artifact download endpoint, which sends no-store headers.
-_EXCLUDED_FIELDS: dict[type[Model], tuple[str, ...]] = {Artifact: ("payload",)}
-
-
-def _local_time(value: Any) -> str | None:
-    """Format a datetime in the active timezone, naming that timezone."""
-    if value is None:
-        return None
-    local = timezone.localtime(value)
-    return f"{date_format(local, 'DATETIME_FORMAT')} {local.tzname()}"
-
-
-def _plan_source(plan: ReviewPlan) -> str:
-    """Describe where a plan came from."""
-    kind, _, recipe = plan.plan_kind.partition(":")
-    if kind == "recipe":
-        return f"Design recipe: {recipe.replace('_', ' ')}"
-    return kind.replace("_", " ").capitalize()
-
-
-def plan_outcome(plan: ReviewPlan) -> dict[str, str]:
-    """Explain in one sentence what happened to a plan.
-
-    A plan keeps its ``preview`` status after the commit window closes unless somebody tries
-    to commit it, so expiry is derived from the clock here.
-
-    Args:
-        plan: Plan to explain.
-
-    Returns:
-        Dictionary with ``label``, ``color`` (Bootstrap contextual name), and ``message``.
-    """
-    if plan.status == PlanStatusChoices.COMMITTED:
-        return {
-            "label": "Saved",
-            "color": "success",
-            "message": f"This plan was saved to Nautobot on {_local_time(plan.committed_at)}.",
-        }
-    if plan.status == PlanStatusChoices.FAILED:
-        reason = (plan.commit_result or {}).get("error", "No reason was recorded.")
-        return {"label": "Failed", "color": "danger", "message": f"Nothing was saved. {reason}"}
-    if plan.status == PlanStatusChoices.EXPIRED or timezone.now() > plan.expires_at:
-        return {
-            "label": "Expired",
-            "color": "secondary",
-            "message": "Nothing was saved, and this plan can no longer be used. Create a new preview to continue.",
-        }
-    if (plan.counts or {}).get("blocked"):
-        return {
-            "label": "Blocked",
-            "color": "danger",
-            "message": "Nothing was saved. This plan cannot be saved while it contains blocked records.",
-        }
-    if not (plan.counts or {}).get("create") and not (plan.counts or {}).get("update"):
-        return {"label": "Nothing to save", "color": "secondary", "message": "Every record already matches this plan."}
-    return {
-        "label": "Not saved yet",
-        "color": "info",
-        "message": f"{plan.created_by} can save this plan until {_local_time(plan.expires_at)}.",
-    }
-
-
-def _plan_summary(plan: ReviewPlan, user: Any) -> dict[str, Any]:
-    """Return the facts a reader needs to identify a plan."""
-    root = plan.fabric or plan.orchestrator
-    if root is not None and not restrict_queryset(type(root).objects.filter(pk=root.pk), user, "view").exists():
-        root = None
-    return {
-        "Applies To": root or " ".join(str(part) for part in plan.root_key),
-        "Source": _plan_source(plan),
-        "Created By": str(plan.created_by),
-        "Created": _local_time(plan.created),
-        "Save Deadline": _local_time(plan.expires_at),
-        "Saved": _local_time(plan.committed_at),
-    }
-
-
-def _plan_technical_details(plan: ReviewPlan, _user: Any) -> dict[str, Any]:
-    """Return the identifiers used by the REST API and Jobs."""
-    return {
-        "Plan ID": str(plan.pk),
-        "Plan Digest (SHA-256)": plan.digest,
-        "Input Digest (SHA-256)": plan.input_digest,
-        "Base Revision": plan.base_revision,
-        "Client Request ID": plan.request_id,
-        "Commit Request ID": plan.commit_request_id,
-        "Deleted After": _local_time(plan.purge_at),
-    }
-
-
-def _format_value(value: Any) -> str:
-    """Format one record value, shortening references to the name they point at."""
-    if value is None or value in ("", [], {}):
-        return "not set"
-    if isinstance(value, bool):
-        return "yes" if value else "no"
-    if isinstance(value, dict) and "alias" in value:
-        return str(value["alias"])
-    if isinstance(value, list):
-        if _is_record_key(value):
-            return _key_name(value)
-        return ", ".join(_format_value(item) for item in value)
-    if isinstance(value, str) and value.startswith("topology/"):
-        return describe_access_path(value)
-    return str(value)
-
-
-def _is_record_key(value: Any) -> bool:
-    """Return True if ``value`` is a typed record key such as ``["Fabric", "east"]``."""
-    return (
-        isinstance(value, list) and len(value) > 1 and isinstance(value[0], str) and value[0] in INTENT_MODEL_REGISTRY
-    )
-
-
-def _key_name(key: list[Any]) -> str:
-    """Return a readable name built from the parts of a key that follow its parent."""
-    parts = key[2:] if _is_record_key(key[1]) else key[1:]
-    return " / ".join(_format_value(part) for part in parts if part not in (None, "")) or str(key[-1])
-
-
-def _key_scope(key: list[Any]) -> str:
-    """Return the readable parent chain of a key, without the root the whole plan applies to."""
-    names: list[str] = []
-    parent = key[1]
-    while _is_record_key(parent) and _is_record_key(parent[1]):
-        names.append(_key_name(parent))
-        parent = parent[1]
-    return " / ".join(reversed(names))
-
-
-def _record_values(operation: dict[str, Any]) -> list[dict[str, str]]:
-    """List the values an operation sets: every changed value for updates, non-default values otherwise."""
-    model = INTENT_MODEL_REGISTRY[operation["target"]]
-    is_update = operation["op"] == "update"
-    before_record, after_record = operation["before"] or {}, operation["after"] or {}
-    values = []
-    for part in ("fields", "refs"):
-        before, after = before_record.get(part, {}), after_record.get(part, {})
-        for name in dict.fromkeys((*after, *before)):
-            try:
-                field = model._meta.get_field(name)
-            except FieldDoesNotExist:
-                field = None
-            old, new = before.get(name), after.get(name)
-            if is_update and old == new:
-                continue
-            if not is_update and (new in (None, "", [], {}) or (field is not None and new == field.get_default())):
-                continue
-            values.append(
-                {
-                    "field": str(getattr(field, "verbose_name", name.replace("_", " "))),
-                    "before": _format_value(old) if is_update else None,
-                    "after": _format_value(new),
-                }
-            )
-    return values
-
-
-def _record_urls(operations: list[dict[str, Any]], user: Any) -> dict[str, str]:
-    """Map key digests to detail URLs for the records that exist and ``user`` may view."""
-    digests: dict[str, list[str]] = {}
-    for operation in operations:
-        digests.setdefault(operation["target"], []).append(compute_key_digest(operation["key"]))
-    urls = {}
-    for target, target_digests in digests.items():
-        queryset = INTENT_MODEL_REGISTRY[target].objects.filter(key_digest__in=target_digests)
-        for record in restrict_queryset(queryset, user, "view").only("pk", "key_digest"):
-            urls[record.key_digest] = record.get_absolute_url()
-    return urls
-
-
-def plan_operation_rows(plan: ReviewPlan, user: Any) -> dict[str, Any]:
-    """Describe a plan's records, separating real changes from records that already match.
-
-    Args:
-        plan: Plan to describe.
-        user: Requesting user; only records they may view are linked.
-
-    Returns:
-        Dictionary with ``changes`` and ``unchanged`` rows plus the number of rows omitted from each.
-    """
-    changes = [operation for operation in plan.operations if operation["op"] != "noop"]
-    unchanged = [operation for operation in plan.operations if operation["op"] == "noop"]
-    shown_changes, shown_unchanged = changes[:MAX_OPERATION_ROWS], unchanged[:MAX_OPERATION_ROWS]
-    urls = _record_urls(shown_changes + shown_unchanged, user)
-
-    def describe(operation: dict[str, Any]) -> dict[str, Any]:
-        key = operation["key"]
-        return {
-            "op": operation["op"],
-            "label": INTENT_MODEL_REGISTRY[operation["target"]]._meta.verbose_name,
-            "name": _key_name(key),
-            "scope": _key_scope(key),
-            "url": urls.get(compute_key_digest(key)),
-            "values": _record_values(operation) if operation["op"] != "noop" else [],
-        }
-
-    return {
-        "changes": [describe(operation) for operation in shown_changes],
-        "changes_omitted": max(len(changes) - MAX_OPERATION_ROWS, 0),
-        "unchanged": [describe(operation) for operation in shown_unchanged],
-        "unchanged_total": len(unchanged),
-        "unchanged_omitted": max(len(unchanged) - MAX_OPERATION_ROWS, 0),
-    }
-
-
-class _PlanFactsPanel(KeyValueTablePanel):
-    """Key/value panel whose rows are computed from the plan and the requesting user."""
-
-    def __init__(self, *, facts: Callable[[ReviewPlan, Any], dict[str, Any]], **kwargs: Any) -> None:
-        """Store the function that computes this panel's rows."""
-        self.facts = facts
-        super().__init__(**kwargs)
-
-    def get_data(self, context: Any) -> dict[str, Any]:
-        """Compute rows for the plan being viewed."""
-        return self.facts(context["object"], context["request"].user)
-
-    def render_key(self, key: str, value: Any, context: Any) -> str:
-        """Return the key unchanged; keys are already display labels."""
-        return key
-
-
-class _PlanOutcomePanel(Panel):
-    """Panel stating whether the plan was saved and how many records it affects."""
-
-    def get_extra_context(self, context: Any) -> dict[str, Any]:
-        """Add the plan outcome."""
-        return {"outcome": plan_outcome(context["object"])}
-
-
-class _PlanOperationsPanel(Panel):
-    """Panel listing every record the plan creates, changes, or leaves alone."""
-
-    def get_extra_context(self, context: Any) -> dict[str, Any]:
-        """Add the described operations."""
-        plan = context["object"]
-        return {
-            "plan_rows": plan_operation_rows(plan, context["request"].user),
-            "plan_saved": plan.status == PlanStatusChoices.COMMITTED,
-        }
-
-
-def _review_plan_content() -> ObjectDetailContent:
-    """Build the Review Plan detail page."""
-    return ObjectDetailContent(
-        panels=(
-            _PlanFactsPanel(
-                facts=_plan_summary,
-                label="Review Plan",
-                section=SectionChoices.LEFT_HALF,
-                weight=100,
-                hide_if_unset=("Saved",),
-            ),
-            _PlanOutcomePanel(
-                label="Outcome",
-                section=SectionChoices.RIGHT_HALF,
-                weight=100,
-                body_content_template_path="nautobot_aci_models/inc/review_plan_outcome.html",
-            ),
-            _PlanOperationsPanel(
-                label="Records in This Plan",
-                section=SectionChoices.FULL_WIDTH,
-                weight=100,
-                body_content_template_path="nautobot_aci_models/inc/review_plan_operations.html",
-            ),
-            _findings_panel("review_plan"),
-            _PlanFactsPanel(
-                facts=_plan_technical_details,
-                label="Technical Details",
-                section=SectionChoices.FULL_WIDTH,
-                weight=300,
-            ),
-        )
-    )
 
 
 _DRIFT_EXPLANATIONS = {
@@ -513,7 +229,7 @@ class _RunPopulationPanel(Panel):
 
 
 def _findings_panel(table_filter: str) -> ObjectsTablePanel:
-    """Build the findings table shared by plans and runs."""
+    """Build the findings table shared by changes and runs."""
     return ObjectsTablePanel(
         table_class=TABLES_BY_MODEL[Finding],
         table_filter=table_filter,
@@ -564,6 +280,7 @@ def _source_content() -> ObjectDetailContent:
                     "orchestrator",
                     "adapter_profile",
                     "primary_integration",
+                    "deploy_integration",
                     "expected_remote_identity",
                     "enabled_datasets",
                     "active",
@@ -646,19 +363,25 @@ def build_detail_content(model_cls: type[Model]) -> ObjectDetailContent:
         model_cls: Model whose detail page is being built.
 
     Returns:
-        A purpose-built page for plans, sources and runs, or a panel listing every meaningful field for other models.
+        A purpose-built page for changes, sources and runs, or a panel listing every meaningful field for other models.
     """
-    builder = {ReviewPlan: _review_plan_content, Source: _source_content, SyncRun: _sync_run_content}.get(model_cls)
+    builder = {
+        Change: lambda: build_change_content(_findings_panel("change")),
+        Source: _source_content,
+        SyncRun: _sync_run_content,
+    }.get(model_cls)
     if builder is not None:
         return builder()
     content = ObjectDetailContent(
+        extra_buttons=record_buttons(model_cls),
         panels=(
             ObjectFieldsPanel(
                 section=SectionChoices.LEFT_HALF,
                 weight=100,
-                exclude_fields=(*_INTERNAL_FIELDS, *_EXCLUDED_FIELDS.get(model_cls, ())),
+                exclude_fields=_INTERNAL_FIELDS,
             ),
-        )
+            *record_panels(model_cls),
+        ),
     )
     if model_cls in INTENT_MODEL_REGISTRY.values():
         # Saving or deleting a record owned by a controller always fails, so do not offer it.

@@ -1,4 +1,4 @@
-"""Drift comparison, staleness, run outcomes, adoption plans and schedules."""
+"""Drift comparison, staleness, run outcomes, adoption changes and schedules."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from nautobot_aci_models.models import (
     Source,
 )
 from nautobot_aci_models.services.adoption import list_adoption_candidates, preview_adoption
-from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissionError, commit_plan
+from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError, save_design
 from nautobot_aci_models.services.reconciliation import adopt_or_track_object, collect_source_snapshot
 from nautobot_aci_models.services.schedules import source_schedules, sync_source_schedule
 from nautobot_aci_models.services.transport import FixtureTransport, TransportError
@@ -167,24 +167,24 @@ class RunOutcomeTests(CollectionTestCase):
 
 
 class AdoptionTests(CollectionTestCase):
-    """Track and adopt go through a reviewed plan."""
+    """Track and adopt go through a reviewed change."""
 
     def test_track_then_adopt(self) -> None:
         run = self.collect(self.bridge_domain(unicastRoute="no", arpFlood="yes"))
         key = self.bd.get_intent_key()
-        plan, _ = preview_adoption(self.admin, run, mode="track", record_keys=[key], fields=["unicast_routing"])
+        change, _ = preview_adoption(self.admin, run, mode="track", record_keys=[key], fields=["unicast_routing"])
         self.bd.refresh_from_db()
         self.assertEqual((self.bd.authority, self.bd.unicast_routing), ("local", True))
 
-        commit_plan(self.admin, plan, digest=plan.digest)
+        save_design(self.admin, change, digest=change.digest)
         self.bd.refresh_from_db()
         self.assertEqual(
             (self.bd.authority, self.bd.unicast_routing, self.bd.arp_flooding), ("discovered", False, False)
         )
         self.assertEqual(Ownership.objects.get().managed_fields, ["unicast_routing"])
 
-        plan, _ = preview_adoption(self.admin, run, mode="adopt", record_keys=[key])
-        commit_plan(self.admin, plan, digest=plan.digest)
+        change, _ = preview_adoption(self.admin, run, mode="adopt", record_keys=[key])
+        save_design(self.admin, change, digest=change.digest)
         self.bd.refresh_from_db()
         self.assertEqual((self.bd.authority, self.bd.arp_flooding), ("local", True))
         self.assertFalse(Ownership.objects.exists())
@@ -197,30 +197,30 @@ class AdoptionTests(CollectionTestCase):
             mo("fvRsCtx", "uni/tn-new/BD-b/rsctx", tDn="uni/tn-new/ctx-v"),
         )
         keys = [c["key"] for c in list_adoption_candidates(run).values()]
-        plan, findings = preview_adoption(self.admin, run, mode="track", record_keys=keys)
-        self.assertEqual(plan.counts["blocked"], 0, [f.message for f in findings])
-        commit_plan(self.admin, plan, digest=plan.digest)
+        change, findings = preview_adoption(self.admin, run, mode="track", record_keys=keys)
+        self.assertEqual(change.counts["blocked"], 0, [f.message for f in findings])
+        save_design(self.admin, change, digest=change.digest)
         created = BridgeDomain.objects.get(name="b")
         self.assertEqual((created.context.name, created.authority), ("v", "discovered"))
         self.assertEqual(Ownership.objects.get(object_uuid=created.pk).external_key, "uni/tn-new/BD-b")
 
     def test_unsafe_requests_are_refused(self) -> None:
         partial = self.collect(mo("error", "x", code="403", text="denied"))
-        with self.assertRaises(PlanConflictError):
+        with self.assertRaises(ChangeConflictError):
             preview_adoption(self.admin, partial, mode="track", record_keys=[self.bd.get_intent_key()])
 
         run = self.collect(self.bridge_domain())
-        plan, findings = preview_adoption(
+        change, findings = preview_adoption(
             self.admin, run, mode="track", record_keys=[["AciTenant", ["Fabric", "east"], "no"]]
         )
-        self.assertIsNone(plan)
+        self.assertIsNone(change)
         self.assertEqual(findings[0].code, "MISSING_REFERENCE")
 
-        plan, _ = preview_adoption(self.admin, run, mode="track", record_keys=[self.bd.get_intent_key()])
+        change, _ = preview_adoption(self.admin, run, mode="track", record_keys=[self.bd.get_intent_key()])
         self.admin.is_superuser = False
         self.admin.save()
-        with self.assertRaises(PlanPermissionError):
-            commit_plan(User.objects.get(pk=self.admin.pk), plan, digest=plan.digest)
+        with self.assertRaises(ChangePermissionError):
+            save_design(User.objects.get(pk=self.admin.pk), change, digest=change.digest)
 
 
 class ScheduleTests(CollectionTestCase):

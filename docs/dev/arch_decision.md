@@ -2,21 +2,23 @@
 
 These are the main design choices, why they were made, and what they cost. The [design records](aci-plan.md) have the full detail.
 
-## 1. The app never writes to a controller
+## 1. The app writes to APIC only through reviewed changes
 
-**Decision:** The app produces plans. It has no code that changes APIC, NDO, or Nexus Dashboard.
+**Decision:** One job, `AciDeployChangeJob`, can change an APIC. It sends the exact objects a person reviewed, one all-or-nothing request per tenant, and reads them back. It is off by default, and needs a separate write account and its own permission. NDO and Nexus Dashboard are never changed.
 
-**Why:** A mistake in a documentation tool should not cause an outage. It also means the app never needs write credentials.
+This replaces the original decision that the app never writes to a controller, and exports plans instead.
 
-**Cost:** Users need their own way to apply a plan.
+**Why:** Exported plans left the hard part to people: downloading a file, and writing a script to apply it. Nobody could undo a change, or tell whether it had worked. A narrow, checked write path is safer than many home-made ones.
 
-## 2. Changes are previewed, then committed by digest
+**Cost:** The app now holds write credentials, by reference, on installations that use this. It covers common tenant policy only.
 
-**Decision:** The wizard and workflow API save a review plan first. A commit must include that plan's SHA-256 digest, come from the same user, and happen within 30 minutes. It is refused if the data has changed since the preview.
+## 2. What is saved or sent is exactly what was reviewed
 
-**Why:** What gets saved is exactly what was reviewed.
+**Decision:** Every change starts as a stored draft. Saving requires its SHA-256 digest. Deploying requires a second digest over the APIC objects and the live values they were compared with. The affected objects are read again right before sending, and any difference stops the deployment.
 
-**Cost:** An extra step. Nautobot's standard forms and model endpoints do not use this process.
+**Why:** A review means nothing if the data can change afterwards. The digest is also what an approver approves.
+
+**Cost:** An extra step. Nautobot's standard forms and model endpoints do not use this process, and never change a fabric.
 
 ## 3. Records are identified by structured keys, not database IDs
 
@@ -42,13 +44,13 @@ These are the main design choices, why they were made, and what they cost. The [
 
 **Cost:** The classes are harder to find by searching, and pages are generic unless they are customized.
 
-## 6. Unsupported designs block a vendor plan
+## 6. Unsupported objects block a deployment
 
-**Decision:** If a plan would need something the adapter does not support, no plan is produced.
+**Decision:** A change that contains something the app cannot write is not deployed at all.
 
-**Why:** A partial plan that looks complete is more dangerous than an error.
+**Why:** Half a change that looks complete is more dangerous than an error.
 
-**Cost:** One unsupported record blocks a whole fabric. A [scoped export](../user/api_guide.md#export-part-of-a-fabric) is the way around it.
+**Cost:** One unsupported record blocks the whole change. Split it, or save it in Nautobot and do that part by hand.
 
 ## 7. Settings live in the UI
 
@@ -78,3 +80,27 @@ There are two exceptions, because real fabrics need them:
 **Why:** Most records combine several APIC objects, and some values, such as a binding's domain, can only be worked out from the rest of the snapshot. Separate translations would disagree.
 
 **Cost:** The snapshot is held in memory. A fabric with 14,000 objects takes about a second.
+
+## 10. Undo stores real values, not a recipe
+
+**Decision:** A change stores the live values it replaces. For anything it removes, it stores the complete configuration of the object and everything below it. Undo sends those values back.
+
+**Why:** Working out the opposite of a change from the design would lose every setting the app does not model.
+
+**Cost:** Changes that remove large applications take more space. Objects with passwords cannot be removed, because APIC never returns them.
+
+## 11. Nautobot changes only after the fabric is confirmed
+
+**Decision:** Records are updated after the objects were read back, and only those that were confirmed. If contact is lost, the change is marked as unknown until the fabric has been read.
+
+**Why:** Nautobot must describe what is on the fabric, not what somebody hoped would be there.
+
+**Cost:** A deployment takes a few seconds longer.
+
+## 12. Approval uses Nautobot's job approvals
+
+**Decision:** Deployments that need approval are scheduled jobs with an approval workflow definition that the app creates. The job checks the approval again when it runs, and does not count the requester's own.
+
+**Why:** Administrators already know that system, and can add groups and stages without this app. The second check matters because jobs can also be started from code.
+
+**Cost:** Approvals follow Nautobot's rules for scheduled jobs, such as one definition per job.

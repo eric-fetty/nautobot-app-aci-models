@@ -6,8 +6,8 @@ These pages are generated from docstrings in the source. To learn how the pieces
 | --- | --- |
 | [Package](package.md) | App configuration |
 | [Intent](intent.md) | Document format, recipes, access paths, and finding codes |
-| [Services](services.md) | Preview, commit, export, validation, and traces |
-| [Adapters](adapters.md) | Vendor plan rendering |
+| [Services](services.md) | Drafting, deploying, approvals, history, validation, and traces |
+| [Adapters](adapters.md) | Reading controllers, and building APIC requests |
 | [API](api.md) | Workflow REST endpoints |
 
 For the request and response formats, see [Automating with the REST API](../../user/api_guide.md).

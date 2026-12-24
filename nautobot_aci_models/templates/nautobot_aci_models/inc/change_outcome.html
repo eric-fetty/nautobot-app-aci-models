@@ -1,0 +1,87 @@
+<p><span class="badge bg-{{ outcome.color }}">{{ outcome.label }}</span> {{ outcome.message }}</p>
+{% if result.nautobot_error %}
+    <div class="alert alert-warning" role="alert">
+        The fabric was changed, but Nautobot could not be updated: {{ result.nautobot_error }} Read the fabric again to bring Nautobot up to date.
+    </div>
+{% endif %}
+{% if result.faults %}
+    <div class="alert alert-warning" role="alert">
+        <strong>The APIC raised new faults after this change:</strong>
+        <ul class="mb-0">{% for fault in result.faults %}<li><code>{{ fault.code }}</code> {{ fault.message }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if actions.approval and object.status == "awaiting_approval" %}
+    <p><a href="{{ actions.approval.get_absolute_url }}">Open the approval request</a></p>
+{% endif %}
+{% if object.job_result %}
+    <p><a href="{{ object.job_result.get_absolute_url }}">Open the deployment job</a></p>
+{% endif %}
+{% if actions.nothing_to_send %}
+    <p class="mb-8">The fabric already matches this change, so there is nothing to send.</p>
+{% endif %}
+{% if actions.obstacle %}<p class="mb-8 text-secondary">{{ actions.obstacle }}</p>{% endif %}
+
+<div class="d-flex flex-wrap gap-8 align-items-start">
+    {% if actions.can_deploy %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='deploy' %}">
+            {% csrf_token %}
+            <input type="hidden" name="digest" value="{{ object.deploy_digest }}">
+            <button type="submit" class="btn btn-primary">
+                <span class="mdi mdi-rocket-launch" aria-hidden="true"></span> {% if actions.needs_approval %}Request approval{% else %}Deploy now{% endif %}
+            </button>
+        </form>
+    {% endif %}
+    {% if actions.can_prepare %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='prepare' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn {% if actions.is_prepared %}btn-secondary{% else %}btn-primary{% endif %}">
+                <span class="mdi mdi-compare-horizontal" aria-hidden="true"></span> {% if actions.is_prepared %}Compare again{% else %}Compare with the fabric{% endif %}
+            </button>
+        </form>
+    {% endif %}
+    {% if actions.can_save_design %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='save-design' %}">
+            {% csrf_token %}
+            <input type="hidden" name="digest" value="{{ object.digest }}">
+            <button type="submit" class="btn {% if actions.is_connected %}btn-secondary{% else %}btn-primary{% endif %}">
+                <span class="mdi mdi-content-save" aria-hidden="true"></span> {% if actions.is_connected %}Save in Nautobot only{% else %}Save to Nautobot{% endif %}
+            </button>
+        </form>
+    {% endif %}
+    {% if actions.can_withdraw %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='withdraw' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-secondary"><span class="mdi mdi-cancel" aria-hidden="true"></span> Cancel deployment</button>
+        </form>
+    {% endif %}
+    {% if actions.can_check %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='check-outcome' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary"><span class="mdi mdi-magnify" aria-hidden="true"></span> Check outcome</button>
+        </form>
+    {% endif %}
+    {% if actions.can_undo %}
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='undo' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-secondary"><span class="mdi mdi-undo" aria-hidden="true"></span> Undo</button>
+        </form>
+    {% endif %}
+    <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:change_ticket' pk=object.pk %}"><span class="mdi mdi-text-box-outline" aria-hidden="true"></span> Copy for ticket</a>
+    {% if actions.can_edit %}
+        <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:change_details' pk=object.pk %}"><span class="mdi mdi-pencil" aria-hidden="true"></span> Edit title and reason</a>
+    {% endif %}
+</div>
+{% if actions.can_deploy %}
+    <details class="mt-12">
+        <summary>Deploy later</summary>
+        <form method="post" action="{% url 'plugins:nautobot_aci_models:change_step' pk=object.pk step='deploy' %}" class="d-flex flex-wrap gap-8 align-items-end mt-8">
+            {% csrf_token %}
+            <input type="hidden" name="digest" value="{{ object.deploy_digest }}">
+            <div>
+                <label class="form-label" for="aci-start-time">Start time ({% now "T" %})</label>
+                <input class="form-control" type="datetime-local" id="aci-start-time" name="start_time" required>
+            </div>
+            <button type="submit" class="btn btn-secondary">{% if actions.needs_approval %}Request approval for this time{% else %}Schedule{% endif %}</button>
+        </form>
+    </details>
+{% endif %}

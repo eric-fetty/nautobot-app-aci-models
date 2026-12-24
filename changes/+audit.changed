@@ -1,4 +1,4 @@
 Changed recipes to apply their defaults only to new records.
 Changed REST updates and deletes of non-local records to return HTTP 409.
 Changed collection scopes to accept only `all` or `tenant:<name>`, and datasets to accept only supported names.
-Changed blocked previews, blocked exports and failed collections to mark their job as failed.
+Changed failed collections to mark their job as failed.

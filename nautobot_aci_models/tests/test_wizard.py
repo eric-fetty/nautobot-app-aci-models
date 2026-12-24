@@ -17,6 +17,7 @@ from nautobot_aci_models.models import (
     AccessPath,
     AttachableEntityProfile,
     BridgeDomain,
+    Change,
     Context,
     DirectPort,
     Domain,
@@ -26,7 +27,6 @@ from nautobot_aci_models.models import (
     GatewaySubnet,
     Pod,
     PolicyGroup,
-    ReviewPlan,
     StaticBinding,
     VlanBlock,
     VlanPool,
@@ -105,8 +105,8 @@ class DesignWizardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response
 
-    def _commit(self, plan: ReviewPlan, **overrides: Any) -> Any:
-        data = {**self._data(), "action": "commit", "plan_id": plan.pk, "digest": plan.digest, **overrides}
+    def _commit(self, change: Change, **overrides: Any) -> Any:
+        data = {**self._data(), "action": "commit", "change_id": change.pk, "digest": change.digest, **overrides}
         return self.client.post(reverse(WIZARD_URL), data)
 
     def _messages(self, response: Any) -> str:
@@ -120,7 +120,7 @@ class DesignWizardTests(TestCase):
             bd_name="custom-bd",
             mode="native",
         )
-        plan = response.context["plan"]
+        change = response.context["change"]
         self.assertEqual(response.context["findings"], [])
         self.assertContains(response, "Save to Nautobot")
         self.assertContains(response, "Leaf 101 · eth1/8 (Pod 1)")
@@ -129,8 +129,8 @@ class DesignWizardTests(TestCase):
         )
         self.assertFalse(EndpointGroup.objects.filter(fabric=self.fabric).exists())
 
-        saved = self._commit(plan)
-        self.assertRedirects(saved, f"{reverse(WIZARD_URL)}?saved={plan.pk}")
+        saved = self._commit(change)
+        self.assertRedirects(saved, f"{reverse(WIZARD_URL)}?saved={change.pk}")
         epg = EndpointGroup.objects.get(fabric=self.fabric, name="epg-web")
         self.assertEqual(epg.bridge_domain.name, "custom-bd")
         self.assertTrue(epg.bridge_domain.unicast_routing)
@@ -153,13 +153,13 @@ class DesignWizardTests(TestCase):
         self.assertContains(page, f"?fabric={self.fabric.pk}&amp;tenant=shop&amp;context=blue&amp;application=store")
 
     def test_saving_an_identical_design_is_not_offered(self) -> None:
-        self._commit(self._preview().context["plan"])
+        self._commit(self._preview().context["change"])
         response = self._preview()
         self.assertContains(response, "Nothing to save.")
         self.assertNotContains(response, "Save to Nautobot")
 
     def test_review_shows_what_an_existing_record_would_change(self) -> None:
-        self._commit(self._preview().context["plan"])
+        self._commit(self._preview().context["change"])
         # Settings the user did not choose in the wizard stay as they are.
         Context.objects.filter(fabric=self.fabric, name="blue").update(enforcement="unenforced")
         StaticBinding.objects.filter(fabric=self.fabric).update(mode="native", deployment_immediacy="lazy")
@@ -170,7 +170,7 @@ class DesignWizardTests(TestCase):
         )
 
     def test_name_already_used_in_another_vrf_is_explained(self) -> None:
-        self._commit(self._preview().context["plan"])
+        self._commit(self._preview().context["change"])
         response = self._preview(context="green")
         self.assertIn("Bridge domain 'bd-web' already exists with a different context", self._messages(response))
         self.assertContains(response, "This design cannot be saved.")
@@ -184,7 +184,7 @@ class DesignWizardTests(TestCase):
         self.assertIn("Leaf 101 · eth1/8 (Pod 1) is not set up to use domain 'phys'", self._messages(response))
         self.assertContains(response, "Save to Nautobot")
 
-        self._commit(self._preview().context["plan"])
+        self._commit(self._preview().context["change"])
         BridgeDomain.objects.filter(fabric=self.fabric).update(unicast_routing=True)
         self.assertIn("'bd-web' is already routed by ACI", self._messages(self._preview()))
 
@@ -208,25 +208,25 @@ class DesignWizardTests(TestCase):
                 response = self._preview(**overrides)
                 self.assertIn(field, response.context["form"].errors)
                 self.assertEqual(response.context["step"], step)
-        self.assertFalse(ReviewPlan.objects.exists())
+        self.assertFalse(Change.objects.exists())
 
     def test_gateway_addresses_are_ignored_when_the_gateway_is_outside_aci(self) -> None:
         response = self._preview(gateways="left over text")
         self.assertNotIn("Gateway", {row["label"] for row in response.context["operations"]})
 
     def test_failed_save_keeps_the_form_filled_in(self) -> None:
-        plan = self._preview().context["plan"]
-        tampered = self._commit(plan, digest="0" * 64)
-        self.assertContains(tampered, "Nothing was saved.")
+        change = self._preview().context["change"]
+        tampered = self._commit(change, digest="0" * 64)
+        self.assertContains(tampered, "Nothing was saved or sent.")
         self.assertContains(tampered, 'value="shop"')
 
-        # Another change to an affected record after the preview makes the plan stale.
-        self._commit(self._preview(segment="other", vid=121).context["plan"])
-        self.assertContains(self._commit(plan), "Local records changed after preview")
+        # Another change to an affected record after the preview makes the change stale.
+        self._commit(self._preview(segment="other", vid=121).context["change"])
+        self.assertContains(self._commit(change), "Records changed in Nautobot after this draft")
         self.assertFalse(BridgeDomain.objects.filter(name="bd-web").exists())
 
-        for plan_id in ("", "not-a-uuid"):
-            self.assertEqual(self._commit(plan, plan_id=plan_id).status_code, 404)
+        for change_id in ("", "not-a-uuid"):
+            self.assertEqual(self._commit(change, change_id=change_id).status_code, 404)
 
     def test_single_choices_are_preselected_and_bad_prefill_is_ignored(self) -> None:
         initial = self.client.get(reverse(WIZARD_URL)).context["form"].initial
@@ -253,5 +253,5 @@ class DesignWizardTests(TestCase):
         response = self._preview()
         self.assertEqual(self._messages(response), "Your account can preview this design but cannot save it.")
         self.assertNotContains(response, "Save to Nautobot")
-        self.assertContains(self._commit(response.context["plan"]), "Nothing was saved.")
+        self.assertContains(self._commit(response.context["change"]), "Nothing was saved or sent.")
         self.assertFalse(EndpointGroup.objects.exists())

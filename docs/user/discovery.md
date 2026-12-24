@@ -2,7 +2,7 @@
 
 If your fabric already exists, you do not have to type it in. The app can read an APIC and create the matching records: switches, ports, VLAN pools, tenants, EPGs, contracts, L3Outs, and more.
 
-- **It only reads.** The app logs in, reads configuration, and logs out. It never changes the controller.
+- **It only reads.** The app logs in, reads configuration, and logs out. Changing the fabric is a [separate feature](changes.md) with its own account, and it is off by default.
 - **It previews first.** The job starts in dry-run mode and tells you what it would create.
 - **It leaves your work alone.** Records you made yourself are never changed. Differences are reported instead.
 - **It never deletes.** Objects that disappear from the APIC are marked stale.
@@ -108,7 +108,9 @@ Open the source page and select the newest run. It shows what was compared, what
 
 ![Collection run with populated record counts](../images/discovery-run.png)
 
-The new records have the authority **Discovered**. You can view and trace them, and build new designs on them. To edit one, link it to a device or VLAN, or delete it, [take it over](#take-over-a-discovered-record) first.
+The new records have the authority **Discovered**, which means they follow the APIC. You can view and trace them, and [change them on the fabric](changes.md). To edit them only in Nautobot, or link them to a device or VLAN, [take them over](#take-over-a-discovered-record) first.
+
+The same run also starts the history on the [What Changed](what_changed.md) page.
 
 ![Fabric nodes created from the APIC](../images/discovery-nodes.png)
 
@@ -133,25 +135,26 @@ Findings close by themselves when a later run no longer sees the problem.
 
 Run the populate job again whenever you like. Unchanged records are not touched and add nothing to the change log.
 
-To do it automatically, edit the source, choose a **Collection Schedule**, and select **Populate After Collection**. The schedule runs with the permissions of the person who saved it.
+To do it automatically, edit the source, choose a **Collection Schedule**, and select **Populate After Collection**. The schedule runs with the permissions of the person who saved it. Hourly works well: snapshots older than 48 hours are thinned to one per day, so they stay small.
 
 What happens to each record depends on who owns it:
 
 | Record in Nautobot | APIC has different settings | Object is gone from APIC |
 | --- | --- | --- |
 | **Discovered** by this source | Updated to match | Marked stale after two complete runs. Not deleted |
-| **Local**, made by a person | Not changed. Reported as `CONFIG_DRIFT` | Nothing |
+| **Local**, where Nautobot is in charge | Not changed. Listed on [What Changed](what_changed.md#choose-who-is-in-charge) as a difference | Nothing |
 | **Orchestrated**, or from another source | Not changed. Reported as a conflict | Nothing |
 
 To compare without updating anything, use **Compare Only**. Leave **Populate After Collection** off, because the comparison job honors it.
 
 ## Take over a discovered record
 
-Discovered records are read-only, because the next run would undo your edits. To edit, link, or delete one, *adopt* it. Adopting makes it local, and later runs only report differences.
+Discovered records are read-only in the forms, because the next run would undo your edits. There are two ways to take over:
 
-Adopting goes through a reviewed plan, using the REST API. See [Track or adopt discovered records](api_guide.md#track-or-adopt-discovered-records).
+- **A whole tenant.** Open it, select **Who Is In Charge**, and choose **Nautobot is in charge**. See [Choose who is in charge](what_changed.md#choose-who-is-in-charge). You can switch back at any time.
+- **Single records outside tenants,** such as switches and ports. Adopt them with the REST API. See [Track or adopt discovered records](api_guide.md#track-or-adopt-discovered-records).
 
-You do not need to adopt a tenant or port to build on it. The Design Wizard can add networks to discovered tenants and ports. An [APIC plan](app_use_cases.md#export-a-fabric) for that design contains only the new objects.
+You do not need either one to build on a record. Changes can add networks to discovered tenants and ports.
 
 ## What is imported
 

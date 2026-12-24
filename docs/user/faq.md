@@ -4,11 +4,15 @@
 
 ### Do I need an APIC to use this?
 
-No. You can model, check, and export a fabric with nothing but Nautobot.
+No. You can design and check a fabric with nothing but Nautobot.
 
 ### Can it change my fabric?
 
-No. The app has no feature that writes to APIC, NDO, or Nexus Dashboard. It produces plans that you review and apply with your own tools.
+Only if an administrator [turns that on](../admin/deployments.md), and only for people who have the deploy permission. Every change is reviewed first, confirmed afterwards, and can be undone. Without that setting, the app only reads.
+
+### Does Nautobot need to reach my APIC?
+
+For reading and changing a fabric, yes: Nautobot and its workers need HTTPS access to it. Without a connection you can still design, check, and document fabrics.
 
 ### Can it import my existing fabric from APIC?
 
@@ -20,7 +24,7 @@ No. Records you created stay as they are. If the APIC has different settings, th
 
 ### Why can't I edit an imported record?
 
-It belongs to discovery, and the next run would undo your change. [Adopt it](discovery.md#take-over-a-discovered-record) to take it over.
+Its tenant follows the APIC, so the next read would undo your edit. Use **New Change** to change it on the fabric, or [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of the tenant.
 
 ### Is it made or supported by Cisco?
 
@@ -52,23 +56,31 @@ No. The key identifies the fabric and everything in it. You can change the displ
 
 It means the record is not linked to a core Nautobot record, such as a device. Links are optional. This is not an error.
 
-## Plans and exports
+## Changes
 
-### Why can't my colleague commit my plan?
+### Why is there no deploy button?
 
-Only the person who created a plan can commit it, because permissions are checked for that person. Your colleague can preview the same input to get their own plan.
+The change page says why. Usually deploying is turned off, the fabric has no deployment integration, you lack the Deployer permission, or the change contains something the app [cannot deploy](changes.md#what-can-be-deployed).
 
-### Why did my plan expire?
+### What if somebody changes the APIC after I reviewed my change?
 
-Plans can be committed for 30 minutes, so you do not apply an old review to changed data. Preview again.
+If it touches the same objects, the deployment stops and nothing is sent. Select **Compare again** and review the new result.
 
-### Does committing a plan ever delete records?
+### Does undo restore everything exactly?
 
-No. Plans create and update. To delete a record, use its page or the API. Nautobot refuses if other records depend on it, so delete the dependents first.
+It restores the values that were there before. In our lab tests, a tenant was identical after an undo. It cannot restore connections that devices lost in the meantime, and it is refused if somebody has built on the change since.
 
-### Can I send the APIC plan straight to my APIC?
+### Can I approve my own change?
 
-Do not do so without review. The plan leaves out objects the app discovered, but it does not check the controller for changes since then, and it has not been tested against your fabric.
+No, even if you are in the approver group. See [Require approval](../admin/deployments.md#require-approval).
+
+### Can I use my own tools instead?
+
+Yes. The [REST API](api_guide.md) returns the design of a fabric as JSON, and the exact APIC objects of a change. You can also copy the write-up of a change into a ticket.
+
+### Where did review plans and export artifacts go?
+
+They were replaced by changes. Plans you saved are now listed under **Changes**. To get a fabric as JSON, use the [design endpoint](api_guide.md#download-a-design).
 
 ## Administration
 

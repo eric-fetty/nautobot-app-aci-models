@@ -4,6 +4,7 @@ from django.urls import path
 from nautobot.apps.api import OrderedDefaultRouter
 
 from nautobot_aci_models.api import views
+from nautobot_aci_models.models import Fabric, Orchestrator
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 
 router = OrderedDefaultRouter()
@@ -13,11 +14,12 @@ for _spec in MODEL_ROUTE_SPECS:
 
 urlpatterns = [
     path("intent-schema/", views.IntentSchemaAPIView.as_view(), name="intent-schema"),
-    path("plans/preview/", views.PlanPreviewAPIView.as_view(), name="plan-preview"),
-    path("plans/<uuid:pk>/commit/", views.PlanCommitAPIView.as_view(), name="plan-commit"),
-    path("plans/<uuid:pk>/", views.PlanDetailAPIView.as_view(), name="plan-detail"),
-    path("exports/", views.ExportCreateAPIView.as_view(), name="export-create"),
-    path("artifacts/<uuid:pk>/", views.ArtifactDownloadAPIView.as_view(), name="artifact-download"),
+    path("fabrics/<uuid:pk>/design/", views.DesignAPIView.as_view(root_model=Fabric), name="fabric-design"),
+    path(
+        "orchestrators/<uuid:pk>/design/",
+        views.DesignAPIView.as_view(root_model=Orchestrator),
+        name="orchestrator-design",
+    ),
     path("sources/<uuid:pk>/test/", views.SourceTestAPIView.as_view(), name="source-test"),
     path("sources/<uuid:pk>/collect/", views.SourceCollectAPIView.as_view(), name="source-collect"),
     path("runs/<uuid:pk>/adoption-preview/", views.RunAdoptionPreviewAPIView.as_view(), name="run-adoption-preview"),

@@ -1,0 +1,2 @@
+Removed review plans, export artifacts, and the APIC, NDO, and Nexus Dashboard plan formats. Saved plans are kept as changes.
+Removed the REST endpoints `plans/`, `exports/`, and `artifacts/`, and the jobs for previewing, committing, and exporting plans. Use `changes/`, `fabrics/{id}/design/`, and `orchestrators/{id}/design/` instead.

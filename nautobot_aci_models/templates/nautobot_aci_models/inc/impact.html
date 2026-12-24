@@ -1,0 +1,34 @@
+<p>{{ impact.headline }}</p>
+{% if impact.risks %}
+    <div class="alert alert-warning" role="alert">
+        <strong>Before you continue:</strong>
+        <ul class="mb-0">{% for risk in impact.risks %}<li>{{ risk }}</li>{% endfor %}</ul>
+    </div>
+{% endif %}
+{% if impact.epgs %}
+    <details{% if impact.epg_total <= 5 %} open{% endif %}>
+        <summary>EPGs ({{ impact.epg_total }})</summary>
+        <ul class="mb-8">
+            {% for epg in impact.epgs %}<li><a href="{{ epg.get_absolute_url }}">{{ epg.name }}</a> <span class="text-secondary">tenant {{ epg.application.tenant.name }}</span></li>{% endfor %}
+            {% if impact.hidden_epgs %}<li>{{ impact.hidden_epgs }} more that you don't have permission to see</li>{% endif %}
+        </ul>
+    </details>
+{% elif impact.hidden_epgs %}
+    <p>{{ impact.hidden_epgs }} EPG{{ impact.hidden_epgs|pluralize }} that you don't have permission to see.</p>
+{% endif %}
+{% if impact.ports %}
+    <details>
+        <summary>Ports ({{ impact.port_total }})</summary>
+        <ul class="mb-8">
+            {% for port in impact.ports %}<li><a href="{{ port.url }}">{{ port.label }}</a> <span class="text-secondary">VLAN {{ port.vlan }}, EPG {{ port.epg }}</span></li>{% endfor %}
+            {% if impact.port_total > impact.ports|length %}<li>and more</li>{% endif %}
+        </ul>
+    </details>
+{% endif %}
+{% if impact.devices %}
+    <details>
+        <summary>Connected devices ({{ impact.device_total }})</summary>
+        <ul class="mb-8">{% for device in impact.devices %}<li><a href="{{ device.get_absolute_url }}">{{ device }}</a></li>{% endfor %}</ul>
+    </details>
+{% endif %}
+<p class="small text-secondary mb-0">Based on what is configured, not on live traffic.</p>

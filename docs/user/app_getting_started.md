@@ -1,6 +1,6 @@
 # Getting Started
 
-In this tutorial you model a small fabric named `east`, put a web server's VLAN on a switch port, check the design, and export it. You need no controller, no hardware, and no existing Nautobot data.
+In this tutorial you model a small fabric named `east`, put a web server's VLAN on a switch port, check the design, and download it. You need no controller, no hardware, and no existing Nautobot data.
 
 **You need:**
 
@@ -46,9 +46,6 @@ Choose **one** method. Both lead to the same result for this tutorial.
 
     ![Add a new ACI Fabric form filled in for the east fabric](../images/fabric-add-form.png)
 
-    !!! warning "Set the cluster kind and release"
-        The form defaults **APIC Cluster Kind** to `Unknown`. APIC plan export is blocked until you set a real value and a release in Cisco's format, such as `6.1(1f)`.
-
 === "Load the example file"
 
     This is quicker and introduces the API. You need Python 3 with the `requests` package, and a Nautobot API token from your user profile.
@@ -61,30 +58,30 @@ Choose **one** method. Both lead to the same result for this tutorial.
         export NAUTOBOT_TOKEN=<your API token>
         ```
 
-    3. Preview the file. This changes nothing in your inventory:
+    3. Draft a change from the file. No records are created yet:
 
         ```shell
-        python aci_client.py preview east-foundation.json
+        python aci_client.py draft east-foundation.json
         ```
 
         ```text
-        plan 57274eea-a5f5-4424-a2fd-c35a8a2da13d (commit before 2026-12-24T05:06:31+00:00)
-        counts: {'create': 18, 'update': 0, 'noop': 0, 'blocked': 0}
+        change 6d510172-8753-4f11-bae8-659b7eb41a37: Adds 1 fabric, 1 interface profile, ...
+        counts: {'create': 18, 'update': 0, 'delete': 0, 'noop': 0, 'blocked': 0}
           create  ["Fabric", "east"]
           ...
         ```
 
-    4. Commit it:
+    4. Save it:
 
         ```shell
-        python aci_client.py commit east-foundation.json
+        python aci_client.py save east-foundation.json
         ```
 
     The file covers ports 1/7 to 1/10 and uses switch and interface profiles instead of a direct port. Running it again is safe: every record reports `noop`, meaning no change.
 
 ## Step 3: Add a network with the Design Wizard
 
-Go to **Cisco ACI > Design Wizard**. It asks for the design in three short steps, then shows you everything before it saves. **Your design**, on the right, fills in as you go.
+Go to **Cisco ACI > New Change** and choose **Add a network**. The Design Wizard asks for the design in three short steps, then shows you everything before it saves. **Your design**, on the right, fills in as you go.
 
 1. **Where.** Choose the fabric, the domain, and the port:
 
@@ -117,7 +114,7 @@ Go to **Cisco ACI > Design Wizard**. It asks for the design in three short steps
 
     ![Design Wizard review listing seven new records](../images/wizard-review.png)
 
-5. When the list looks right, select **Save to Nautobot**. The page shows how long you have, which is 30 minutes from the review.
+5. When the list looks right, select **Save to Nautobot**. On a fabric that is connected to an APIC, you can also select **Compare with the fabric** to [deploy it](changes.md#review-and-deploy).
 
 The confirmation page suggests what to do next:
 
@@ -145,26 +142,20 @@ On the confirmation page, select **Check the fabric**. You can also get there la
 
 The wizard already checked this one network. The checklist checks the whole fabric, including records made with the forms or the API, so run it after any change.
 
-## Step 5: Export it
+## Step 5: Look at the change
 
-If you used the API in step 2, save a portable copy:
+Go to **Cisco ACI > Changes** and open **Add network web (VLAN 120)**. It lists what was created, and what the network affects. Select **Copy for ticket** to see the write-up you could paste into a change request.
 
-```shell
-python aci_client.py export Fabric east intent-v1 east.json
-```
-
-Then create an APIC plan to review:
+If you used the API in step 2, you can also download the whole design as JSON:
 
 ```shell
-python aci_client.py export Fabric east apic-plan-v1 east-apic-plan.json
+python aci_client.py design east east.json
 ```
-
-The plan lists the APIC objects needed for `epg-web` on port 1/7. The app does not send it anywhere.
-
-If you prefer the UI, [run the export job](app_use_cases.md#export-a-fabric).
 
 ## Next steps
 
+- [Read your real fabric from APIC](discovery.md), then [see what changed on it](what_changed.md).
+- [Add many ports from a spreadsheet](changes.md#add-many-from-a-spreadsheet).
 - [Add a three-tier application with contracts](app_use_cases.md#add-an-application-with-contracts) to this fabric.
 - [Link ACI records to your inventory](app_use_cases.md#link-aci-records-to-nautobot-inventory).
 - [Model Multi-Site](app_use_cases.md#model-multi-site).

@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """Minimal client for the Nautobot ACI Models REST API.
 
-Requires only the ``requests`` package. No APIC or Nexus Dashboard is contacted.
+Requires only the ``requests`` package. Only ``deploy`` changes a fabric, and only when an administrator allows it.
 
     export NAUTOBOT_URL=https://nautobot.example.com
     export NAUTOBOT_TOKEN=<your API token>
 
-    python aci_client.py preview east-foundation.json
-    python aci_client.py commit  east-foundation.json
-    python aci_client.py export  Fabric east intent-v1 east.json
+    python aci_client.py draft  east-foundation.json
+    python aci_client.py save   east-foundation.json
+    python aci_client.py deploy <change ID>
+    python aci_client.py design east east.json
 """
 
-import hashlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import requests
 
 APP_PATH = "/api/plugins/nautobot-aci-models"
 TIMEOUT = (5, 120)
+WAITING = ("awaiting_approval", "scheduled", "deploying")
 
 
 class AciModelsClient:
-    """Small wrapper around the preview, commit, export, and model endpoints."""
+    """Small wrapper around the change, design, and model endpoints."""
 
     def __init__(self, url, token):
         """Prepare an authenticated session for one Nautobot instance."""
@@ -39,24 +41,38 @@ class AciModelsClient:
             raise SystemExit(f"{method} {path} failed with HTTP {response.status_code}:\n{response.text}")
         return response
 
-    def preview(self, body):
-        """Preview an intent document or a recipe request. Nothing is written to inventory."""
-        payload = body if "recipe" in body else {"document": body}
-        return self.request("POST", "plans/preview/", json=payload).json()
+    def draft(self, body):
+        """Draft a change from an intent document or a recipe request. No records are changed."""
+        payload = body if "recipe" in body or "document" in body else {"document": body}
+        return self.request("POST", "changes/", json=payload).json()
 
-    def commit(self, plan):
-        """Commit exactly the plan that was reviewed."""
-        return self.request("POST", f"plans/{plan['plan_id']}/commit/", json={"digest": plan["digest"]}).json()
+    def save(self, change):
+        """Save exactly what was reviewed in Nautobot. The fabric is not changed."""
+        return self.request("POST", f"changes/{change['id']}/save-design/", json={"digest": change["digest"]}).json()
 
-    def export(self, root_type, root_key, export_format="intent-v1"):
-        """Create an export artifact, download it, and verify its checksum."""
-        artifact = self.request(
-            "POST", "exports/", json={"root": [root_type, root_key], "format": export_format}
-        ).json()
-        content = self.request("GET", f"artifacts/{artifact['artifact_id']}/").content
-        if hashlib.sha256(content).hexdigest() != artifact["content_digest"]:
-            raise SystemExit("Downloaded artifact does not match its published SHA-256 digest.")
-        return content
+    def prepare(self, change_id):
+        """Compare a draft with the live fabric, and return exactly what would be sent."""
+        return self.request("POST", f"changes/{change_id}/prepare/").json()
+
+    def deploy(self, change):
+        """Queue the deployment of exactly what ``prepare`` returned."""
+        payload = {"digest": change["deploy_digest"]}
+        return self.request("POST", f"changes/{change['id']}/deploy/", json=payload).json()
+
+    def wait(self, change_id, seconds=600):
+        """Wait until a deployment has finished."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            change = self.request("GET", f"changes/{change_id}/").json()
+            if change["status"] not in WAITING:
+                return change
+            time.sleep(5)
+        raise SystemExit(f"Change {change_id} is still {change['status']}.")
+
+    def design(self, fabric_key, **filters):
+        """Return the design of one fabric as an intent document."""
+        fabric = self.get("fabrics", key=fabric_key)
+        return self.request("GET", f"fabrics/{fabric['id']}/design/", params=filters).json()
 
     def get(self, endpoint, **filters):
         """Return the single object matching ``filters`` from a model endpoint."""
@@ -78,28 +94,46 @@ def client_from_environment():
         raise SystemExit(f"Set the {missing} environment variable first.") from None
 
 
-def print_plan(plan):
-    """Print a readable summary of a preview."""
-    print(f"plan {plan['plan_id']} (commit before {plan['expires_at']})")
-    print(f"counts: {plan['counts']}")
-    for operation in plan["operations"]:
+def print_change(change):
+    """Print a readable summary of a draft."""
+    print(f"change {change['id']}: {change['title']}")
+    print(f"counts: {change['counts']}")
+    for operation in change["operations"]:
         print(f"  {operation['op']:<7} {json.dumps(operation['key'])}")
-    for finding in plan["findings"]:
+    for finding in change["findings"]:
         print(f"  {finding['severity'].upper()} {finding['code']}: {finding['message']}")
+
+
+def deploy(client, change_id):
+    """Show what would be sent to the fabric, ask, then deploy it and wait for the result."""
+    change = client.prepare(change_id)
+    for operation in change["device_operations"]:
+        print(f"  {operation['action']:<7} {operation['dn']}")
+    for blocker in change["blockers"]:
+        print(f"  BLOCKED: {blocker}")
+    if change["blockers"] or not change["device_operations"]:
+        raise SystemExit("There is nothing that can be deployed.")
+    if input("Send this to the fabric? Type yes: ") != "yes":
+        raise SystemExit("Nothing was sent.")
+    client.deploy(change)
+    change = client.wait(change_id)
+    print(f"{change['status']}: {change['result'].get('error') or 'done'}")
 
 
 def main(argv):
     """Run one of the documented commands."""
-    if len(argv) == 2 and argv[0] in ("preview", "commit"):
+    if len(argv) == 2 and argv[0] in ("draft", "save"):
         client = client_from_environment()
-        plan = client.preview(json.loads(Path(argv[1]).read_text(encoding="utf-8")))
-        print_plan(plan)
-        if argv[0] == "commit":
-            print(f"committed: {client.commit(plan)['result']}")
-    elif len(argv) == 5 and argv[0] == "export":
-        content = client_from_environment().export(*argv[1:4])
-        Path(argv[4]).write_bytes(content)
-        print(f"wrote {len(content)} bytes to {argv[4]}")
+        change = client.draft(json.loads(Path(argv[1]).read_text(encoding="utf-8")))
+        print_change(change)
+        if argv[0] == "save":
+            print(f"saved: {client.save(change)['result']}")
+    elif len(argv) == 2 and argv[0] == "deploy":
+        deploy(client_from_environment(), argv[1])
+    elif len(argv) == 3 and argv[0] == "design":
+        design = client_from_environment().design(argv[1])
+        Path(argv[2]).write_text(json.dumps(design, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {len(design['records'])} records to {argv[2]}")
     else:
         raise SystemExit(__doc__)
 

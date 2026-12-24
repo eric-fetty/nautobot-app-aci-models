@@ -1,0 +1,12 @@
+<ul class="list-unstyled mb-8">
+    {% for event in events %}
+        <li class="mb-8">
+            {{ event.summary }}
+            <div class="small text-secondary">
+                {{ event.occurred_at|date:"M j, H:i" }},
+                {% if event.change %}<a href="{{ event.change.get_absolute_url }}">{{ event.change }}</a>{% else %}{{ event.person|default:"person unknown" }}{% endif %}
+            </div>
+        </li>
+    {% endfor %}
+</ul>
+<a href="{{ history_url }}">See all changes in this tenant</a>

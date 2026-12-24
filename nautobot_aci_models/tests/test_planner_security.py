@@ -1,4 +1,4 @@
-"""Object permissions, digest integrity, merge semantics and recipe behavior of review plans."""
+"""Object permissions, digest integrity, merge semantics and recipe behavior of changes."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from nautobot_aci_models.models import (
     AccessPath,
     AciTenant,
     BridgeDomain,
+    Change,
     Context,
     CoreAlias,
     Domain,
@@ -21,11 +22,10 @@ from nautobot_aci_models.models import (
     FabricNode,
     Orchestrator,
     Pod,
-    ReviewPlan,
     Site,
 )
 from nautobot_aci_models.services.exporter import export_intent_document
-from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissionError, commit_plan, preview_plan
+from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError, draft_change, save_design
 
 User = get_user_model()
 
@@ -77,44 +77,44 @@ class PlannerTestCase(TestCase):
 
 
 class PlanPermissionTests(PlannerTestCase):
-    """Constraints on ObjectPermissions apply to every record in a plan."""
+    """Constraints on ObjectPermissions apply to every record in a change."""
 
     def test_preview_hides_records_the_user_cannot_view(self) -> None:
         user = self._user("east_only", (Fabric, ["view", "change"], {"key": "east"}))
-        plan, findings = preview_plan(user, document=self._rename(self.west, "Mine"))
-        self.assertIsNone(plan)
+        change, findings = draft_change(user, document=self._rename(self.west, "Mine"))
+        self.assertIsNone(change)
         self.assertNotIn("West", str([f.to_dict() for f in findings]))
 
     def test_change_outside_constraints_is_blocked(self) -> None:
         user = self._user("viewer", (Fabric, ["view"], None), (Fabric, ["change"], {"key": "east"}))
-        plan, _ = preview_plan(user, document=self._rename(self.west, "Mine"))
-        self.assertEqual(plan.counts["blocked"], 1)
-        with self.assertRaises(PlanConflictError):
-            commit_plan(user, plan, digest=plan.digest)
-        plan, _ = preview_plan(user, document=self._rename(self.east, "Mine"))
-        commit_plan(user, plan, digest=plan.digest)
+        change, _ = draft_change(user, document=self._rename(self.west, "Mine"))
+        self.assertEqual(change.counts["blocked"], 1)
+        with self.assertRaises(ChangeConflictError):
+            save_design(user, change, digest=change.digest)
+        change, _ = draft_change(user, document=self._rename(self.east, "Mine"))
+        save_design(user, change, digest=change.digest)
         self.east.refresh_from_db()
         self.assertEqual(self.east.display_name, "Mine")
 
     def test_permission_narrowed_after_preview_is_enforced_at_commit(self) -> None:
         user = self._user("narrowed", (Fabric, ["view", "change"], None))
-        plan, _ = preview_plan(user, document=self._rename(self.west, "Mine"))
+        change, _ = draft_change(user, document=self._rename(self.west, "Mine"))
         ObjectPermission.objects.filter(name="narrowed-0").update(constraints={"key": "east"})
         user = User.objects.get(pk=user.pk)
-        with self.assertRaises(PlanPermissionError):
-            commit_plan(user, plan, digest=plan.digest)
+        with self.assertRaises(ChangePermissionError):
+            save_design(user, change, digest=change.digest)
         self.west.refresh_from_db()
         self.assertEqual(self.west.display_name, "West")
 
     def test_edit_cannot_move_a_record_into_the_users_scope(self) -> None:
         user = self._user("grabber", (Fabric, ["view", "change"], None))
-        plan, _ = preview_plan(user, document=self._rename(self.west, "Mine"))
+        change, _ = draft_change(user, document=self._rename(self.west, "Mine"))
         # Only the edited record would match, so checking after the save is not enough.
         ObjectPermission.objects.filter(name="grabber-0").update(constraints={"display_name": "Mine"})
         ObjectPermission.objects.create(name="grabber-view", actions=["view"]).users.add(user)
         ObjectPermission.objects.get(name="grabber-view").object_types.add(ContentType.objects.get_for_model(Fabric))
-        with self.assertRaises(PlanPermissionError):
-            commit_plan(User.objects.get(pk=user.pk), plan, digest=plan.digest)
+        with self.assertRaises(ChangePermissionError):
+            save_design(User.objects.get(pk=user.pk), change, digest=change.digest)
 
     def test_create_outside_add_constraints_rolls_back_the_whole_plan(self) -> None:
         user = self._user(
@@ -122,9 +122,9 @@ class PlanPermissionTests(PlannerTestCase):
         )
         root = ["Fabric", "east"]
         document = intent(root, (["AciTenant", root, "ok"], {}, {}), (["AciTenant", root, "zz-denied"], {}, {}))
-        plan, _ = preview_plan(user, document=document)
-        with self.assertRaises(PlanPermissionError):
-            commit_plan(user, plan, digest=plan.digest)
+        change, _ = draft_change(user, document=document)
+        with self.assertRaises(ChangePermissionError):
+            save_design(user, change, digest=change.digest)
         self.assertFalse(AciTenant.objects.filter(name__in=["ok", "zz-denied"]).exists())
 
     def test_hidden_dependency_cannot_be_referenced(self) -> None:
@@ -133,14 +133,14 @@ class PlanPermissionTests(PlannerTestCase):
         )
         key = ["BridgeDomain", self.tenant.get_intent_key(), "bd-new"]
         document = intent(["Fabric", "east"], (key, {}, {"context": self.vrf_context.get_intent_key()}))
-        plan, findings = preview_plan(user, document=document)
-        self.assertIsNone(plan)
+        change, findings = draft_change(user, document=document)
+        self.assertIsNone(change)
         self.assertIn("MISSING_REFERENCE", [f.code for f in findings])
 
     def test_record_from_another_root_is_rejected(self) -> None:
         document = intent(["Fabric", "east"], (["AciTenant", ["Fabric", "west"], "x"], {}, {}))
-        plan, findings = preview_plan(self.admin, document=document)
-        self.assertIsNone(plan)
+        change, findings = draft_change(self.admin, document=document)
+        self.assertIsNone(change)
         self.assertIn("CROSS_SCOPE", [f.code for f in findings])
 
 
@@ -148,12 +148,12 @@ class PlanIntegrityTests(PlannerTestCase):
     """The digest covers exactly what was reviewed."""
 
     def test_operations_changed_after_review_are_rejected(self) -> None:
-        plan, _ = preview_plan(self.admin, document=self._rename(self.east, "Reviewed"))
-        plan.operations[0]["after"]["fields"]["display_name"] = "Tampered"
-        plan.save()
-        with self.assertRaises(PlanConflictError) as caught:
-            commit_plan(self.admin, ReviewPlan.objects.get(pk=plan.pk), digest=plan.digest)
-        self.assertEqual(caught.exception.code, "PLAN_ALTERED")
+        change, _ = draft_change(self.admin, document=self._rename(self.east, "Reviewed"))
+        change.operations[0]["after"]["fields"]["display_name"] = "Tampered"
+        change.save()
+        with self.assertRaises(ChangeConflictError) as caught:
+            save_design(self.admin, Change.objects.get(pk=change.pk), digest=change.digest)
+        self.assertEqual(caught.exception.code, "CHANGE_ALTERED")
 
     def test_wrong_digest_and_failed_record_leave_nothing_behind(self) -> None:
         root = ["Fabric", "east"]
@@ -164,37 +164,37 @@ class PlanIntegrityTests(PlannerTestCase):
             (filter_key, {}, {}),
             (["FilterEntry", filter_key, "e"], {"ip_protocol": "icmp", "dst_port_from": 1}, {}),
         )
-        plan, _ = preview_plan(self.admin, document=document)
-        with self.assertRaises(PlanConflictError):
-            commit_plan(self.admin, plan, digest="0" * 64)
+        change, _ = draft_change(self.admin, document=document)
+        with self.assertRaises(ChangeConflictError):
+            save_design(self.admin, change, digest="0" * 64)
         with self.assertRaises(ValidationError):
-            commit_plan(self.admin, plan, digest=plan.digest)
+            save_design(self.admin, change, digest=change.digest)
         self.assertFalse(AciTenant.objects.filter(name="new").exists())
-        plan.refresh_from_db()
-        self.assertEqual(plan.status, "failed")
+        change.refresh_from_db()
+        self.assertEqual(change.status, "failed")
 
     def test_invalid_choice_is_reported_by_preview(self) -> None:
         document = intent(["Fabric", "east"], (["Fabric", "east"], {"cluster_kind": "bogus"}, {}))
-        plan, findings = preview_plan(self.admin, document=document)
-        self.assertIsNone(plan)
+        change, findings = draft_change(self.admin, document=document)
+        self.assertIsNone(change)
         self.assertEqual(findings[0].field_name, "cluster_kind")
 
 
 class PlanMergeTests(PlannerTestCase):
     """Nulls clear values and core links survive import."""
 
-    def _commit(self, document: dict) -> ReviewPlan:
-        plan, findings = preview_plan(self.admin, document=document)
-        self.assertIsNotNone(plan, [f.message for f in findings])
-        return commit_plan(self.admin, plan, digest=plan.digest)
+    def _commit(self, document: dict) -> Change:
+        change, findings = draft_change(self.admin, document=document)
+        self.assertIsNotNone(change, [f.message for f in findings])
+        return save_design(self.admin, change, digest=change.digest)
 
     def test_null_clears_field_once(self) -> None:
         document = intent(["Fabric", "east"], (self.bd.get_intent_key(), {"mac": None}, {}))
         self._commit(document)
         self.bd.refresh_from_db()
         self.assertEqual(self.bd.mac, "")
-        plan, _ = preview_plan(self.admin, document=document)
-        self.assertEqual(plan.counts["noop"], 1)
+        change, _ = draft_change(self.admin, document=document)
+        self.assertEqual(change.counts["noop"], 1)
 
     def test_core_reference_resolves_round_trips_and_clears(self) -> None:
         namespace, _ = Namespace.objects.get_or_create(name="aci-east-shop-blue")
@@ -202,8 +202,8 @@ class PlanMergeTests(PlannerTestCase):
         link = {"core": "ipam.vrf", "alias": "blue-vrf"}
         document = intent(["Fabric", "east"], (self.vrf_context.get_intent_key(), {}, {"vrf": link}))
 
-        plan, findings = preview_plan(self.admin, document=document)
-        self.assertEqual(plan.counts["blocked"], 1)
+        change, findings = draft_change(self.admin, document=document)
+        self.assertEqual(change.counts["blocked"], 1)
         self.assertIn("UNRESOLVED_ALIAS", [f.code for f in findings])
 
         CoreAlias(fabric=self.east, core_model="ipam.vrf", alias="blue-vrf", target_uuid=vrf.pk).validated_save()
@@ -212,8 +212,8 @@ class PlanMergeTests(PlannerTestCase):
         self.assertEqual(self.vrf_context.vrf, vrf)
 
         exported, _ = export_intent_document(self.admin, self.east)
-        plan, _ = preview_plan(self.admin, document=exported)
-        self.assertEqual(plan.counts["noop"], len(exported["records"]))
+        change, _ = draft_change(self.admin, document=exported)
+        self.assertEqual(change.counts["noop"], len(exported["records"]))
 
         self._commit(intent(["Fabric", "east"], (self.vrf_context.get_intent_key(), {}, {"vrf": None})))
         self.vrf_context.refresh_from_db()
@@ -225,14 +225,14 @@ class PlanMergeTests(PlannerTestCase):
         alias = CoreAlias(fabric=self.east, core_model="ipam.vrf", alias="v", target_uuid=first.pk)
         alias.validated_save()
         link = {"core": "ipam.vrf", "alias": "v"}
-        plan, _ = preview_plan(
+        change, _ = draft_change(
             self.admin,
             document=intent(["Fabric", "east"], (self.vrf_context.get_intent_key(), {}, {"vrf": link})),
         )
         alias.target_uuid = second.pk
         alias.validated_save()
-        with self.assertRaises(PlanConflictError):
-            commit_plan(self.admin, plan, digest=plan.digest)
+        with self.assertRaises(ChangeConflictError):
+            save_design(self.admin, change, digest=change.digest)
 
     def test_exported_orchestrator_with_fabric_links_can_be_imported(self) -> None:
         orchestrator = Orchestrator(key="ndo", display_name="NDO", status=self.planned)
@@ -241,9 +241,9 @@ class PlanMergeTests(PlannerTestCase):
         exported, findings = export_intent_document(self.admin, orchestrator)
         self.assertIsNotNone(exported, findings)
         self.assertIn(["Fabric", "east"], [r["refs"].get("fabric") for r in exported["records"]])
-        plan, findings = preview_plan(self.admin, document=exported)
-        self.assertIsNotNone(plan, [f.message for f in findings])
-        self.assertEqual(plan.counts["noop"], len(exported["records"]))
+        change, findings = draft_change(self.admin, document=exported)
+        self.assertIsNotNone(change, [f.message for f in findings])
+        self.assertEqual(change.counts["noop"], len(exported["records"]))
 
 
 class RecipeTests(PlannerTestCase):
@@ -269,9 +269,9 @@ class RecipeTests(PlannerTestCase):
         }
 
     def _operations(self, **changes: object) -> dict:
-        plan, findings = preview_plan(self.admin, recipe="network_segment", recipe_args={**self.args, **changes})
-        self.assertIsNotNone(plan, [f.message for f in findings])
-        return {op["target"]: op for op in plan.operations}
+        change, findings = draft_change(self.admin, recipe="network_segment", recipe_args={**self.args, **changes})
+        self.assertIsNotNone(change, [f.message for f in findings])
+        return {op["target"]: op for op in change.operations}
 
     def test_existing_vrf_keeps_its_policy(self) -> None:
         operations = self._operations()
@@ -299,6 +299,6 @@ class RecipeTests(PlannerTestCase):
             ("network_segment", ["not", "an", "object"]),
         ):
             with self.subTest(recipe=recipe, args=args):
-                plan, findings = preview_plan(self.admin, recipe=recipe, recipe_args=args)
-                self.assertIsNone(plan)
+                change, findings = draft_change(self.admin, recipe=recipe, recipe_args=args)
+                self.assertIsNone(change)
                 self.assertEqual(findings[0].code, "INVALID_RECORD")

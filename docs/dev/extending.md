@@ -7,9 +7,9 @@ This page shows where to add things. [Open an issue](https://github.com/eric-fet
 | Package | Responsibility | May use the Django ORM? |
 | --- | --- | --- |
 | `intent/` | Document format, recipes, path parsing, finding codes | No |
-| `adapters/` | Turning intent into vendor plans, and reading controller responses | No |
+| `adapters/` | Reading controller responses, and turning records into APIC objects | No |
 | `models/` | Database models and single-record validation | Yes |
-| `services/` | Preview, commit, export, fabric-wide validation, traces, discovery | Yes |
+| `services/` | Drafting, deploying, undo, approvals, history, validation, traces, discovery | Yes |
 | `api/`, `views.py`, `jobs.py` | Thin entry points that call the services | Yes |
 
 Keep `intent/` and `adapters/` free of Django imports. That lets them be tested quickly, without a database.
@@ -21,7 +21,7 @@ Tables, forms, filters, serializers, views, and routes are generated for each mo
 1. Add the field in `models/`, with an explicit `verbose_name`.
 2. Add it to the record's entry in `RECORD_SCHEMAS` in `intent/registry.py`. Without this, imports reject the field and exports drop it.
 3. Create the migration with `invoke makemigrations`. Check that it depends only on this app's previous migration, unless the field links to a core model.
-4. Test that a document using the field can be previewed, committed, and exported unchanged.
+4. Test that a document using the field can be drafted, saved, and downloaded unchanged.
 
 ## Add a model
 
@@ -60,16 +60,17 @@ Do not rename existing codes, because people's scripts depend on them.
 5. Add made-up objects to `tests/test_population.py`. Never paste output from a real fabric.
 6. Update [What is imported](../user/discovery.md#what-is-imported).
 
-## Support more in a vendor plan
+## Deploy more to APIC
 
-Adapters subclass `BaseVendorAdapter` in `adapters/base.py`. `decode()` reads controller data, and `render()` produces a plan.
+`adapters/apic_deploy.py` turns record operations into APIC objects. It has no Django code, so you can test it with plain dictionaries.
 
-To add a record type to APIC plans, extend `_ALLOWLISTED_RENDER_TYPES` and `render()` in `adapters/apic.py`. For a new product or release, add an adapter, register it in `get_adapter()`, and describe its support in `intent/capabilities.py`.
+1. Map the fields in `APIC_ATTRIBUTE_MAPS` in `adapters/apic_mapping.py`. Reading and deploying share this map. A field without a mapping is reported to the user, and never dropped silently.
+2. Add the class to the DN prefixes in `adapters/apic_deploy.py`, and remove whatever `why_unwritable()` says about it.
+3. Add the object to `tests/fake_apic.py`, and test that a deployment and its undo leave the fake controller exactly as it was.
+4. Try it on a real lab APIC. The fake cannot tell you what APIC refuses.
 
-Include in the pull request:
+Then update [What can be deployed](../user/changes.md#what-can-be-deployed) and the [Compatibility Matrix](../admin/compatibility_matrix.md).
 
-- a link to the Cisco documentation for that release,
-- a made-up example of the expected output,
-- a test showing that unsupported input is blocked and not silently dropped.
+## Add a way to create changes
 
-Then update the [Compatibility Matrix](../admin/compatibility_matrix.md).
+A service that creates changes returns record operations, or a document for `draft_change()`. Give it to `store_change_for()` in `services/deployer.py`, and send the user to the change's page. Reviewing, deploying, approval, undo, and the ticket text then work without more code. `services/retire.py` is a short example.

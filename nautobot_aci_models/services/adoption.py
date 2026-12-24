@@ -1,4 +1,4 @@
-"""Build reviewed track/adopt plans from a complete collection run."""
+"""Draft track and adopt changes from a complete collection run."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_k
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.graph import sort_records_topologically
 from nautobot_aci_models.intent.registry import RECORD_SCHEMAS
-from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Ownership, ReviewPlan, SyncRun
+from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Change, Ownership, SyncRun
 from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
 from nautobot_aci_models.services.exporter import load_core_aliases, serialize_model_instance
 from nautobot_aci_models.services.planner import (
-    PlanConflictError,
+    ChangeConflictError,
     compute_base_revision,
-    store_review_plan,
+    store_change,
     visible_dependency_keys,
 )
 from nautobot_aci_models.services.reconciliation import build_snapshot_records
@@ -67,15 +67,15 @@ def preview_adoption(
     record_keys: list[list[Any]],
     fields: list[str] | None = None,
     request_id: str | None = None,
-) -> tuple[ReviewPlan | None, list[FindingItem]]:
-    """Create a ``ReviewPlan`` that tracks or adopts selected observed records.
+) -> tuple[Change | None, list[FindingItem]]:
+    """Create a ``Change`` that tracks or adopts selected observed records.
 
     ``track`` makes discovery the owner of the selected fields. ``adopt`` turns a tracked record into local
-    intent, or creates a local record from the observation. Both apply the observed values shown in the plan.
+    intent, or creates a local record from the observation. Both apply the observed values shown in the change.
     Later collection runs report drift on tracked records; they never overwrite them.
 
     Args:
-        user: Requesting user, who must also commit the plan.
+        user: Requesting user, who must also commit the change.
         run: Complete collection run.
         mode: ``track`` or ``adopt``.
         record_keys: Canonical keys of the records to include.
@@ -86,7 +86,7 @@ def preview_adoption(
         Tuple ``(plan_or_None, findings)``.
     """
     if not run.is_complete_baseline:
-        raise PlanConflictError("INCOMPLETE_RUN", "Only a complete collection run can be tracked or adopted.")
+        raise ChangeConflictError("INCOMPLETE_RUN", "Only a complete collection run can be tracked or adopted.")
 
     candidates = list_adoption_candidates(run)
     findings: list[FindingItem] = []
@@ -106,7 +106,7 @@ def preview_adoption(
         return None, findings
 
     root_obj = run.source.get_root_object()
-    operations = [_plan_candidate(user, run, root_obj, c, mode, set(fields or [])) for c in selected]
+    operations = [_describe_candidate(user, run, root_obj, c, mode, set(fields or [])) for c in selected]
     operations, sort_findings = _order_operations(user, root_obj, operations)
     findings.extend(sort_findings)
     if any(f.is_blocking for f in findings):
@@ -125,17 +125,17 @@ def preview_adoption(
     }
     parsed_request = uuid.UUID(str(request_id)) if request_id else None
     if parsed_request:
-        prior = ReviewPlan.objects.filter(created_by=user, request_id=parsed_request).first()
+        prior = Change.objects.filter(created_by=user, request_id=parsed_request).first()
         if prior is not None:
             if prior.input_digest == sha256_canonical(document):
                 return prior, findings
-            raise PlanConflictError("REQUEST_ID_CONFLICT", "request_id was already used with different input.")
+            raise ChangeConflictError("REQUEST_ID_CONFLICT", "request_id was already used with different input.")
     root_key = root_obj.get_intent_key()
-    return store_review_plan(
+    return store_change(
         user,
         root_key=root_key,
         root_obj=root_obj,
-        plan_kind=mode,
+        kind=mode,
         request_id=parsed_request,
         base_revision=compute_base_revision(root_key, document["record_keys"]),
         document=document,
@@ -151,7 +151,7 @@ def _finding(key: list[Any] | None, code: str, message: str, field_name: str = "
     )
 
 
-def _plan_candidate(
+def _describe_candidate(
     user: Any, run: SyncRun, root_obj: Any, candidate: dict[str, Any], mode: str, mask: set[str]
 ) -> dict[str, Any]:
     """Build the operation for one candidate, with ``blocked_reason`` set when it cannot be committed."""

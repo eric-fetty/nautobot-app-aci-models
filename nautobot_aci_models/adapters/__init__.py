@@ -14,8 +14,6 @@ from nautobot_aci_models.adapters.base import (
     DecodedObservation,
     IntentRecord,
     RecordSet,
-    RenderResult,
-    VendorOperation,
     redact_structure,
     redact_text,
 )
@@ -56,8 +54,6 @@ __all__ = (
     "OPT_IN_APIC_CLASSES",
     "REDACTED_PLACEHOLDER",
     "RecordSet",
-    "RenderResult",
-    "VendorOperation",
     "get_adapter",
     "redact_structure",
     "redact_text",

@@ -1,29 +1,24 @@
-"""Canonical native intent-v1 exporter, chunked streaming exporter, and vendor plan artifact builder."""
+"""Read designs out of Nautobot as canonical ``intent-v1`` documents."""
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any, Iterator
 
 from django.db.models import Model
-from django.utils import timezone
 
-from nautobot_aci_models.adapters import get_adapter
-from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ExportFormatChoices
-from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_key_digest, sha256_canonical
+from nautobot_aci_models.choices import AuthorityChoices
+from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_key_digest
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
+from nautobot_aci_models.intent.describe import tenant_name
 from nautobot_aci_models.intent.graph import resolve_dependency_closure, sort_records_topologically
 from nautobot_aci_models.intent.registry import INTENT_SCHEMA_URI, RECORD_SCHEMAS, extract_record_dependencies
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
-    Artifact,
     CoreAlias,
     Fabric,
     Orchestrator,
-    Realization,
 )
 from nautobot_aci_models.permissions import restrict_queryset, user_can_access_object
-from nautobot_aci_models.services.validation import validate_fabric, validate_orchestrator
 
 # Mapping from intent ref_name to Django model field name when they differ.
 _REF_FIELD_OVERRIDES: dict[tuple[str, str], str] = {}
@@ -219,28 +214,13 @@ def _discovered_dependencies(user: Any, root: Fabric, records: list[dict[str, An
     return found
 
 
-def _without_discovered(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop records the controller already has, because posting them again could overwrite its settings."""
-    digests: dict[str, dict[str, bytes]] = {}
-    for record in records:
-        digests.setdefault(record["key"][0], {})[compute_key_digest(record["key"])] = canonical_json_bytes(
-            record["key"]
-        )
-    discovered: set[bytes] = set()
-    for rtype, by_digest in digests.items():
-        rows = INTENT_MODEL_REGISTRY[rtype].objects.filter(
-            key_digest__in=list(by_digest), authority=AuthorityChoices.DISCOVERED
-        )
-        discovered.update(by_digest[digest] for digest in rows.values_list("key_digest", flat=True))
-    return [record for record in records if canonical_json_bytes(record["key"]) not in discovered]
-
-
 def export_intent_document(
     user: Any,
     root: Fabric | Orchestrator,
     *,
     scoped_keys: list[list[Any]] | None = None,
     include_discovered: bool = False,
+    tenant: str | None = None,
 ) -> tuple[dict[str, Any] | None, list[FindingItem]]:
     """Export a deterministic, topologically ordered ``nautobot-aci/intent/v1`` document.
 
@@ -252,6 +232,7 @@ def export_intent_document(
         root: Target ``Fabric`` or ``Orchestrator``.
         scoped_keys: Optional subset of record keys to export with transitive closure.
         include_discovered: Include discovered rows when explicitly copying into design.
+        tenant: Limit the document to one ACI tenant and what it depends on.
 
     Returns:
         Tuple ``(document_or_None, findings)``.
@@ -282,6 +263,8 @@ def export_intent_document(
             for tn in restrict_queryset(AciTenant.objects.filter(fabric_id=fab.pk), user, "view"):
                 external_keys.add(canonical_json_bytes(tn.get_intent_key()))
 
+    if tenant is not None:
+        scoped_keys = [record["key"] for record in all_records if tenant_name(record["key"]) == tenant]
     if scoped_keys is None:
         ordered, findings = sort_records_topologically(all_records, external_keys=external_keys)
     else:
@@ -294,90 +277,3 @@ def export_intent_document(
         "root": root.get_intent_key(),
         "records": ordered,
     }, findings
-
-
-def create_export_artifact(
-    user: Any,
-    root: Fabric | Orchestrator,
-    *,
-    export_format: str = ExportFormatChoices.INTENT_V1,
-    scoped_keys: list[list[Any]] | None = None,
-    request_id: str | None = None,
-    adapter_profile: str | None = None,
-) -> tuple[Artifact | None, list[FindingItem]]:
-    """Generate and persist a protected ``Artifact`` in native or vendor-plan format.
-
-    Args:
-        user: Requesting user.
-        root: Target ``Fabric`` or ``Orchestrator``.
-        export_format: One of ``intent-v1``, ``apic-plan-v1``, ``ndo-plan-v1``, ``nd-plan-v1``.
-        scoped_keys: Optional scoped key subset.
-        request_id: Optional client idempotency UUID.
-        adapter_profile: Optional explicit adapter profile override.
-
-    Returns:
-        Tuple ``(Artifact_or_None, findings)``.
-    """
-    doc, findings = export_intent_document(user, root, scoped_keys=scoped_keys)
-    if doc is None or any(f.is_blocking for f in findings):
-        return None, findings
-
-    payload_obj: dict[str, Any]
-    if export_format == ExportFormatChoices.INTENT_V1:
-        payload_obj = doc
-    else:
-        # Validate root semantics before vendor rendering.
-        sem_findings = validate_fabric(root) if isinstance(root, Fabric) else validate_orchestrator(root)
-        findings.extend(sem_findings)
-
-        profile = adapter_profile
-        if not profile:
-            if export_format == ExportFormatChoices.APIC_PLAN_V1:
-                profile = AdapterProfileChoices.APIC_6_1
-            elif export_format == ExportFormatChoices.NDO_PLAN_V1:
-                profile = AdapterProfileChoices.NDO_4_4
-            elif export_format == ExportFormatChoices.ND_PLAN_V1:
-                profile = AdapterProfileChoices.ND_4_2
-            else:
-                return None, [
-                    FindingItem(
-                        code=FindingCode.UNSUPPORTED_PROFILE,
-                        severity=FindingSeverity.BLOCKING,
-                        message=f"Unsupported export format '{export_format}'.",
-                    )
-                ]
-
-        orchestrated_keys: set[bytes] = set()
-        if isinstance(root, Fabric):
-            owned_keys = Realization.objects.filter(site__fabric_id=root.pk, role="owned").values_list(
-                "local_key", flat=True
-            )
-            orchestrated_keys = {k.encode("utf-8") for k in owned_keys}
-
-        adapter = get_adapter(profile)
-        render_res = adapter.render(
-            root.get_intent_key(),
-            _without_discovered(doc["records"]),
-            orchestrated_keys=orchestrated_keys,
-        )
-        findings.extend(render_res.findings)
-        if render_res.artifact is None or any(f.is_blocking for f in findings):
-            return None, findings
-        payload_obj = render_res.artifact
-
-    raw_bytes = canonical_json_bytes(payload_obj)
-    digest = sha256_canonical(payload_obj)
-    now = timezone.now()
-    artifact = Artifact.objects.create(
-        fabric=root if isinstance(root, Fabric) else None,
-        orchestrator=root if isinstance(root, Orchestrator) else None,
-        root_key=root.get_intent_key(),
-        created_by=user,
-        request_id=request_id,
-        export_format=export_format,
-        content_digest=digest,
-        byte_length=len(raw_bytes),
-        payload=raw_bytes.decode("utf-8"),
-        expires_at=now + timedelta(hours=24),
-    )
-    return artifact, findings

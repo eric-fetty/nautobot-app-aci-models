@@ -1,4 +1,4 @@
-"""Pure-Python Cisco Unified Nexus Dashboard (ND 4.2.1) adapter and template renderer."""
+"""Pure-Python Cisco Unified Nexus Dashboard (ND 4.2.1) adapter."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ class NdAdapter(NdoAdapter):
 
     profile_id = "nd-4.2.1"
     product = "ND"
-    schema_name = "nautobot-aci/nd-plan/v1"
     api_prefix = "/api/v1/manage"
     datasets = ("fabrics", "templates")
     default_datasets = ("fabrics", "templates")

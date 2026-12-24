@@ -18,37 +18,31 @@ Check the [latest test results](https://github.com/eric-fetty/nautobot-app-aci-m
 
 ## ACI features
 
-- **Model:** create, edit, validate, and export as native JSON.
-- **Vendor plan:** included in `apic-plan-v1`, `ndo-plan-v1`, or `nd-plan-v1` exports.
+You can create, edit, check, and download every feature below as a design. The last column says whether the app can also change it on an APIC.
 
-| Feature | Model | Vendor plan |
-| --- | --- | --- |
-| Tenants, VRFs, bridge domains, subnets, standard EPGs | Yes | APIC |
-| Static bindings on physical domains | Yes | APIC |
-| Standard contracts with simple TCP or UDP filters | Yes | APIC |
-| Fabrics, pods, switches, VLAN pools, domains, AAEPs, policy groups, profiles, and selectors | Yes | Not included. Assumed to exist |
-| APIC members, vPC groups, FEX, node links, interface policies | Yes | No. Blocks the plan |
-| Micro-EPGs, ESGs, taboo contracts, one-way contracts | Yes | No. Blocks the plan |
-| L2Out, L3Out, routing, shared services | Yes | No. Blocks the plan |
-| Service graphs, policy-based redirect, FCoE, SR-MPLS | Yes | No. Blocks the plan |
-| Multi-Pod and Remote Leaf | Yes | No. Transports and TEP pools block the plan |
-| Multi-Site application templates | Yes | NDO and Nexus Dashboard |
-| Cloud sites | Record only | No |
-| Virtual Pod and Virtual Edge (retired by Cisco) | Record only | No |
-
-To export the supported part of a design that contains a blocking feature, [limit the export](../user/api_guide.md#export-part-of-a-fabric).
+| Feature | Deploy to APIC |
+| --- | --- |
+| Tenants, VRFs, bridge domains, subnets, standard EPGs | Yes |
+| Static bindings on physical domains | Yes |
+| Standard contracts with TCP or UDP filters | Yes |
+| Fabrics, pods, switches, VLAN pools, domains, AAEPs, policy groups, profiles, and selectors | No. Must exist already |
+| Micro-EPGs, ESGs, taboo contracts, one-way contracts | No |
+| L2Out, L3Out, routing, shared services | No |
+| Service graphs, policy-based redirect, FCoE, SR-MPLS | No |
+| Multi-Pod, Remote Leaf, and Multi-Site templates | No |
+| Cloud sites, Virtual Pod, and Virtual Edge | No. Kept as records only |
 
 ## Controller releases
 
-Vendor plans were built and tested with sample data for these releases, not against live controllers:
+### Changing a fabric
 
-| Product | Releases |
-| --- | --- |
-| APIC | 6.1(x), 6.2(x) |
-| Nexus Dashboard Orchestrator | 4.4(x) |
-| Nexus Dashboard (unified) | 4.2.1 |
+| Product | Releases | How it was tested |
+| --- | --- | --- |
+| APIC | 6.0(9d) | Networks, spreadsheets, copies, retirements, reversals, approvals, and undo on a live lab fabric, with an administrator account |
+| APIC | 6.1(x), 6.2(x) | Simulated responses only |
+| NDO, Nexus Dashboard | | Not supported |
 
-You can model fabrics on other releases. Test any vendor plan in a lab before you rely on it.
+Try it on a lab fabric or an unused tenant first.
 
 ### Reading from a controller
 

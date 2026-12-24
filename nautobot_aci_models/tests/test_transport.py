@@ -17,6 +17,8 @@ from nautobot_aci_models.adapters import APIC_DATASET_CLASSES, get_adapter
 from nautobot_aci_models.services import transport as transport_module
 from nautobot_aci_models.services.transport import (
     ApicHttpsTransport,
+    ApicWriteTransport,
+    ChangeRejectedError,
     NexusDashboardHttpsTransport,
     TransportCredentials,
     TransportError,
@@ -33,6 +35,7 @@ class FakeResponse:
         self.status_code = status
         self.headers = headers or {}
         self._raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.raw = SimpleNamespace(read=lambda size, decode_content: self._raw[:size])
 
     def __enter__(self) -> FakeResponse:
         return self
@@ -105,6 +108,39 @@ class TransportTestCase(TestCase):
     def urls(self, method: str = "GET") -> list[str]:
         """Return requested URLs without their host."""
         return [url.split(".example.com", 1)[1] for verb, url, _ in self.calls if verb == method]
+
+
+class ApicWriteTests(TransportTestCase):
+    """The client that changes the fabric."""
+
+    PATH = "/api/mo/uni/tn-shop.json"
+
+    def send(self, outcome: object) -> int:
+        """Send one request that gets ``outcome``, and return how many times it was sent."""
+        original = self.respond
+        self.respond = lambda method, url: outcome if self.PATH in url else original(method, url)
+        try:
+            ApicWriteTransport([integration()]).send(self.PATH, {"fvTenant": {}})
+        finally:
+            sent = self.urls("POST").count(self.PATH)
+            self.assertEqual(sent, 1, "A configuration request must never be repeated.")
+        return sent
+
+    def test_refusal_carries_the_controllers_explanation(self) -> None:
+        body = {"imdata": [{"error": {"attributes": {"code": "120", "text": "Invalid VLAN"}}}]}
+        with self.assertRaises(ChangeRejectedError) as caught:
+            self.send(FakeResponse(body, 400))
+        self.assertEqual(caught.exception.message, "Invalid VLAN")
+        self.calls.clear()
+        with self.assertRaises(ChangeRejectedError):
+            self.send(FakeResponse(b"<html>", 400))
+
+    def test_unclear_outcomes_are_not_retried_or_reported_as_refusals(self) -> None:
+        for outcome in (requests.ReadTimeout("slow"), FakeResponse({}, 503)):
+            self.calls.clear()
+            with self.subTest(outcome=outcome), self.assertRaises(TransportError) as caught:
+                self.send(outcome)
+            self.assertNotIsInstance(caught.exception, ChangeRejectedError)
 
 
 class ApicTransportTests(TransportTestCase):

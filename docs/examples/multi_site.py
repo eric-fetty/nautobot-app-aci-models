@@ -5,7 +5,7 @@ Prerequisites: fabrics ``east`` and ``west`` already exist and each contains an 
 Uses the same NAUTOBOT_URL and NAUTOBOT_TOKEN environment variables as ``aci_client.py``.
 """
 
-from aci_client import client_from_environment, print_plan
+from aci_client import client_from_environment, print_change
 
 
 def main():
@@ -48,7 +48,7 @@ def main():
         routing="evpn",
     )
 
-    plan = client.preview(
+    change = client.draft(
         {
             "recipe": "place_template",
             "recipe_args": {
@@ -63,8 +63,8 @@ def main():
             },
         }
     )
-    print_plan(plan)
-    print(f"committed: {client.commit(plan)['result']}")
+    print_change(change)
+    print(f"saved: {client.save(change)['result']}")
 
 
 if __name__ == "__main__":

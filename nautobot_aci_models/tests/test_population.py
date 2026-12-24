@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from importlib import import_module
 from unittest import TestCase as PlainTestCase
 from unittest import mock
@@ -12,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.urls import reverse
-from nautobot.apps.testing import TestCase, run_job_for_testing
+from nautobot.apps.testing import TestCase, TransactionTestCase, run_job_for_testing
 from nautobot.apps.utils import refresh_job_model_from_job_class
 from nautobot.extras.models import Job, ObjectChange, ObjectMetadata, Status
 
@@ -31,8 +30,8 @@ from nautobot_aci_models.models import (
     Source,
     StaticBinding,
 )
-from nautobot_aci_models.services.exporter import create_export_artifact
-from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.services.exporter import export_intent_document
+from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.population import PopulationError, populate_from_run
 from nautobot_aci_models.services.reconciliation import collect_source_snapshot
 from nautobot_aci_models.services.transport import FixtureTransport
@@ -227,10 +226,8 @@ class RecordBuilderTests(PlainTestCase):
         self.assertEqual({r.key[2] for r in by_type["SecuritySelector"]}, {"epg", "ip_prefix"})
 
 
-class PopulationTestCase(TestCase):
+class PopulationFixture(PlainTestCase):
     """A fabric with a source that reads fixture data."""
-
-    databases = ("default", "job_logs")
 
     def setUp(self) -> None:
         super().setUp()
@@ -255,6 +252,10 @@ class PopulationTestCase(TestCase):
     def populate(self, **kwargs: object) -> object:
         """Collect, then populate."""
         return populate_from_run(self.admin, self.collect(), **kwargs)
+
+
+class PopulationTestCase(PopulationFixture, TestCase):
+    """The fixture for tests that do not run a job."""
 
 
 class PopulationTests(PopulationTestCase):
@@ -406,28 +407,24 @@ class DesignOnDiscoveredTests(PopulationTestCase):
             "paths": [VPC_PATH],
             "gateway_mode": "external",
         }
-        plan, findings = preview_plan(self.admin, recipe="network_segment", recipe_args={**args, "vid": 120})
-        self.assertIsNotNone(plan, [f.message for f in findings])
-        commit_plan(self.admin, plan, digest=plan.digest)
+        change, findings = draft_change(self.admin, recipe="network_segment", recipe_args={**args, "vid": 120})
+        self.assertIsNotNone(change, [f.message for f in findings])
+        save_design(self.admin, change, digest=change.digest)
 
-    def test_exports_carry_references_but_plans_only_new_objects(self) -> None:
-        artifact, findings = create_export_artifact(self.admin, self.fabric, export_format="intent-v1")
-        self.assertIsNotNone(artifact, [f.message for f in findings])
-        self.assertIn("AciTenant", {record["key"][0] for record in json.loads(artifact.payload)["records"]})
-
-        artifact, findings = create_export_artifact(self.admin, self.fabric, export_format="apic-plan-v1")
-        self.assertIsNotNone(artifact, [f.message for f in findings])
-        classes = {next(iter(op["body"])) for op in json.loads(artifact.payload)["operations"]}
-        self.assertIn("fvAEPg", classes)
-        self.assertFalse(classes & {"fvTenant", "fvCtx", "fvAp"})
+    def test_design_document_carries_what_it_refers_to(self) -> None:
+        document, findings = export_intent_document(self.admin, self.fabric)
+        self.assertIsNotNone(document, [f.message for f in findings])
+        self.assertIn("AciTenant", {record["key"][0] for record in document["records"]})
 
     def test_design_that_reuses_a_discovered_vlan_is_reported(self) -> None:
         StaticBinding.objects.filter(authority="local").update(encap_vid=110)
         self.assertIn("VLAN_CONFLICT", {f.code for f in validate_fabric(self.fabric)})
 
 
-class PopulationJobTests(PopulationTestCase):
-    """The jobs and pages that drive population."""
+class PopulationJobTests(PopulationFixture, TransactionTestCase):
+    """The jobs. Nautobot cannot write job logs inside the transaction a TestCase holds open."""
+
+    serialized_rollback = True
 
     def setUp(self) -> None:
         super().setUp()
@@ -473,6 +470,10 @@ class PopulationJobTests(PopulationTestCase):
         result = self.run_job("AciPopulateFabricJob")
         self.assertJobResultStatus(result, "FAILURE")
         self.assertFalse(self.source.runs.exists())
+
+
+class PopulationPageTests(PopulationTestCase):
+    """The pages that drive population."""
 
     def test_source_page_lists_missing_setup_and_hides_actions_from_viewers(self) -> None:
         self.client.force_login(self.admin)

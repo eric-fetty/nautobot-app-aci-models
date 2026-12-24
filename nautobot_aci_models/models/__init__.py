@@ -15,6 +15,7 @@ from nautobot_aci_models.models.access import (
     VlanBlock,
     VlanPool,
 )
+from nautobot_aci_models.models.changes import Change, FabricEvent
 from nautobot_aci_models.models.external import (
     BdOutside,
     BgpPeer,
@@ -108,12 +109,10 @@ from nautobot_aci_models.models.services import (
     VsanBlock,
 )
 from nautobot_aci_models.models.sync import (
-    Artifact,
     CoreAlias,
     Finding,
     Observation,
     Ownership,
-    ReviewPlan,
     Source,
     SyncRun,
 )
@@ -249,8 +248,8 @@ OPERATIONAL_MODELS = (
     SyncRun,
     Observation,
     Ownership,
-    ReviewPlan,
-    Artifact,
+    Change,
+    FabricEvent,
     Finding,
 )
 

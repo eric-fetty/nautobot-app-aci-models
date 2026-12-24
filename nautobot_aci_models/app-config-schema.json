@@ -10,9 +10,23 @@
             "type": "boolean",
             "default": false
         },
+        "deploy_enabled": {
+            "type": "boolean",
+            "default": false
+        },
+        "require_approval": {
+            "type": "boolean",
+            "default": false
+        },
         "endpoint_sampling": {
             "type": "boolean",
             "default": false
+        },
+        "snapshot_full_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 336,
+            "default": 48
         },
         "snapshot_retention_days": {
             "type": "integer",
