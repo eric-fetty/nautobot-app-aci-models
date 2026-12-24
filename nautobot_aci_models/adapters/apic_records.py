@@ -255,7 +255,9 @@ def _topology_key(root: Key, cls_name: str, dn: str, attrs: Attrs) -> Key | None
 def _named_target(root: Key, attrs: Attrs, record_type: str) -> Key | None:
     """Return the record a relation points at, using the target DN APIC resolved."""
     target_dn = str(attrs.get("tDn") or "")
-    key, rest = locate(root, target_dn) if target_dn else (None, [])
+    if not target_dn:
+        return None
+    key, rest = locate(root, target_dn)
     return key if key is not None and not rest and key[0] == record_type else None
 
 

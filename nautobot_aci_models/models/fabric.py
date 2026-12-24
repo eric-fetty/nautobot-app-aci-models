@@ -442,7 +442,8 @@ class NodeLink(AciFabricScopedModel):
         default=LinkRoleChoices.FABRIC,
         verbose_name="Link Role",
     )
-    cable = models.ForeignKey(  # pylint: disable=nb-deprecated-cable-lookup
+    # pylint-nautobot only knows this rule when the locked Nautobot is 3.2 or newer.
+    cable = models.ForeignKey(  # pylint: disable=unknown-option-value,nb-deprecated-cable-lookup
         to="dcim.Cable",
         on_delete=models.PROTECT,
         null=True,
