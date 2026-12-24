@@ -434,8 +434,16 @@ def _claim_in_turn(user: Any, change: Change, digest: str, job_result: Any, say:
         time.sleep(TURN_CHECK_SECONDS)
 
 
-def _is_current_request(change: Change, job_result: Any) -> bool:
-    """Return False for a job left over from a request that was canceled and made again."""
+def is_current_request(change: Change, job_result: Any) -> bool:
+    """Return False for a job left over from a request that was canceled and made again.
+
+    Args:
+        change: Change to deploy.
+        job_result: Job that is running.
+
+    Returns:
+        True when this job belongs to the latest request.
+    """
     if change.scheduled_job_id != job_result.scheduled_job_id:
         return False
     # The job can start before its number is stored on the change.
@@ -453,7 +461,7 @@ def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
         locked = Change.objects.select_for_update().get(pk=change.pk)
         # A job may have waited for its turn, and the change may have been canceled in the meantime.
         allowed = _DEPLOYABLE if job_result is None else (ChangeStatusChoices.SCHEDULED,)
-        if locked.status in allowed and job_result is not None and not _is_current_request(locked, job_result):
+        if locked.status in allowed and job_result is not None and not is_current_request(locked, job_result):
             raise ChangeConflictError("ALREADY_USED", "This deployment was replaced by a later request.")
         if locked.status not in allowed:
             raise ChangeConflictError("ALREADY_USED", f"This change is already {locked.get_status_display().lower()}.")
@@ -618,7 +626,12 @@ def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict
     operations = [op for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
     found = existing_keys([op["key"] for op in operations if op["op"] == "update"])
     # A record that somebody deleted since is created again, which takes all of its values.
-    operations = [_only_differences(op) if canonical_json_bytes(op["key"]) in found else op for op in operations]
+    operations = [
+        _only_differences(op)
+        if canonical_json_bytes(op["key"]) in found
+        else {**op, "core_links": {**op.get("kept_links", {}), **op.get("core_links", {})}}
+        for op in operations
+    ]
     source = apic_source(change.fabric)
     authorities: dict[str, str] = {}
 

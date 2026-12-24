@@ -1024,18 +1024,23 @@ def _remember_core_links(operations: list[dict[str, Any]]) -> None:
         record = records.get(canonical_json_bytes(op["key"])) if op["op"] in ("delete", "update") else None
         if record is None:
             continue
-        links = {}
+        links: dict[str, list[str]] = {}
+        kept: dict[str, list[str]] = {}
         for name, spec in RECORD_SCHEMAS[op["key"][0]].refs.items():
             if not _is_core_ref(spec):
                 continue
-            if op["op"] == "update" and op["before"]["refs"].get(name) == op["after"]["refs"].get(name):
-                continue
+            is_kept = op["op"] == "update" and op["before"]["refs"].get(name) == op["after"]["refs"].get(name)
             if record._meta.get_field(name).many_to_many:
                 pks = [str(pk) for pk in getattr(record, name).values_list("pk", flat=True)]
             else:
                 pks = [str(getattr(record, f"{name}_id"))] if getattr(record, f"{name}_id") else []
-            if pks or op["op"] == "update":
+            if is_kept and pks:
+                kept[name] = pks
+            elif not is_kept and (pks or op["op"] == "update"):
                 links[name] = pks
+        if kept:
+            # Only needed when somebody deletes the record before this is deployed.
+            op["kept_links"] = kept
         if links:
             op["previous_links"] = links
 

@@ -176,7 +176,7 @@ class ChangeTestCase(TestCase):
         return deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
 
 
-class DeployTests(ChangeTestCase):
+class DeployTests(ChangeTestCase):  # pylint: disable=too-many-public-methods
     """The fabric and Nautobot after a deployment."""
 
     def test_network_is_deployed_confirmed_and_recorded_then_undone_exactly(self) -> None:
@@ -299,13 +299,16 @@ class DeployTests(ChangeTestCase):
         self.assertIsNone(undo.result.get("nautobot_error"))
         self.assertEqual((self.binding.encap_vid, self.binding.vlan), (120, vlans[0]))
 
-        change = self.edit(self.binding, encap_vid=122)
+        StaticBinding.objects.filter(pk=self.binding.pk).update(vlan=vlans[0])
+        self.binding.refresh_from_db()
+        change = self.edit(self.binding, mode="native")
         prepare_change(change, transport=self.apic)
         StaticBinding.objects.filter(pk=self.binding.pk).update(authority="local")
         StaticBinding.objects.get(pk=self.binding.pk).delete()
         change = deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
         restored = StaticBinding.objects.get(epg=self.epg)
-        self.assertEqual((restored.encap_vid, restored.mode, restored.domain), (122, "untagged", self.domain))
+        self.assertEqual((restored.encap_vid, restored.mode, restored.domain), (120, "native", self.domain))
+        self.assertEqual(restored.vlan, vlans[0])
 
     def test_comparing_never_overwrites_a_deployment_that_started_meanwhile(self) -> None:
         change = self.draft()
@@ -650,6 +653,13 @@ class JobAndApiTests(ChangeTestCase):
         # The first job is still in the queue. It must not run the request that was made for later.
         with self.assertRaises(ChangeConflictError):
             deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic, job_result=leftover)
+        # Refusing the old job leaves the new request alone, with and without approval.
+        for name in (False, True):
+            set_setting("require_approval", name)
+            self.assertEqual(self.run_job(job, arguments).status, "FAILURE")
+            change.refresh_from_db()
+            self.assertEqual(change.status, "scheduled")
+        set_setting("require_approval", False)
         withdraw_request(self.admin, change)
         change.refresh_from_db()
         with queue:

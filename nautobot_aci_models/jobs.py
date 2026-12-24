@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db import transaction
 from nautobot.apps.jobs import BooleanVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
 
 from nautobot_aci_models.adapters.base import redact_text
@@ -13,7 +14,7 @@ from nautobot_aci_models.intent.canonical import parse_strict_json
 from nautobot_aci_models.models import Change, Source, SyncRun
 from nautobot_aci_models.permissions import can_manage_source
 from nautobot_aci_models.services.approvals import approval_obstacle
-from nautobot_aci_models.services.deployer import deploy_change
+from nautobot_aci_models.services.deployer import deploy_change, is_current_request
 from nautobot_aci_models.services.planner import draft_change
 from nautobot_aci_models.services.population import OUTCOMES, populate_from_run
 from nautobot_aci_models.services.reconciliation import (
@@ -143,16 +144,24 @@ class AciDeployChangeJob(Job):
         soft_time_limit = 15 * 60
         time_limit = 20 * 60
 
+    def _give_up(self, change: Change, status: str, reason: str) -> None:
+        """Close the request this job belongs to, but never a later one for the same change."""
+        with transaction.atomic():
+            locked = Change.objects.select_for_update().get(pk=change.pk)
+            if locked.status in WAITING_STATUSES and is_current_request(locked, self.job_result):
+                locked.status, locked.result = status, {"error": redact_text(reason)}
+                locked.save(update_fields=["status", "result", "last_updated"])
+
     def run(self, *args: Any, change: Change | None = None, digest: str = "", **kwargs: Any) -> dict[str, Any]:
         """Deploy the change with the permissions of the person who requested it."""
         del args, kwargs
         if change is None:
             raise ValueError("Change is required.")
+        if not is_current_request(change, self.job_result):
+            raise ValueError("This change was canceled or requested again since this job was queued.")
         obstacle = approval_obstacle(change, self.job_result)
         if obstacle:
-            Change.objects.filter(pk=change.pk, status__in=WAITING_STATUSES).update(
-                status=ChangeStatusChoices.DENIED, result={"error": obstacle}
-            )
+            self._give_up(change, ChangeStatusChoices.DENIED, obstacle)
             raise PermissionError(obstacle)
         if change.status != ChangeStatusChoices.SCHEDULED:
             raise ValueError(f"This change is {change.get_status_display().lower()}. Deploy it from its own page.")
@@ -162,9 +171,7 @@ class AciDeployChangeJob(Job):
             )
         except Exception as exc:
             # Refused before anything was sent. Say so on the change instead of leaving it waiting.
-            Change.objects.filter(pk=change.pk, status=ChangeStatusChoices.SCHEDULED).update(
-                status=ChangeStatusChoices.FAILED, result={"error": redact_text(str(exc))}
-            )
+            self._give_up(change, ChangeStatusChoices.FAILED, str(exc))
             raise
         output = {"change_id": str(change.pk), "status": change.status}
         for fault in change.result.get("faults", []):
