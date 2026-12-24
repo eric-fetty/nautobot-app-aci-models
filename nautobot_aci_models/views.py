@@ -24,6 +24,7 @@ from nautobot.apps.views import (
     ObjectListViewMixin,
     ObjectNotesViewMixin,
 )
+from nautobot.core.views.utils import get_bulk_queryset_from_view
 from rest_framework.permissions import IsAuthenticated
 
 from nautobot_aci_models.api.serializers import SERIALIZERS_BY_MODEL
@@ -34,7 +35,7 @@ from nautobot_aci_models.app_settings import (
     set_setting,
 )
 from nautobot_aci_models.change_views import WORKFLOW_ERRORS, error_text
-from nautobot_aci_models.choices import ChangeStatusChoices
+from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.detail_content import build_detail_content
 from nautobot_aci_models.filters import FILTERSETS_BY_MODEL
 from nautobot_aci_models.forms import (
@@ -45,6 +46,7 @@ from nautobot_aci_models.forms import (
     NetworkSegmentWizardForm,
 )
 from nautobot_aci_models.models import (
+    INTENT_MODEL_REGISTRY,
     Change,
     Contract,
     Fabric,
@@ -134,6 +136,79 @@ class SourceBaseUIViewSet(NautobotUIViewSet):  # pylint: disable=nb-no-model-fou
         return source
 
 
+class IntentBaseUIViewSet(NautobotUIViewSet):  # pylint: disable=abstract-method,nb-no-model-found
+    """UI for ACI records. Bulk edit covers only the locally owned ones, because the others refuse edits."""
+
+    def _is_read_only_list(self) -> bool:
+        """Return whether this is a list without a single record that can be edited or deleted."""
+        return self.action == "list" and not self.queryset.filter(authority=AuthorityChoices.LOCAL).exists()
+
+    def get_extra_context(self, request: HttpRequest, instance: Any = None) -> dict[str, Any]:
+        """Leave the bulk edit and delete buttons out of a read-only list."""
+        context = super().get_extra_context(request, instance)
+        if self._is_read_only_list():
+            # The list template shows its bulk buttons according to these permissions.
+            context["permissions"] = {
+                action: action in ("add", "view") and has_model_perm(request.user, self.queryset.model, action)
+                for action in ("add", "change", "delete", "view")
+            }
+        return context
+
+    def get_table_class(self) -> type:
+        """Leave the checkboxes out of a read-only list, where they would have no use."""
+        table_class = super().get_table_class()
+        if not self._is_read_only_list():
+            return table_class
+        meta = type("Meta", (table_class.Meta,), {"exclude": ("pk",)})
+        # Nautobot stores each user's column choices under the name of the class.
+        return type(table_class.__name__, (table_class,), {"__module__": table_class.__module__, "Meta": meta})
+
+    def _split_selection(self, request: HttpRequest) -> tuple[Any, int]:
+        """Return the selected records that can be edited, and the number that cannot."""
+        selected = get_bulk_queryset_from_view(user=request.user, action="change", **self.key_params)
+        editable = selected.filter(authority=AuthorityChoices.LOCAL)
+        return editable, selected.count() - editable.count()
+
+    def _refuse_bulk_update(self, request: HttpRequest) -> HttpResponse:
+        """Return to the list when nothing that was selected can be edited."""
+        messages.warning(
+            request,
+            f"None of the selected {self.queryset.model._meta.verbose_name_plural} can be edited. "
+            "They follow a controller and are read-only.",
+        )
+        return redirect(self.get_return_url(request))
+
+    def perform_bulk_update(self, request: HttpRequest, **kwargs: Any) -> HttpResponse:
+        """Show the form for the editable part of the selection."""
+        response = super().perform_bulk_update(request, **kwargs)
+        if "_apply" in request.POST or "objs_count" not in (getattr(response, "data", None) or {}):
+            return response
+        editable, skipped = self._split_selection(request)
+        if not skipped:
+            return response
+        response.data["objs_count"] = editable.count()
+        if not response.data["objs_count"]:
+            return self._refuse_bulk_update(request)
+        if response.data["table"] is not None:
+            self.pk_list = [str(pk) for pk in editable.values_list("pk", flat=True)]
+            response.data["table"] = self.get_table_class()(editable, orderable=False, exclude=("actions",))
+        messages.warning(
+            request, f"{skipped} selected record(s) follow a controller, are read-only, and were left out."
+        )
+        return response
+
+    def send_bulk_edit_objects_to_job(self, request: HttpRequest, form_data: dict[str, Any]) -> HttpResponse:
+        """Hand the job an explicit list of editable records, because one read-only record would fail them all."""
+        editable, skipped = self._split_selection(request)
+        if skipped:
+            pk_list = [str(pk) for pk in editable.values_list("pk", flat=True)]
+            if not pk_list:
+                return self._refuse_bulk_update(request)
+            self.key_params = {**self.key_params, "edit_all": False, "pk_list": pk_list}
+            form_data = {**form_data, "pk": pk_list}
+        return super().send_bulk_edit_objects_to_job(request, form_data)
+
+
 def _ui_base_class(spec: ModelRouteSpec) -> type:
     """Return the base viewset for a model."""
     if spec.model is Finding:
@@ -142,6 +217,8 @@ def _ui_base_class(spec: ModelRouteSpec) -> type:
         return ChangeBaseUIViewSet
     if spec.model is Source:
         return SourceBaseUIViewSet
+    if spec.model in INTENT_MODEL_REGISTRY.values():
+        return IntentBaseUIViewSet
     return OperationalUIViewSet if spec.read_only_api else NautobotUIViewSet
 
 

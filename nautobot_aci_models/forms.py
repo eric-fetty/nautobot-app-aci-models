@@ -14,12 +14,15 @@ from nautobot.apps.forms import (
     NautobotFilterForm,
     NautobotModelForm,
     StaticSelect2Multiple,
+    StatusModelBulkEditFormMixin,
+    TagsBulkEditFormMixin,
 )
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, BindingModeChoices, DomainKindChoices, ImmediacyChoices
 from nautobot_aci_models.intent.canonical import CanonicalCodecError, normalize_ip_interface
 from nautobot_aci_models.models import (
+    STATUS_BEARING_MODELS,
     AccessPath,
     BridgeDomain,
     Context,
@@ -132,14 +135,21 @@ def _build_bulk_edit_form(spec: ModelRouteSpec) -> type[NautobotBulkEditForm]:
         Concrete ``NautobotBulkEditForm`` subclass.
     """
     model_cls = spec.model
+    nullable_fields: list[str] = []
     attrs: dict[str, object] = {
         "__module__": __name__,
         "__doc__": f"Bulk edit form for {model_cls._meta.verbose_name}.",
         "pk": forms.ModelMultipleChoiceField(queryset=model_cls.objects.all(), widget=forms.MultipleHiddenInput),
-        "description": forms.CharField(required=False, label="Description"),
-        "nullable_fields": ["description"],
+        "Meta": type("Meta", (), {"model": model_cls, "nullable_fields": nullable_fields}),
     }
-    return type(f"{model_cls.__name__}BulkEditForm", (NautobotBulkEditForm,), attrs)
+    if any(field.name == "description" for field in model_cls._meta.concrete_fields):
+        max_length = model_cls._meta.get_field("description").max_length
+        attrs["description"] = forms.CharField(required=False, max_length=max_length, label="Description")
+        nullable_fields.append("description")
+    bases: tuple[type, ...] = (TagsBulkEditFormMixin, NautobotBulkEditForm)
+    if model_cls in STATUS_BEARING_MODELS:
+        bases = (TagsBulkEditFormMixin, StatusModelBulkEditFormMixin, NautobotBulkEditForm)
+    return type(f"{model_cls.__name__}BulkEditForm", bases, attrs)
 
 
 FORMS_BY_MODEL: dict[type, type[NautobotModelForm]] = {}
