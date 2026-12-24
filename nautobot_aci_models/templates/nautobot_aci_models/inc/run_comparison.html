@@ -1,0 +1,25 @@
+{% if error %}
+    <p class="mb-0">Nothing was compared. {{ error }} <code>{{ object.error_code }}</code></p>
+{% else %}
+    {% if is_populated %}<p>These counts were taken before records were populated.</p>{% endif %}
+    <table class="table table-sm mb-0">
+        <thead>
+            <tr>
+                <th>Result</th>
+                <th>Meaning</th>
+                <th class="text-end">Objects</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                <tr>
+                    <td>{{ row.label }}</td>
+                    <td>{{ row.meaning }}</td>
+                    <td class="text-end"><a href="{{ row.url }}">{{ row.count }}</a></td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="3">The controller returned no objects for this scope.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endif %}

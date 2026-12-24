@@ -1,0 +1,12 @@
+{% extends "components/tab/content_wrapper.html" %}
+{% load custom_links job_buttons plugins ui_framework %}
+{% block buttons %}
+    {% if object.authority == "local" %}
+        {{ block.super }}
+    {% else %}
+        <span class="badge bg-secondary"
+              title="This record is read-only until it is adopted through a reviewed plan.">Read-only: {{ object.get_authority_display }}</span>
+        {% plugin_buttons object %}
+        {% render_detail_view_extra_buttons tab_id=tab_id %}
+    {% endif %}
+{% endblock buttons %}

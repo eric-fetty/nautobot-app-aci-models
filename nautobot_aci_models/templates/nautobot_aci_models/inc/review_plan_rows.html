@@ -1,0 +1,41 @@
+<div class="table-responsive">
+    <table class="table table-sm mb-0">
+        <thead>
+            <tr>
+                <th scope="col">Action</th>
+                <th scope="col">Record</th>
+                <th scope="col">Name</th>
+                {% if show_values %}<th scope="col">Values</th>{% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                <tr>
+                    <td>
+                        {% if row.op == "create" %}
+                            <span class="badge bg-success">{% if plan_saved %}Created{% else %}New{% endif %}</span>
+                        {% elif row.op == "update" %}
+                            <span class="badge bg-warning">{% if plan_saved %}Changed{% else %}Change{% endif %}</span>
+                        {% elif row.op == "blocked" %}
+                            <span class="badge bg-danger">Blocked</span>
+                        {% else %}
+                            <span class="badge bg-secondary">No change</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap">{{ row.label }}</td>
+                    <td>
+                        {% if row.url %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}
+                        {% if row.scope %}<div class="small text-secondary">in {{ row.scope }}</div>{% endif %}
+                    </td>
+                    {% if show_values %}
+                        <td>
+                            {% for item in row.values %}
+                                <div class="small">{{ item.field }}: {% if item.before %}<del>{{ item.before }}</del> <span class="visually-hidden">changes to</span> <span class="mdi mdi-arrow-right" aria-hidden="true"></span> {% endif %}<strong>{{ item.after }}</strong></div>
+                            {% endfor %}
+                        </td>
+                    {% endif %}
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

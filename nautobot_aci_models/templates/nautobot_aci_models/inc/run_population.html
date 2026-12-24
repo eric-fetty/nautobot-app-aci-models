@@ -1,0 +1,37 @@
+{% if tenants %}<p>Limited to tenants: {{ tenants|join:", " }}, and common.</p>{% endif %}
+<div class="table-responsive">
+    <table class="table table-sm table-hover mb-0">
+        <thead>
+            <tr>
+                <th>Record Type</th>
+                <th class="text-end">Created</th>
+                <th class="text-end">Updated</th>
+                <th class="text-end">Already Matched</th>
+                <th class="text-end" title="Owned by a person, an orchestrator or another source">Kept</th>
+                <th class="text-end">Not Imported</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                <tr>
+                    <td>{% if row.url %}<a href="{{ row.url }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
+                    <td class="text-end">{{ row.created|default:"-" }}</td>
+                    <td class="text-end">{{ row.updated|default:"-" }}</td>
+                    <td class="text-end">{{ row.unchanged|default:"-" }}</td>
+                    <td class="text-end">{{ row.kept|default:"-" }}</td>
+                    <td class="text-end">{{ row.skipped|default:"-" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr>
+                <th>Total</th>
+                <th class="text-end">{{ totals.created }}</th>
+                <th class="text-end">{{ totals.updated }}</th>
+                <th class="text-end">{{ totals.unchanged }}</th>
+                <th class="text-end">{{ totals.kept }}</th>
+                <th class="text-end">{{ totals.skipped }}</th>
+            </tr>
+        </tfoot>
+    </table>
+</div>

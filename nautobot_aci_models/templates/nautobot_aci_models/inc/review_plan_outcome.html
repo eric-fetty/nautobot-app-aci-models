@@ -1,0 +1,7 @@
+<p><span class="badge bg-{{ outcome.color }}">{{ outcome.label }}</span> {{ outcome.message }}</p>
+<ul class="list-unstyled mb-0">
+    <li><strong>{{ object.counts.create|default:0 }}</strong> new</li>
+    <li><strong>{{ object.counts.update|default:0 }}</strong> changed</li>
+    <li><strong>{{ object.counts.noop|default:0 }}</strong> already matching</li>
+    {% if object.counts.blocked %}<li><strong>{{ object.counts.blocked }}</strong> blocked</li>{% endif %}
+</ul>

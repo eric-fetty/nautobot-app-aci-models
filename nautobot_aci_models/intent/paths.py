@@ -235,3 +235,27 @@ def parse_access_path_dn(dn: str) -> ParsedAccessPath:
         node_id=node_id,
         bundle_name=validate_aci_name(ep_value, "bundle_name"),
     )
+
+
+def describe_access_path(dn: str) -> str:
+    """Describe an access path DN the way an engineer would say it.
+
+    Args:
+        dn: Target path DN string.
+
+    Returns:
+        Label such as ``Leaf 101 · eth1/7 (Pod 1)``, or ``dn`` unchanged if it is not a valid access path.
+    """
+    try:
+        path = parse_access_path_dn(dn)
+    except CanonicalCodecError:
+        return dn
+    if path.kind == "vpc":
+        target = f"Leaves {path.node_id} + {path.peer_node_id} · vPC {path.bundle_name}"
+    elif path.kind == "pc":
+        target = f"Leaf {path.node_id} · Port channel {path.bundle_name}"
+    else:
+        port = f"eth{path.module}/{path.port}" + (f"/{path.subport}" if path.subport else "")
+        fex = f"FEX {path.fex_id} · " if path.kind == "fex" else ""
+        target = f"Leaf {path.node_id} · {fex}{port}"
+    return f"{target} (Pod {path.pod_number})"

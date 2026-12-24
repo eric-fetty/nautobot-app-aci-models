@@ -11,7 +11,14 @@
                     <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary">Create Fabric</a>
                 {% endif %}
                 <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary">Design Wizard</a>
-                <a href="{% url 'plugins:nautobot_aci_models:settings' %}" class="btn btn-outline-primary">Settings</a>
+                <a href="{% url 'plugins:nautobot_aci_models:settings' %}" class="btn btn-outline-primary" title="Settings">
+                    <span class="mdi mdi-cog" aria-hidden="true"></span>
+                    <span class="visually-hidden">Settings</span>
+                </a>
+                <a href="{% url 'plugins:nautobot_aci_models:docs' %}" class="btn btn-outline-primary" title="Documentation">
+                    <span class="mdi mdi-book-open-page-variant" aria-hidden="true"></span>
+                    <span class="visually-hidden">Documentation</span>
+                </a>
             </div>
         </div>
 
@@ -42,8 +49,8 @@
                         <div class="col-md-3">
                             <div class="card h-100">
                                 <div class="card-body">
-                                    <h2 class="h5">Import Intent</h2>
-                                    <p class="small">Preview and commit a deterministic <code>intent-v1</code> document or network segment recipe.</p>
+                                    <h2 class="h5">Design a Network</h2>
+                                    <p class="small">Once a fabric exists, add networks to its ports step by step and review every change before it is saved.</p>
                                     <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary btn-sm">Open Design Wizard</a>
                                 </div>
                             </div>
@@ -52,7 +59,7 @@
                             <div class="card h-100">
                                 <div class="card-body">
                                     <h2 class="h5">Connect Read-Only Controller</h2>
-                                    <p class="small">Bind an administrator-configured External Integration and Secrets Group for staged drift discovery.</p>
+                                    <p class="small">Read an existing APIC and create its fabric, tenants, EPGs, and ports here. Nothing on the controller is changed.</p>
                                     {% if can_manage_sources %}
                                         <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-outline-primary btn-sm">Add Discovery Source</a>
                                     {% else %}
@@ -180,7 +187,7 @@
                                 <tr>
                                     <td><a href="{{ fab.get_absolute_url }}">{{ fab.key }}</a></td>
                                     <td>{{ fab.display_name }}</td>
-                                    <td>{{ fab.raw_release|default:"Unverified" }}</td>
+                                    <td>{% firstof fab.raw_release fab.verified_release "Unverified" %}</td>
                                     <td>{{ fab.get_cluster_kind_display }}</td>
                                     <td>{{ fab.pod_count }}</td>
                                     <td>{{ fab.node_count }}</td>

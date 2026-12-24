@@ -1,0 +1,41 @@
+{% if not is_ready %}
+    <p>Finish these steps before reading the controller:</p>
+    <ul class="list-unstyled">
+        {% for step in steps %}
+            <li class="mb-2">
+                {% if step.done %}
+                    <span class="mdi mdi-check-circle text-success" aria-hidden="true"></span>
+                    {{ step.label }} <span class="visually-hidden">(done)</span>
+                {% else %}
+                    <span class="mdi mdi-circle-outline text-warning" aria-hidden="true"></span>
+                    {{ step.label }}.
+                    {% if step.url %}<a href="{{ step.url }}">{{ step.hint }}</a>{% else %}{{ step.hint }}{% endif %}
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
+{% endif %}
+{% if last_run %}
+    <p>
+        Last run:
+        <a href="{{ last_run.get_absolute_url }}">{{ last_run.created|date:"DATETIME_FORMAT" }}</a>
+        {% if last_run.status == "complete" %}
+            <span class="badge bg-success">{{ last_run.get_status_display }}</span>
+        {% elif last_run.status == "failed" %}
+            <span class="badge bg-danger">{{ last_run.get_status_display }}</span>
+        {% else %}
+            <span class="badge bg-warning">{{ last_run.get_status_display }}</span>
+        {% endif %}
+        {% if last_run.status == "failed" %}<br>{{ last_run.error_code }}: {{ last_run.summary.error }}{% endif %}
+    </p>
+{% elif can_manage and is_ready %}
+    <p>Ready. Use <strong>Populate Fabric</strong> with <strong>Dry Run</strong> selected to preview what would be created.</p>
+{% elif not can_manage %}
+    <p>This source has not been read yet.</p>
+{% endif %}
+<ul class="list-unstyled mb-0">
+    <li><a href="{{ managed_url }}">{{ managed_count }}</a> records managed by this source</li>
+    {% if stale_count %}
+        <li><a href="{{ stale_url }}">{{ stale_count }}</a> of them no longer on the controller</li>
+    {% endif %}
+</ul>

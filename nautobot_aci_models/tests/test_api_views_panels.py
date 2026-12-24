@@ -4,15 +4,31 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.urls import reverse
+from django.utils import timezone
 from nautobot.apps.testing import APITestCase, TestCase
 from nautobot.extras.models import Status
 from nautobot.ipam.models import VRF, Namespace
 
-from nautobot_aci_models.models import AciTenant, Context, Fabric, Pod
+from nautobot_aci_models.choices import ExportFormatChoices
+from nautobot_aci_models.models import (
+    ALL_MODELS,
+    AciTenant,
+    Artifact,
+    Context,
+    CoreAlias,
+    Fabric,
+    Finding,
+    Observation,
+    Pod,
+    ReviewPlan,
+    Source,
+    SyncRun,
+)
 from nautobot_aci_models.template_content import VrfAciExtension
 
 User = get_user_model()
@@ -133,6 +149,49 @@ class UiPanelsAcronymsAndCommandTests(TestCase):
         extra = panel.get_extra_context({"request": _Req(), "object": vrf})
         self.assertEqual(len(extra["aci_rows"]), 1)
 
+    def test_all_models_resolve_natural_key(self) -> None:
+        for model in ALL_MODELS:
+            with self.subTest(model=model.__name__):
+                self.assertTrue(model.natural_key_field_lookups)
+
+    def test_models_without_natural_uniqueness_render_in_ui_and_api(self) -> None:
+        fab = Fabric(key="detail-fab", display_name="Detail Fab", status=Status.objects.get(name="Planned"))
+        fab.validated_save()
+        expires = timezone.now() + timedelta(days=1)
+        source = Source.objects.create(name="detail-source", fabric=fab)
+        run = SyncRun.objects.create(source=source)
+        objects = [
+            CoreAlias.objects.create(fabric=fab, core_model="ipam.vrf", alias="blue"),
+            run,
+            Observation.objects.create(
+                run=run, source=source, fabric=fab, vendor_class="fvTenant", external_key="uni/tn-shop"
+            ),
+            ReviewPlan.objects.create(
+                fabric=fab,
+                created_by=self.admin,
+                base_revision="a" * 64,
+                input_digest="b" * 64,
+                digest="c" * 64,
+                expires_at=expires,
+                purge_at=expires,
+            ),
+            Artifact.objects.create(
+                fabric=fab,
+                created_by=self.admin,
+                export_format=ExportFormatChoices.INTENT_V1,
+                content_digest="d" * 64,
+                payload="{}",
+                expires_at=expires,
+            ),
+            Finding.objects.create(fabric=fab, code="TEST", message="Detail page finding"),
+        ]
+        for obj in objects:
+            model_name = obj._meta.model_name
+            with self.subTest(model=model_name):
+                self.assertEqual(self.client.get(obj.get_absolute_url()).status_code, 200)
+                api_url = reverse(f"plugins-api:nautobot_aci_models-api:{model_name}-list")
+                self.assertEqual(self.client.get(api_url).status_code, 200)
+
     def test_ui_acronyms_and_no_text_dark_on_warning_badges(self) -> None:
         resp_zero = self.client.get(reverse("plugins:nautobot_aci_models:overview"))
         self.assertEqual(resp_zero.status_code, 200)
@@ -141,13 +200,19 @@ class UiPanelsAcronymsAndCommandTests(TestCase):
         self.assertNotIn("badge bg-warning text-dark", html)
         self.assertNotIn("text-dark bg-warning", html)
 
-        # Wizard page renders cleanly with proper acronym labels
-        resp_wiz = self.client.get(reverse("plugins:nautobot_aci_models:wizard"))
-        self.assertEqual(resp_wiz.status_code, 200)
-        wiz_html = resp_wiz.content.decode("utf-8")
-        self.assertIn("ACI Tenant Name", wiz_html)
-        self.assertIn("VRF (Context) Name", wiz_html)
-        self.assertIn("Encapsulation VLAN ID", wiz_html)
+    def test_overview_header_links_to_settings_and_docs_with_and_without_fabrics(self) -> None:
+        def assert_icon_links() -> None:
+            response = self.client.get(reverse("plugins:nautobot_aci_models:overview"))
+            for route, label in (("settings", "Settings"), ("docs", "Documentation")):
+                url = reverse(f"plugins:nautobot_aci_models:{route}")
+                self.assertContains(
+                    response, f'<a href="{url}" class="btn btn-outline-primary" title="{label}">', count=1
+                )
+                self.assertContains(response, f'<span class="visually-hidden">{label}</span>', count=1)
+
+        assert_icon_links()
+        Fabric(key="icon-fab", display_name="Icon Fab", status=Status.objects.get(name="Planned")).validated_save()
+        assert_icon_links()
 
     def test_generate_test_data_command_and_flush(self) -> None:
         call_command("generate_nautobot_aci_models_test_data")

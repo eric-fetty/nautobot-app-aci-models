@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import django_tables2 as tables
+from django.db.models import DateTimeField
 from nautobot.apps.tables import BaseTable, ButtonsColumn, ToggleColumn
 
+from nautobot_aci_models.choices import AuthorityChoices
 from nautobot_aci_models.models import (
+    INTENT_MODEL_REGISTRY,
     BridgeDomain,
     Context,
     Contract,
@@ -39,12 +44,44 @@ _PREFERRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "Site": ("orchestrator", "key", "display_name", "kind", "fabric", "connectivity_enabled"),
     "Template": ("orchestrator", "scope_key", "name", "family", "mode", "revision"),
     "Placement": ("orchestrator", "template", "site", "desired_revision", "observed_revision", "status"),
-    "Source": ("name", "root_kind", "adapter_profile", "active", "schedule_preset", "last_success_at"),
-    "SyncRun": ("source", "scope_key", "status", "page_count", "object_count", "is_complete_baseline", "completed_at"),
+    "Source": (
+        "name",
+        "root_kind",
+        "adapter_profile",
+        "active",
+        "schedule_preset",
+        "auto_populate",
+        "last_success_at",
+    ),
+    "SyncRun": (
+        "started_at",
+        "source",
+        "scope_key",
+        "status",
+        "page_count",
+        "object_count",
+        "is_complete_baseline",
+        "completed_at",
+    ),
     "Finding": ("severity", "code", "fabric", "orchestrator", "field_name", "message", "resolved"),
     "ReviewPlan": ("plan_kind", "status", "created_by", "digest", "expires_at", "committed_at"),
     "Artifact": ("export_format", "created_by", "byte_length", "content_digest", "expires_at"),
 }
+
+
+class IntentButtonsColumn(ButtonsColumn):
+    """Row menu that offers Edit and Delete only for locally owned records; others always refuse both."""
+
+    def __init__(self, model: type, **kwargs: Any) -> None:
+        """Build the normal menu and the one used for read-only rows."""
+        super().__init__(model, **kwargs)
+        self.read_only_column = ButtonsColumn(model, buttons=("changelog",))
+
+    def render(self, record: Any, table: Any, value: Any, bound_column: Any, **kwargs: Any) -> str:
+        """Render the menu that matches the record's authority."""
+        if record.authority != AuthorityChoices.LOCAL:
+            return self.read_only_column.render(record, table, value, bound_column, **kwargs)
+        return super().render(record, table, value, bound_column, **kwargs)
 
 
 def _default_fields_for_model(model_cls: type) -> tuple[str, ...]:
@@ -89,9 +126,11 @@ def _build_table_for_spec(spec: ModelRouteSpec) -> type[BaseTable]:
         "Meta": meta_cls,
     }
     first_col = data_cols[0]
-    attrs[first_col] = tables.Column(linkify=True)
+    is_date = isinstance(model_cls._meta.get_field(first_col), DateTimeField)
+    attrs[first_col] = tables.DateTimeColumn(linkify=True) if is_date else tables.Column(linkify=True)
     if not spec.read_only_api:
-        attrs["actions"] = ButtonsColumn(model_cls)
+        is_intent = model_cls in INTENT_MODEL_REGISTRY.values()
+        attrs["actions"] = IntentButtonsColumn(model_cls) if is_intent else ButtonsColumn(model_cls)
     return type(f"{model_cls.__name__}Table", (BaseTable,), attrs)
 
 

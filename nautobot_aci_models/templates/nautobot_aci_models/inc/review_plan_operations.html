@@ -1,0 +1,18 @@
+{% if plan_rows.changes %}
+    {% include "nautobot_aci_models/inc/review_plan_rows.html" with rows=plan_rows.changes show_values=True %}
+    <p class="small text-secondary mt-8 mb-0">Settings left at their default value are not listed.</p>
+    {% if plan_rows.changes_omitted %}
+        <p class="small text-secondary mt-8 mb-0">{{ plan_rows.changes_omitted }} more not shown. The REST API returns the full list.</p>
+    {% endif %}
+{% else %}
+    <p class="mb-0">This plan makes no changes. Every record already matches.</p>
+{% endif %}
+{% if plan_rows.unchanged %}
+    <details class="mt-16">
+        <summary>{{ plan_rows.unchanged_total }} record{{ plan_rows.unchanged_total|pluralize }} already matching</summary>
+        {% include "nautobot_aci_models/inc/review_plan_rows.html" with rows=plan_rows.unchanged %}
+        {% if plan_rows.unchanged_omitted %}
+            <p class="small text-secondary mt-8 mb-0">{{ plan_rows.unchanged_omitted }} more not shown. The REST API returns the full list.</p>
+        {% endif %}
+    </details>
+{% endif %}
