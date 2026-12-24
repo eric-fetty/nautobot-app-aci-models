@@ -33,17 +33,18 @@ from nautobot_aci_models.intent.codes import REMEDIATION_GUIDE, FindingCode, Fin
 from nautobot_aci_models.intent.registry import RECORD_SCHEMAS
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
-    Artifact,
+    Change,
     EndpointSample,
+    FabricEvent,
     Finding,
     Observation,
     Ownership,
     ProtectionGroup,
-    ReviewPlan,
     Source,
     SyncRun,
 )
 from nautobot_aci_models.services.exporter import serialize_model_instance
+from nautobot_aci_models.services.history import EVENT_RETENTION_DAYS, collect_history
 from nautobot_aci_models.services.transport import (
     FAILOVER_CODES,
     BaseControllerTransport,
@@ -297,6 +298,9 @@ def collect_source_snapshot(
         run.page_count = page_count
         run.save(update_fields=["status", "page_count", "last_updated"])
         _stage_snapshot(run, adapter, observations, findings)
+        if run.is_complete_baseline:
+            run.summary["history"] = collect_history(run, transport)
+            run.save(update_fields=["summary", "last_updated"])
     except TransportError as exc:
         _fail_run(run, exc.code, exc.message)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -753,7 +757,7 @@ def adopt_or_track_object(
 
 
 def purge_expired_data() -> dict[str, int]:
-    """Enforce retention policy for superseded snapshots, closed findings, expired plans/artifacts, and endpoint samples.
+    """Enforce retention policy for superseded snapshots, closed findings, unused drafts, and endpoint samples.
 
     Never modifies intent records or Nautobot core inventory.
 
@@ -775,15 +779,34 @@ def purge_expired_data() -> dict[str, int]:
     latest_baseline_ids = set(latest_baselines.values())
 
     deleted_runs, _ = SyncRun.objects.filter(created__lt=cutoff).exclude(pk__in=latest_baseline_ids).delete()
+    deleted_runs += _thin_snapshots(now, latest_baseline_ids)
+    deleted_events, _ = FabricEvent.objects.filter(occurred_at__lt=now - timedelta(days=EVENT_RETENTION_DAYS)).delete()
     deleted_findings, _ = Finding.objects.filter(resolved=True, resolved_at__lt=cutoff).delete()
-    deleted_plans, _ = ReviewPlan.objects.filter(purge_at__lt=now).delete()
-    deleted_artifacts, _ = Artifact.objects.filter(expires_at__lt=now).delete()
+    deleted_drafts, _ = Change.objects.filter(purge_at__lt=now).delete()
     deleted_samples, _ = EndpointSample.objects.filter(expires_at__lt=now).delete()
 
     return {
         "sync_runs": deleted_runs,
+        "fabric_events": deleted_events,
         "closed_findings": deleted_findings,
-        "review_plans": deleted_plans,
-        "artifacts": deleted_artifacts,
+        "unused_drafts": deleted_drafts,
         "endpoint_samples": deleted_samples,
     }
+
+
+def _thin_snapshots(now: Any, keep: set[Any]) -> int:
+    """Keep one complete snapshot per day once they are older than the full-detail window."""
+    cutoff = now - timedelta(hours=get_setting("snapshot_full_hours"))
+    seen: set[tuple[Any, str, str, Any]] = set()
+    extra = []
+    rows = SyncRun.objects.filter(is_complete_baseline=True, created__lt=cutoff).order_by("-created")
+    for pk, source_id, scope_key, datasets, created in rows.values_list(
+        "pk", "source_id", "scope_key", "datasets", "created"
+    ):
+        day = (source_id, scope_key, canonical_json_str(sorted(datasets or [])), timezone.localtime(created).date())
+        if day in seen and pk not in keep:
+            extra.append(pk)
+        seen.add(day)
+    # Open findings point at the newest run, which is never thinned.
+    SyncRun.objects.filter(pk__in=extra).delete()
+    return len(extra)

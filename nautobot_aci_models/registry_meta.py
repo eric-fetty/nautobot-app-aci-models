@@ -12,11 +12,11 @@ from nautobot_aci_models.models import (
     AccessPath,
     AciTenant,
     ApplicationProfile,
-    Artifact,
     AttachableEntityProfile,
     BdOutside,
     BgpPeer,
     BridgeDomain,
+    Change,
     CloudMapping,
     CloudSite,
     ContainerMapping,
@@ -36,6 +36,7 @@ from nautobot_aci_models.models import (
     ExternalEpg,
     ExternalSubnet,
     Fabric,
+    FabricEvent,
     FabricExtender,
     FabricNode,
     FabricPolicy,
@@ -80,7 +81,6 @@ from nautobot_aci_models.models import (
     RelayPolicy,
     RemoteLocation,
     ResiliencyGroup,
-    ReviewPlan,
     RouteAssignment,
     RoutedAddress,
     RoutedAttachment,
@@ -271,17 +271,15 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     ModelRouteSpec(FabricPolicy, "fabric-policies", "Services", False, ("name", "kind")),
     ModelRouteSpec(PolicyAssignment, "policy-assignments", "Services", False, ("policy__name",)),
     ModelRouteSpec(RelayPolicy, "relay-policies", "Services", False, ("name", "tenant__name")),
-    # Drift & Plans
-    ModelRouteSpec(CoreAlias, "core-aliases", "Drift & Plans", False, ("core_model", "alias")),
-    ModelRouteSpec(Source, "sources", "Drift & Plans", False, ("name", "adapter_profile")),
-    ModelRouteSpec(SyncRun, "sync-runs", "Drift & Plans", True, ("scope_key", "status", "error_code")),
-    ModelRouteSpec(
-        Observation, "observations", "Drift & Plans", True, ("vendor_class", "external_key", "drift_status")
-    ),
-    ModelRouteSpec(Ownership, "ownerships", "Drift & Plans", True, ("model_label", "external_key")),
-    ModelRouteSpec(ReviewPlan, "review-plans", "Drift & Plans", True, ("plan_kind", "status", "digest")),
-    ModelRouteSpec(Artifact, "artifacts", "Drift & Plans", True, ("export_format", "content_digest")),
-    ModelRouteSpec(Finding, "findings", "Drift & Plans", True, ("code", "severity", "message")),
+    # Discovery
+    ModelRouteSpec(CoreAlias, "core-aliases", "Discovery", False, ("core_model", "alias")),
+    ModelRouteSpec(Source, "sources", "Discovery", False, ("name", "adapter_profile")),
+    ModelRouteSpec(SyncRun, "sync-runs", "Discovery", True, ("scope_key", "status", "error_code")),
+    ModelRouteSpec(Observation, "observations", "Discovery", True, ("vendor_class", "external_key", "drift_status")),
+    ModelRouteSpec(Ownership, "ownerships", "Discovery", True, ("model_label", "external_key")),
+    ModelRouteSpec(Change, "changes", "Overview", True, ("title", "reason", "ticket_number")),
+    ModelRouteSpec(FabricEvent, "fabric-events", "Overview", True, ("summary", "person", "external_key")),
+    ModelRouteSpec(Finding, "findings", "Discovery", True, ("code", "severity", "message")),
 )
 
 SPECS_BY_MODEL: dict[type[Model], ModelRouteSpec] = {spec.model: spec for spec in MODEL_ROUTE_SPECS}

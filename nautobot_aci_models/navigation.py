@@ -39,8 +39,19 @@ menu_items = (
                         permissions=[],
                     ),
                     NavMenuItem(
-                        link="plugins:nautobot_aci_models:wizard",
-                        name="Design Wizard",
+                        link="plugins:nautobot_aci_models:what_changed",
+                        name="What Changed",
+                        permissions=["nautobot_aci_models.view_fabricevent"],
+                    ),
+                    NavMenuItem(
+                        link="plugins:nautobot_aci_models:change_list",
+                        name="Changes",
+                        permissions=["nautobot_aci_models.view_change"],
+                        buttons=(NavMenuAddButton(link="plugins:nautobot_aci_models:new_change", permissions=[]),),
+                    ),
+                    NavMenuItem(
+                        link="plugins:nautobot_aci_models:new_change",
+                        name="New Change",
                         permissions=[],
                     ),
                 ),
@@ -139,14 +150,12 @@ menu_items = (
                 ),
             ),
             NavMenuGroup(
-                name="Drift & Plans",
+                name="Discovery",
                 weight=800,
                 items=(
                     _item("source", "Discovery Sources"),
                     _item("syncrun", "Sync Runs", allow_add=False),
                     _item("observation", "Observations", allow_add=False),
-                    _item("reviewplan", "Review Plans", allow_add=False),
-                    _item("artifact", "Export Artifacts", allow_add=False),
                     _item("finding", "Findings", allow_add=False),
                     _item("corealias", "Core Aliases"),
                 ),

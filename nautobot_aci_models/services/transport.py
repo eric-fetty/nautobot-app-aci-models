@@ -1,4 +1,4 @@
-"""Bounded read-only controller transport client and deterministic offline fixture transport."""
+"""Bounded controller clients: read-only for discovery, and a separate one that can deploy changes."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import timezone as dt_timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 from django.conf import settings
@@ -27,6 +27,7 @@ from nautobot_aci_models.adapters import (
     BaseVendorAdapter,
     get_adapter,
 )
+from nautobot_aci_models.adapters.apic_deploy import class_of
 from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.choices import AdapterProfileChoices
 
@@ -37,6 +38,10 @@ MAX_RETRIES = 2
 MAX_PAGE_BYTES = 16 * 1024 * 1024  # 16 MiB
 MAX_PAGES_PER_PARTITION = 1000
 DEFAULT_PAGE_SIZE = 500
+MAX_AUDIT_RECORDS = 20_000
+MAX_ERROR_BYTES = 64 * 1024
+# Above this many objects of one class, reading the whole class in the tenant is faster.
+MAX_SINGLE_READS = 40
 MAX_RETRY_AFTER_SECONDS = 10
 # APIC and Nexus Dashboard sessions can expire after 10 minutes; a run may last 15.
 SESSION_REFRESH_SECONDS = 8 * 60
@@ -291,6 +296,11 @@ class BaseControllerTransport:
     def test_connection(self) -> dict[str, Any]:
         """Verify authentication, remote identity, and version without writing or importing."""
         raise NotImplementedError
+
+    def read_audit_log(self, since: str, until: str = "") -> list[dict[str, str]]:
+        """Return who changed what. Controllers without an audit log report nothing."""
+        del since, until
+        return []
 
     def fetch_dataset_pages(
         self,
@@ -580,6 +590,98 @@ class ApicHttpsTransport(BoundedHttpsTransport):
                 pages.extend(self._fetch_class(cls_name, tenant, page_size))
         return pages
 
+    def read_objects(self, dns: list[str]) -> dict[str, dict[str, str] | None]:
+        """Read the current attributes of specific objects.
+
+        Args:
+            dns: Managed object DNs.
+
+        Returns:
+            Attributes by DN, with ``None`` for objects that do not exist.
+        """
+        found: dict[str, dict[str, str] | None] = dict.fromkeys(dns)
+        by_class: dict[tuple[str, str], list[str]] = {}
+        for dn in dns:
+            tenant = dn.split("/", 2)[1].removeprefix("tn-") if dn.startswith("uni/tn-") else ""
+            by_class.setdefault((tenant, class_of(dn) if tenant else ""), []).append(dn)
+        for (tenant, cls_name), wanted in by_class.items():
+            if cls_name and len(wanted) > MAX_SINGLE_READS:
+                pages = self._fetch_class(cls_name, tenant, DEFAULT_PAGE_SIZE)
+                rows = [row for page in pages for row in page["imdata"]]
+            else:
+                rows = [row for dn in wanted for row in self._read_mo(dn)]
+            for row in rows:
+                attributes = next(iter(row.values())).get("attributes", {})
+                if attributes.get("dn") in found:
+                    found[attributes["dn"]] = attributes
+        return found
+
+    def read_tree(self, dn: str) -> dict[str, Any] | None:
+        """Read the configuration of an object and everything below it.
+
+        Args:
+            dn: Managed object DN.
+
+        Returns:
+            Nested APIC document, or ``None`` when the object does not exist.
+        """
+        rows = self._read_mo(dn, "rsp-subtree=full&rsp-prop-include=config-only")
+        return rows[0] if rows else None
+
+    def read_related(self, dn: str, query: str) -> list[dict[str, Any]]:
+        """Run a read-only query below one object, such as faults or learned endpoints.
+
+        Args:
+            dn: Managed object DN.
+            query: APIC query options.
+
+        Returns:
+            Returned objects.
+        """
+        return self._read_mo(dn, query)
+
+    def _read_mo(self, dn: str, query: str = "") -> list[dict[str, Any]]:
+        """Read one managed object."""
+        self._connect()
+        self._refresh_session()
+        path = f"/api/node/mo/{quote(dn, safe='/[]-:._,=@')}.json"
+        body = self._request_json("GET", f"{path}?{query}" if query else path)
+        rows = body.get("imdata")
+        if not isinstance(rows, list):
+            raise TransportError("MALFORMED_RESPONSE", "APIC response is missing imdata.")
+        return rows
+
+    def read_audit_log(self, since: str, until: str = "", *, limit: int = MAX_AUDIT_RECORDS) -> list[dict[str, str]]:
+        """Read who changed what, newest first.
+
+        Args:
+            since: Earliest time, in ISO format with a UTC offset.
+            until: Latest time; blank reads up to now.
+            limit: Most records to return.
+
+        Returns:
+            ``aaaModLR`` attributes.
+        """
+        condition = f'gt(aaaModLR.created,"{since}")'
+        if until:
+            condition = f'and({condition},lt(aaaModLR.created,"{until}"))'
+        records: list[dict[str, str]] = []
+        for page_index in range(MAX_PAGES_PER_PARTITION):
+            self._connect()
+            self._refresh_session()
+            body = self._request_json(
+                "GET",
+                f"/api/class/aaaModLR.json?query-target-filter={quote(condition)}"
+                f"&order-by=aaaModLR.created|desc&page={page_index}&page-size={DEFAULT_PAGE_SIZE}",
+            )
+            rows = body.get("imdata")
+            if not isinstance(rows, list):
+                raise TransportError("MALFORMED_RESPONSE", "APIC response is missing imdata.")
+            records.extend(row["aaaModLR"]["attributes"] for row in rows if "aaaModLR" in row)
+            if len(rows) < DEFAULT_PAGE_SIZE or len(records) >= limit:
+                break
+        return records[:limit]
+
     def _fetch_class(self, cls_name: str, tenant: str, page_size: int) -> list[dict[str, Any]]:
         """Read all pages of one class and confirm the result is complete."""
         if tenant:
@@ -604,6 +706,41 @@ class ApicHttpsTransport(BoundedHttpsTransport):
             if not imdata or received >= _parse_total(body["totalCount"]):
                 return validate_pages(pages, cls_name)
         raise TransportError("PAGE_LIMIT_EXCEEDED", f"'{cls_name}' exceeds {MAX_PAGES_PER_PARTITION} pages.")
+
+
+class ChangeRejectedError(TransportError):
+    """Raised when APIC refuses a request. APIC applies nothing from a refused request."""
+
+
+class ApicWriteTransport(ApicHttpsTransport):
+    """APIC client that can also change configuration. Only the deployment job creates one."""
+
+    def send(self, path: str, body: dict[str, Any]) -> None:
+        """Send one all-or-nothing configuration request. It is never retried.
+
+        Args:
+            path: Managed object path.
+            body: Nested APIC document.
+
+        Raises:
+            ChangeRejectedError: When APIC refused the request.
+            TransportError: When the outcome is unknown.
+        """
+        self._connect()
+        self._refresh_session()
+        self._request_json("POST", path, payload=body)
+
+    def _read_response(self, resp: Any) -> dict[str, Any]:
+        """Turn a refusal into an error that carries APIC's own explanation."""
+        if resp.status_code == 400:
+            text = ""
+            try:
+                error = json.loads(resp.raw.read(MAX_ERROR_BYTES, decode_content=True))["imdata"][0]["error"]
+                text = str(error["attributes"]["text"])
+            except (ValueError, KeyError, IndexError, TypeError):
+                pass
+            raise ChangeRejectedError("REJECTED", redact_text(text) or "APIC refused the request without a reason.")
+        return super()._read_response(resp)
 
 
 class NexusDashboardHttpsTransport(BoundedHttpsTransport):
@@ -701,3 +838,17 @@ def build_source_transport(source: Any) -> BoundedHttpsTransport:
         expected_identity=source.expected_remote_identity,
         adapter_profile=source.adapter_profile,
     )
+
+
+def build_deploy_transport(source: Any) -> ApicWriteTransport:
+    """Build the client that may change a fabric, using the source's separate write account.
+
+    Args:
+        source: APIC ``Source`` with a deployment integration.
+
+    Returns:
+        Write-capable APIC client.
+    """
+    if source.deploy_integration is None:
+        raise TransportError("DEPLOY_NOT_CONFIGURED", "This fabric has no deployment integration.")
+    return ApicWriteTransport([source.deploy_integration], expected_identity=source.expected_remote_identity)

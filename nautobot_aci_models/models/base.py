@@ -184,7 +184,7 @@ class AciIntentModel(PrimaryModel):
     key_digest = models.CharField(max_length=64, editable=False, db_index=True, default="", verbose_name="Key Digest")
 
     intent_type: str = ""
-    # Set on an instance by the track/adopt workflow, the only writer allowed to change non-local records.
+    # Set on an instance by workflows that keep mirrored records in step with a controller.
     allow_managed_write = False
 
     class Meta:
@@ -225,7 +225,7 @@ class AciIntentModel(PrimaryModel):
                 if existing.authority != AuthorityChoices.LOCAL and not self.allow_managed_write:
                     raise ValidationError(
                         f"This record has authority '{existing.authority}' and is read-only. "
-                        "Adopt it through a reviewed plan before editing it."
+                        "Change it by deploying a change, or put Nautobot in charge of its tenant first."
                     )
                 if existing.key_digest and existing.key_digest != digest:
                     raise ValidationError("Identity key and parent scope cannot be modified after creation.")

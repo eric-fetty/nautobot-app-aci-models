@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Ticket text: {{ change }}{% endblock %}
+{% block content %}
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong>Ready to paste into your ticket</strong>
+            <button type="button" class="btn btn-primary btn-sm" id="aci-copy"><span class="mdi mdi-content-copy" aria-hidden="true"></span> <span id="aci-copy-label" aria-live="polite">Copy</span></button>
+        </div>
+        <div class="card-body">
+            <label class="visually-hidden" for="aci-ticket">Ticket text</label>
+            <textarea class="form-control font-monospace" id="aci-ticket" rows="30" readonly>{{ text }}</textarea>
+        </div>
+        <div class="card-footer"><a class="btn btn-secondary" href="{{ change.get_absolute_url }}">Back to the change</a></div>
+    </div>
+{% endblock %}
+{% block javascript %}
+    {{ block.super }}
+    <script>
+        document.getElementById("aci-copy").addEventListener("click", async () => {
+            const text = document.getElementById("aci-ticket");
+            const label = document.getElementById("aci-copy-label");
+            try {
+                await navigator.clipboard.writeText(text.value);
+            } catch (error) {
+                // The clipboard API needs HTTPS; selecting the text lets people press Ctrl+C.
+                text.select();
+                document.execCommand("copy");
+            }
+            label.textContent = "Copied";
+            setTimeout(() => { label.textContent = "Copy"; }, 2000);
+        });
+    </script>
+{% endblock %}

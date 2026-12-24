@@ -64,8 +64,8 @@ _PREFERRED_COLUMNS: dict[str, tuple[str, ...]] = {
         "completed_at",
     ),
     "Finding": ("severity", "code", "fabric", "orchestrator", "field_name", "message", "resolved"),
-    "ReviewPlan": ("plan_kind", "status", "created_by", "digest", "expires_at", "committed_at"),
-    "Artifact": ("export_format", "created_by", "byte_length", "content_digest", "expires_at"),
+    "Change": ("title", "status", "fabric", "created_by", "ticket_number", "created", "completed_at"),
+    "FabricEvent": ("occurred_at", "summary", "action", "person", "tenant_name", "fabric", "change"),
 }
 
 

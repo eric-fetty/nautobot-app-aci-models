@@ -1,0 +1,576 @@
+"""Compare a change with the live fabric, deploy it, check the result, and undo it."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from nautobot_aci_models.adapters.apic_deploy import (
+    CONFIRMED,
+    ancestors,
+    build_requests,
+    class_of,
+    confirm,
+    extra_children,
+    moved_since,
+    needed_dns,
+    prepare,
+    record_dn,
+    record_objects,
+    restorable_tree,
+    watched_attributes,
+    why_unwritable,
+)
+from nautobot_aci_models.adapters.base import redact_structure, redact_text
+from nautobot_aci_models.app_settings import get_setting
+from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
+from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
+from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
+from nautobot_aci_models.models import AciTenant, Change, Fabric, Realization, Source
+from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
+from nautobot_aci_models.services.planner import (
+    ChangeConflictError,
+    ChangePermissionError,
+    apply_operations,
+    check_permissions,
+    check_unaltered,
+    compute_base_revision,
+    store_change,
+)
+from nautobot_aci_models.services.reconciliation import adopt_or_track_object
+from nautobot_aci_models.services.transport import (
+    ApicHttpsTransport,
+    ApicWriteTransport,
+    ChangeRejectedError,
+    TransportError,
+    build_deploy_transport,
+    build_source_transport,
+)
+
+# APIC needs a moment to raise faults for new configuration.
+FAULT_WAIT_SECONDS = 5
+_DEPLOYABLE = (
+    ChangeStatusChoices.DRAFT,
+    ChangeStatusChoices.AWAITING_APPROVAL,
+    ChangeStatusChoices.SCHEDULED,
+    ChangeStatusChoices.CANCELED,
+    ChangeStatusChoices.DENIED,
+)
+_UNDOABLE = (ChangeStatusChoices.DEPLOYED, ChangeStatusChoices.PARTLY_DEPLOYED)
+
+
+def apic_source(fabric: Fabric | None) -> Source | None:
+    """Return the active APIC source of a fabric.
+
+    Args:
+        fabric: Target fabric.
+
+    Returns:
+        Source, or ``None`` when the fabric is not connected to an APIC.
+    """
+    if fabric is None:
+        return None
+    return Source.objects.filter(
+        fabric=fabric,
+        active=True,
+        adapter_profile__in=AdapterProfileChoices.APIC_PROFILES,
+        primary_integration__isnull=False,
+    ).first()
+
+
+def deploy_obstacle(user: Any, change: Change) -> str:
+    """Explain why a user cannot deploy a change, or return an empty string.
+
+    Args:
+        user: Requesting user.
+        change: Target change.
+
+    Returns:
+        Reason in plain language.
+    """
+    if not get_setting("deploy_enabled"):
+        return "Deploying to controllers is turned off. An administrator can turn it on in ACI Settings."
+    source = apic_source(change.fabric)
+    if source is None:
+        return "This fabric isn't connected to an APIC. Add a discovery source for it first."
+    if source.deploy_integration is None:
+        return f"Source '{source.name}' has no deployment integration, so this fabric is read-only."
+    if not (has_model_perm(user, Change, "deploy") and user_can_access_object(user, change, "deploy")):
+        return (
+            "You don't have permission to deploy changes. Ask an administrator for the ACI Models Deployer permission."
+        )
+    return ""
+
+
+def compute_deploy_digest(change: Change) -> str:
+    """Return the digest of exactly what would be sent, and of the live values it was reviewed against.
+
+    Args:
+        change: Prepared change.
+
+    Returns:
+        SHA-256 digest.
+    """
+    return sha256_canonical(
+        {"change": change.digest, "live": change.live_before, "operations": change.device_operations}
+    )
+
+
+def prepare_change(change: Change, *, transport: ApicHttpsTransport | None = None) -> Change:
+    """Read the affected objects and work out exactly what would be sent. Nothing is changed on the fabric.
+
+    Args:
+        change: Draft to compare with the fabric.
+        transport: Client to use; the source's read-only account by default.
+
+    Returns:
+        The updated change.
+    """
+    if not change.is_editable:
+        raise ChangeConflictError("NOT_A_DRAFT", "Only a draft can be compared with the fabric.")
+    check_unaltered(change)
+    source = apic_source(change.fabric)
+    if source is None:
+        raise ChangeConflictError(
+            "NOT_CONNECTED", "This fabric isn't connected to an APIC. Add a discovery source for it first."
+        )
+    client = transport or build_source_transport(source)
+    try:
+        ports = _port_dns(change.operations)
+        live = client.read_objects([*needed_dns(change.operations), *ports])
+        plan = prepare(change.operations, live)
+        for dn, label in ports.items():
+            if live.get(dn) is None:
+                plan.warnings.append(f"{sentence(label)} isn't on the fabric right now.")
+        _capture_removed(client, change, plan)
+        plan.blockers.extend(_orchestrated(change))
+    finally:
+        client.close()
+    touched = {item["dn"] for item in plan.operations}
+    change.live_before = {
+        dn: watched_attributes(class_of(dn), live[dn]) if dn in touched else ({} if live[dn] is not None else None)
+        for dn in sorted(live)
+        if dn not in ports
+    }
+    change.device_operations = plan.operations
+    change.deploy_notes = {"blockers": plan.blockers, "warnings": plan.warnings}
+    change.deploy_digest = compute_deploy_digest(change)
+    change.prepared_at = timezone.now()
+    change.save()
+    return change
+
+
+def _orchestrated(change: Change) -> list[str]:
+    """Refuse records that Nautobot already knows an orchestrator owns."""
+    keys = {canonical_json_str(op["key"]): op["key"] for op in change.operations if op["op"] != "noop"}
+    owned = Realization.objects.filter(site__fabric_id=change.fabric_id, role="owned", local_key__in=list(keys))
+    return [
+        f"{sentence(record_label(keys[key]))} is managed by an orchestrator. Change it there."
+        for key in owned.values_list("local_key", flat=True).distinct()
+    ]
+
+
+def _port_dns(operations: list[dict[str, Any]]) -> dict[str, str]:
+    """Return the DN and description of each port that gets a new assignment."""
+    return {
+        op["after"]["key"][2][2]: describe_port(op["after"]["key"][2][2])
+        for op in operations
+        if op["op"] == "create" and op["after"]["key"][0] == "StaticBinding"
+    }
+
+
+def _capture_removed(client: ApicHttpsTransport, change: Change, plan: Any) -> None:
+    """Store a full copy of everything that will be deleted, so it can be restored exactly."""
+    known = {
+        record_dn(op["before"]["key"])
+        for op in change.operations
+        if op["op"] in ("delete", "withdraw") and not why_unwritable(op["before"]["key"])
+    }
+    for item in plan.operations:
+        if item["action"] != "delete":
+            continue
+        node = client.read_tree(item["dn"])
+        if node is None:
+            continue
+        item["raw"] = restorable_tree(node, item["dn"])
+        if redact_structure(item["raw"]) != item["raw"]:
+            plan.blockers.append(
+                f"{sentence(record_label(item['key']))} contains a password or key, which APIC never reveals. "
+                "It can't be deleted here, because it couldn't be restored."
+            )
+        extras = extra_children(node, item["dn"], known)
+        if extras:
+            shown = ", ".join(extras[:5]) + (f" and {len(extras) - 5} more" if len(extras) > 5 else "")
+            text = f"{sentence(record_label(item['key']))} also contains {shown}."
+            if change.undoes_id:
+                plan.blockers.append(f"{text} It was added later, so this can't be undone.")
+            else:
+                plan.warnings.append(f"{text} These are deleted with it.")
+
+
+def deploy_change(
+    user: Any,
+    change: Change,
+    *,
+    digest: str,
+    transport: ApicWriteTransport | None = None,
+    job_result: Any = None,
+    log: Callable[[str], None] | None = None,
+) -> Change:
+    """Send a reviewed change to the fabric, read it back, then update Nautobot with what was confirmed.
+
+    Args:
+        user: User deploying the change.
+        change: Change that was compared with the fabric.
+        digest: Deployment digest that was reviewed or approved.
+        transport: Client to use; the source's write account by default.
+        job_result: Job that runs the deployment.
+        log: Receives progress messages.
+
+    Returns:
+        The updated change, always in a final state.
+    """
+    say = log or (lambda message: None)
+    change = _claim(user, change, digest, job_result)
+    client: ApicWriteTransport | None = transport
+    try:
+        source = apic_source(change.fabric)
+        client = client or build_deploy_transport(source)
+        say("Checking that the fabric is still as it was reviewed.")
+        moved = moved_since(change.live_before, client.read_objects(list(change.live_before)))
+        if moved:
+            return _finish(
+                change, ChangeStatusChoices.FAILED, error=f"The fabric changed after review: {'; '.join(moved)}."
+            )
+        faults_before = _faults(client, change)
+        problems, is_uncertain = _send(client, change, say)
+    except TransportError as exc:
+        _close(client)
+        return _finish(change, ChangeStatusChoices.FAILED, error=exc.message)
+    except Exception:
+        _close(client)
+        _finish(change, ChangeStatusChoices.UNKNOWN, error="Deployment stopped unexpectedly. Check the outcome.")
+        raise
+    try:
+        return _conclude(user, change, client, problems, is_uncertain, say, faults_before=faults_before)
+    finally:
+        _close(client)
+
+
+def _close(client: ApicWriteTransport | None) -> None:
+    if client is not None:
+        client.close()
+
+
+def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
+    """Check everything that can be checked without the controller, then take the fabric's turn."""
+    obstacle = deploy_obstacle(user, change)
+    if obstacle:
+        raise ChangePermissionError(obstacle)
+    check_permissions(user, change)
+    with transaction.atomic():
+        # Locking the fabric makes deployments to it take turns.
+        Fabric.objects.select_for_update().get(pk=change.fabric_id)
+        locked = Change.objects.select_for_update().get(pk=change.pk)
+        if locked.status not in _DEPLOYABLE:
+            raise ChangeConflictError("ALREADY_USED", f"This change is already {locked.get_status_display().lower()}.")
+        busy = Change.objects.filter(fabric_id=locked.fabric_id, status=ChangeStatusChoices.DEPLOYING).first()
+        if busy is not None:
+            raise ChangeConflictError(
+                "FABRIC_BUSY", f"'{busy}' is being deployed to this fabric. Try again when it ends."
+            )
+        check_unaltered(locked)
+        if not locked.deploy_digest or locked.deploy_digest != digest or compute_deploy_digest(locked) != digest:
+            raise ChangeConflictError("DIGEST_MISMATCH", "This is not the version that was reviewed. Review it again.")
+        if locked.deploy_notes.get("blockers"):
+            raise ChangeConflictError("CHANGE_BLOCKED", locked.deploy_notes["blockers"][0])
+        if not locked.device_operations:
+            raise ChangeConflictError("NOTHING_TO_DO", "The fabric already matches this change.")
+        locked.status = ChangeStatusChoices.DEPLOYING
+        locked.deployed_by = user
+        locked.job_result = job_result
+        locked.purge_at = None
+        locked.result = {"started_at": timezone.now().isoformat()}
+        locked.save()
+    return locked
+
+
+def _send(client: ApicWriteTransport, change: Change, say: Callable[[str], None]) -> tuple[dict[str, str], bool]:
+    """Send each request once. Returns problems by DN, and whether any outcome is unknown."""
+    problems: dict[str, str] = {}
+    requests = build_requests(change.device_operations)
+    for index, request in enumerate(requests, start=1):
+        say(
+            f"Sending request {index} of {len(requests)} to tenant {request['tenant']} ({len(request['dns'])} objects)."
+        )
+        try:
+            client.send(request["path"], request["body"])
+        except ChangeRejectedError as exc:
+            problems.update(dict.fromkeys(request["dns"], f"The APIC refused it: {exc.message}"))
+        except TransportError as exc:
+            say(f"Contact was lost while sending ({exc.code}). Reading back to find out what happened.")
+            problems.update(dict.fromkeys(request["dns"], exc.message))
+            return _skip(requests[index:], problems), True
+        else:
+            continue
+        # Later requests may rely on this one.
+        return _skip(requests[index:], problems), False
+    return problems, False
+
+
+def _skip(requests: list[dict[str, Any]], problems: dict[str, str]) -> dict[str, str]:
+    """Mark requests that were not sent because an earlier one failed."""
+    for request in requests:
+        problems.update(dict.fromkeys(request["dns"], "Not sent, because an earlier part failed."))
+    return problems
+
+
+def _conclude(
+    user: Any,
+    change: Change,
+    client: ApicHttpsTransport,
+    problems: dict[str, str],
+    is_uncertain: bool,
+    say: Callable[[str], None],
+    *,
+    faults_before: set[tuple[str, str]] | None = None,
+) -> Change:
+    """Read the fabric back and record what really happened."""
+    operations = change.device_operations
+    try:
+        outcome = confirm(operations, client.read_objects([item["dn"] for item in operations]))
+    except TransportError as exc:
+        return _finish(change, ChangeStatusChoices.UNKNOWN, error=f"The fabric could not be read back: {exc.message}")
+    for dn, message in outcome.items():
+        if message != CONFIRMED and dn in problems:
+            outcome[dn] = problems[dn]
+    done = [dn for dn, message in outcome.items() if message == CONFIRMED]
+    say(f"Confirmed {len(done)} of {len(outcome)} objects on the fabric.")
+    if len(done) == len(outcome):
+        status = ChangeStatusChoices.DEPLOYED
+    else:
+        status = ChangeStatusChoices.PARTLY_DEPLOYED if done else ChangeStatusChoices.FAILED
+    result: dict[str, Any] = {"outcome": outcome, "lost_contact": is_uncertain}
+    if done:
+        try:
+            result["counts"] = _update_nautobot(user, change, outcome)
+        except (ValidationError, IntegrityError, ValueError, ChangePermissionError) as exc:
+            reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            result["nautobot_error"] = reason
+            say(f"The fabric was changed, but Nautobot could not be updated: {reason}")
+        result["faults"] = _new_faults(client, change, faults_before or set())
+    if status != ChangeStatusChoices.DEPLOYED:
+        # The APIC's own explanation is the same for every object in a refused request.
+        result["error"] = next((outcome[dn] for dn in outcome if outcome[dn] != CONFIRMED), "")
+    return _finish(change, status, **result)
+
+
+def _finish(change: Change, status: str, **result: Any) -> Change:
+    """Store the final state."""
+    if result.get("error"):
+        result["error"] = redact_text(result["error"])
+    change.status = status
+    change.completed_at = timezone.now()
+    change.result = {**change.result, **result}
+    change.save()
+    if status == ChangeStatusChoices.DEPLOYED and change.undoes_id:
+        Change.objects.filter(pk=change.undoes_id).update(
+            status=ChangeStatusChoices.UNDONE, last_updated=timezone.now()
+        )
+    return change
+
+
+def _is_done(op: dict[str, Any], outcome: dict[str, str]) -> bool:
+    """Return True when everything the fabric needed for a record operation was confirmed."""
+    record = op["after"] or op["before"]
+    if why_unwritable(record["key"], record.get("fields")):
+        return False
+    dns = {item.dn for item in record_objects(record)} | set(op.get("attributes") or {})
+    dns.update(ancestors(record_dn(record["key"])))
+    return all(outcome.get(dn, CONFIRMED) == CONFIRMED for dn in dns)
+
+
+def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict[str, int]:
+    """Apply the confirmed record changes to Nautobot."""
+    operations = [op for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
+    source = apic_source(change.fabric)
+    authorities: dict[str, str] = {}
+
+    def _authority_for(op: dict[str, Any]) -> str:
+        # New records follow whoever is in charge of their tenant. New tenants follow the APIC.
+        key = tenant_key(op["key"])
+        digest = compute_key_digest(key) if key else ""
+        if digest not in authorities:
+            tenant = AciTenant.objects.filter(key_digest=digest).first()
+            authorities[digest] = tenant.authority if tenant else AuthorityChoices.DISCOVERED
+        return authorities[digest]
+
+    def _after_write(op: dict[str, Any], obj: Any) -> None:
+        if op["before"] is None and obj.authority == AuthorityChoices.DISCOVERED and source is not None:
+            record = op["after"]
+            adopt_or_track_object(
+                source,
+                obj,
+                external_key=record_dn(record["key"]),
+                mode="track",
+                managed_fields=[*record["fields"], *record["refs"]],
+            )
+
+    with transaction.atomic():
+        return apply_operations(
+            user, operations, root_obj=change.fabric, authority_for=_authority_for, after_write=_after_write
+        )
+
+
+def _faults(client: ApicHttpsTransport, change: Change) -> set[tuple[str, str]]:
+    """Return the faults below each object a change touches."""
+    found: set[tuple[str, str]] = set()
+    roots = {item["dn"] for item in change.device_operations if item["action"] != "delete"}
+    roots = {dn for dn in roots if not roots.intersection(ancestors(dn))}
+    for dn in sorted(roots)[:20]:
+        try:
+            rows = client.read_related(dn, "rsp-subtree-include=faults,no-scoped&rsp-subtree=full")
+        except TransportError:
+            return found
+        for row in rows:
+            fault = row.get("faultInst", {}).get("attributes", {})
+            if fault.get("severity") in ("critical", "major", "minor", "warning"):
+                found.add((str(fault.get("code")), str(fault.get("descr"))))
+    return found
+
+
+def _new_faults(client: ApicHttpsTransport, change: Change, before: set[tuple[str, str]]) -> list[dict[str, str]]:
+    """Return faults the APIC raised after the change."""
+    time.sleep(FAULT_WAIT_SECONDS)
+    return [{"code": code, "message": redact_text(text)} for code, text in sorted(_faults(client, change) - before)][
+        :50
+    ]
+
+
+def check_outcome(user: Any, change: Change, *, transport: ApicHttpsTransport | None = None) -> Change:
+    """Find out what happened to a deployment that lost contact or whose worker stopped.
+
+    Args:
+        user: User whose permissions apply to the Nautobot update.
+        change: Change with an unknown outcome.
+        transport: Client to use; the source's read-only account by default.
+
+    Returns:
+        The updated change.
+    """
+    is_abandoned = change.status == ChangeStatusChoices.DEPLOYING and (
+        change.job_result is None or change.job_result.date_done is not None
+    )
+    if change.status != ChangeStatusChoices.UNKNOWN and not is_abandoned:
+        raise ChangeConflictError("OUTCOME_KNOWN", "The outcome of this change is already known.")
+    check_permissions(user, change)
+    client = transport or build_source_transport(apic_source(change.fabric))
+    try:
+        return _conclude(user, change, client, {}, True, lambda message: None)
+    finally:
+        client.close()
+
+
+def draft_undo(user: Any, change: Change) -> Change:
+    """Create a draft that reverses everything a change did to the fabric.
+
+    Args:
+        user: User who will review and deploy it.
+        change: Deployed change.
+
+    Returns:
+        New draft.
+    """
+    if change.status not in _UNDOABLE:
+        raise ChangeConflictError("NOT_DEPLOYED", "Only a deployed change can be undone.")
+    if change.undone_by.exclude(
+        status__in=(ChangeStatusChoices.DRAFT, ChangeStatusChoices.FAILED, ChangeStatusChoices.CANCELED)
+    ).exists():
+        raise ChangeConflictError("ALREADY_UNDONE", "This change is already being undone.")
+    outcome = change.result.get("outcome", {})
+    sent = {item["dn"]: item for item in change.device_operations if outcome.get(item["dn"]) == CONFIRMED}
+    operations = [
+        undone for op in change.operations if _is_done(op, outcome) for undone in [_reverse(op, sent)] if undone
+    ]
+    return store_change_for(
+        user,
+        change.fabric,
+        operations,
+        kind="undo",
+        title=f"Undo: {change}"[:255],
+        reason=f"Reverses the change deployed on {timezone.localtime(change.completed_at):%Y-%m-%d %H:%M}.",
+        undoes=change,
+    )
+
+
+def _reverse(op: dict[str, Any], sent: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the operation that puts one record back, or ``None`` when the fabric was not touched."""
+    record = op["after"] or op["before"]
+    items = {dn: sent[dn] for dn in (item.dn for item in record_objects(record)) if dn in sent}
+    items.update({dn: sent[dn] for dn in op.get("attributes") or {} if dn in sent})
+    base = {"key": op["key"], "target": op["target"], "depends_on": []}
+    if op["op"] in ("delete", "withdraw"):
+        raw = items.get(record_dn(record["key"]), {}).get("raw")
+        entry = {**base, "op": "create" if op["op"] == "delete" else "noop", "before": None, "after": op["before"]}
+        return {**entry, "raw": raw} if raw else entry
+    if not items:
+        return None
+    if any(item["action"] in ("create", "restore") for item in items.values()):
+        # A design that existed in Nautobot before it was deployed stays there.
+        return {**base, "op": "delete" if op["op"] == "create" else "withdraw", "before": op["after"], "after": None}
+    return {
+        **base,
+        "op": "update",
+        "before": op["after"],
+        "after": op["before"],
+        "attributes": {dn: item["was"] for dn, item in items.items()},
+        "expect": {dn: item["set"] for dn, item in items.items()},
+    }
+
+
+def store_change_for(
+    user: Any,
+    fabric: Fabric,
+    operations: list[dict[str, Any]],
+    *,
+    kind: str,
+    title: str,
+    reason: str = "",
+    undoes: Change | None = None,
+    findings: list[Any] | None = None,
+) -> Change:
+    """Store a draft built from record operations instead of a document.
+
+    Args:
+        user: Author.
+        fabric: Target fabric.
+        operations: Record operations, parents first.
+        kind: Where the change came from.
+        title: Short description.
+        reason: Why it is being made.
+        undoes: Change that this one reverses.
+        findings: Findings to attach.
+
+    Returns:
+        New draft.
+    """
+    root_key = fabric.get_intent_key()
+    change, _findings = store_change(
+        user,
+        root_key=root_key,
+        root_obj=fabric,
+        kind=kind,
+        request_id=None,
+        base_revision=compute_base_revision(root_key, [op["key"] for op in operations]),
+        document={"kind": kind, "record_keys": [op["key"] for op in operations]},
+        operations=operations,
+        findings=findings or [],
+    )
+    change.title, change.reason, change.undoes = title[:255], reason, undoes
+    change.save()
+    return change

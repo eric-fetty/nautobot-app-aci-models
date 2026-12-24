@@ -381,7 +381,7 @@ def _save_findings(run: SyncRun, findings: list[FindingItem], *, replace: bool) 
     open_findings = {
         (finding.code, canonical_json_str(finding.record_key), finding.message): finding.pk
         for finding in Finding.objects.filter(
-            fabric_id=run.fabric_id, code__in=IMPORT_FINDING_CODES, resolved=False, review_plan__isnull=True
+            fabric_id=run.fabric_id, code__in=IMPORT_FINDING_CODES, resolved=False, change__isnull=True
         )
     }
     current: set[tuple[str, str, str]] = set()

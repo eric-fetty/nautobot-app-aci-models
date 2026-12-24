@@ -66,7 +66,7 @@ from nautobot_aci_models.models import (
     SubjectFilter,
     VsanBlock,
 )
-from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.trace import preview_esg_migration, trace_contract
 from nautobot_aci_models.services.validation import validate_fabric
 from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
@@ -94,7 +94,7 @@ class F2F7AcceptanceTests(TestCase):
 
     def test_f2_application_tiers_contracts_esgs_and_containers(self) -> None:
         # 1. Commit application_tiers recipe (web->api 8443, api->db 5432)
-        plan, findings = preview_plan(
+        change, findings = draft_change(
             self.admin,
             recipe="application_tiers",
             recipe_args={
@@ -113,8 +113,8 @@ class F2F7AcceptanceTests(TestCase):
                 ],
             },
         )
-        self.assertIsNotNone(plan, findings)
-        commit_plan(self.admin, plan, digest=plan.digest)
+        self.assertIsNotNone(change, findings)
+        save_design(self.admin, change, digest=change.digest)
 
         ctr = Contract.objects.get(fabric=self.fab, name="ctr-web-to-api-tcp-8443")
         trace = trace_contract(self.admin, ctr)

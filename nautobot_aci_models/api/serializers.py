@@ -7,7 +7,6 @@ from typing import Any
 from nautobot.apps.api import NautobotModelSerializer
 from rest_framework import serializers
 
-from nautobot_aci_models.choices import AdapterProfileChoices
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     normalize_ip_address,
@@ -136,43 +135,31 @@ class _RecordKeyField(serializers.JSONField):
             raise serializers.ValidationError(str(exc)) from exc
 
 
-class PlanPreviewRequestSerializer(_ReadOnlyRequestSerializer):
-    """Input serializer for ``POST plans/preview/``."""
+class ChangeDraftRequestSerializer(_ReadOnlyRequestSerializer):
+    """Input serializer for ``POST changes/``."""
 
     document = serializers.JSONField(required=False, allow_null=True)
     recipe = serializers.CharField(required=False, allow_blank=True, default="")
     recipe_args = serializers.JSONField(required=False, default=dict)
     base_revision = serializers.CharField(required=False, allow_blank=True, default="")
     request_id = serializers.UUIDField(required=False, allow_null=True)
+    title = serializers.CharField(required=False, allow_blank=True, default="", max_length=255)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+    ticket_number = serializers.CharField(required=False, allow_blank=True, default="", max_length=64)
 
 
-class PlanCommitRequestSerializer(_ReadOnlyRequestSerializer):
-    """Input serializer for ``POST plans/{id}/commit/``."""
+class ChangeDigestRequestSerializer(_ReadOnlyRequestSerializer):
+    """Input serializer for actions on a reviewed change."""
 
     digest = serializers.CharField(max_length=64)
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class ExportRequestSerializer(_ReadOnlyRequestSerializer):
-    """Input serializer for ``POST exports/``."""
+class ChangeDeployRequestSerializer(_ReadOnlyRequestSerializer):
+    """Input serializer for ``POST changes/{id}/deploy/``."""
 
-    root = serializers.ListField(child=serializers.CharField(), min_length=2, max_length=2)
-    scoped_keys = serializers.ListField(child=_RecordKeyField(), required=False, allow_null=True)
-    format = serializers.ChoiceField(
-        choices=("intent-v1", "apic-plan-v1", "ndo-plan-v1", "nd-plan-v1"),
-        default="intent-v1",
-    )
-    adapter_profile = serializers.ChoiceField(
-        choices=AdapterProfileChoices.CHOICES, required=False, allow_blank=True, default=""
-    )
-    request_id = serializers.UUIDField(required=False, allow_null=True)
-
-    def validate(self, attrs: Any) -> Any:
-        """Reject an adapter profile that belongs to a different export format."""
-        profile, export_format = attrs.get("adapter_profile"), attrs["format"]
-        if profile and export_format != "intent-v1" and not profile.startswith(export_format.split("-", 1)[0] + "-"):
-            raise serializers.ValidationError({"adapter_profile": f"Profile does not match format '{export_format}'."})
-        return attrs
+    digest = serializers.CharField(max_length=64)
+    start_time = serializers.DateTimeField(required=False, allow_null=True)
 
 
 class SourceTestRequestSerializer(_ReadOnlyRequestSerializer):

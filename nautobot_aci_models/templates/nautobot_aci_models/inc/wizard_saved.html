@@ -5,7 +5,7 @@
             <div>
                 <h2 class="fs-2 mb-0" id="aci-saved-title">Saved to Nautobot</h2>
                 <div class="text-secondary">
-                    {% with counts=saved.commit_result.counts %}{{ counts.created }} created, {{ counts.updated }} changed, {{ counts.noop }} already in place.{% endwith %}
+                    {% with counts=saved.result.counts %}{{ counts.created }} created, {{ counts.updated }} changed, {{ counts.noop }} already in place.{% endwith %}
                     Your switches have not been changed.
                 </div>
             </div>

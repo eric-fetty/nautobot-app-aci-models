@@ -26,10 +26,26 @@ class NautobotAciModelsConfig(NautobotAppConfig):
             "Enable read-only controller collection jobs for configured ACI/NDO/ND sources.",
             bool,
         ),
+        "deploy_enabled": (
+            False,
+            "Allow people with the deploy permission to change fabrics. Each fabric also needs a deployment integration.",
+            bool,
+        ),
+        "require_approval": (
+            False,
+            "Require approval before a change is deployed. Turning this on creates a Nautobot approval workflow "
+            "definition that you can edit.",
+            bool,
+        ),
         "endpoint_sampling": (
             False,
             "Enable bounded operational endpoint sample caching (off by default; excluded from intent exports).",
             bool,
+        ),
+        "snapshot_full_hours": (
+            48,
+            "Hours to keep every fabric snapshot. Older snapshots are thinned to one per day (1-336).",
+            int,
         ),
         "snapshot_retention_days": (
             30,

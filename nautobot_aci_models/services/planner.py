@@ -1,19 +1,21 @@
-"""Transactional preview and digest-gated commit service for intent-v1 documents and recipes."""
+"""Draft changes from documents and recipes, and save them to Nautobot."""
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import NOT_PROVIDED
+from django.db.models import NOT_PROVIDED, ProtectedError
 from django.utils import timezone
 from nautobot.extras.models import Status
 
-from nautobot_aci_models.choices import AuthorityChoices, PlanStatusChoices
+from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     canonical_json_bytes,
@@ -21,6 +23,7 @@ from nautobot_aci_models.intent.canonical import (
     sha256_canonical,
 )
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
+from nautobot_aci_models.intent.describe import record_label
 from nautobot_aci_models.intent.graph import sort_records_topologically
 from nautobot_aci_models.intent.recipes import compile_recipe, explicit_fields
 from nautobot_aci_models.intent.registry import (
@@ -30,34 +33,34 @@ from nautobot_aci_models.intent.registry import (
 )
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
+    Change,
     CoreAlias,
     Fabric,
     Finding,
     Orchestrator,
-    ReviewPlan,
+    Ownership,
     Source,
 )
 from nautobot_aci_models.permissions import can_manage_source, has_model_perm, restrict_queryset, user_can_access_object
 from nautobot_aci_models.services.exporter import load_core_aliases, serialize_model_instance
 from nautobot_aci_models.services.reconciliation import adopt_or_track_object
 
-PLAN_COMMIT_TTL_MINUTES = 30
-PLAN_RETENTION_HOURS = 24
+DRAFT_RETENTION_HOURS = 24
 _QUERY_CHUNK = 1000
 _LOOK_UP = object()
 
 
-class PlanConflictError(Exception):
+class ChangeConflictError(Exception):
     """Raised on HTTP 409 conflicts (stale base revision, digest mismatch, or request_id payload conflict)."""
 
     def __init__(self, code: str, message: str) -> None:
-        """Initialize plan conflict error with code and sanitized message."""
+        """Initialize change conflict error with code and sanitized message."""
         self.code = code
         self.message = message
         super().__init__(message)
 
 
-class PlanPermissionError(Exception):
+class ChangePermissionError(Exception):
     """Raised on HTTP 403 authorization failures."""
 
 
@@ -77,7 +80,7 @@ def compute_base_revision(root_key: list[Any], record_keys: list[list[Any]]) -> 
 
     Args:
         root_key: Document root key ``["Fabric", slug]`` or ``["Orchestrator", slug]``.
-        record_keys: List of canonical record keys affected by a plan.
+        record_keys: List of canonical record keys affected by a change.
 
     Returns:
         64-character hex SHA-256 revision digest.
@@ -267,7 +270,7 @@ def _validate_field_values(rec: dict[str, Any]) -> list[FindingItem]:
     return findings
 
 
-def compute_plan_digest(
+def compute_change_digest(
     *, input_digest: str, root_key: list[Any], user_id: Any, base_revision: str, operations: list[dict[str, Any]]
 ) -> str:
     """Return the digest that identifies exactly what a user reviewed."""
@@ -282,7 +285,7 @@ def compute_plan_digest(
     )
 
 
-def preview_plan(
+def draft_change(
     user: Any,
     *,
     document: dict[str, Any] | None = None,
@@ -290,11 +293,12 @@ def preview_plan(
     recipe_args: dict[str, Any] | None = None,
     request_id: str | None = None,
     expected_base_revision: str | None = None,
-) -> tuple[ReviewPlan | None, list[FindingItem]]:
+    explicit: Callable[[dict[str, Any]], set[str]] | None = None,
+    kind: str = "",
+) -> tuple[Change | None, list[FindingItem]]:
     """Validate and diff an inline ``intent-v1`` document or recipe without writing inventory.
 
-    Persists an immutable short-lived ``ReviewPlan`` (30-min commit window, 24-hour retention)
-    together with any findings.
+    Persists a draft ``Change``, kept for 24 hours unless it is used, together with any findings.
 
     Args:
         user: Authenticated requesting user.
@@ -303,9 +307,12 @@ def preview_plan(
         recipe_args: Arguments for ``recipe``.
         request_id: Optional client idempotency UUID.
         expected_base_revision: Optional caller-supplied base revision to verify against drift.
+        explicit: For generated documents, returns the fields of a record that were asked for. Other fields only
+            shape new records, so existing ones keep their settings.
+        kind: Where a generated document came from.
 
     Returns:
-        Tuple ``(ReviewPlan_or_None, findings)``.
+        Tuple ``(Change_or_None, findings)``.
     """
     findings: list[FindingItem] = []
 
@@ -361,24 +368,26 @@ def preview_plan(
     parsed_req_id = None
     if request_id:
         parsed_req_id = uuid.UUID(str(request_id))
-        prior = ReviewPlan.objects.filter(created_by=user, request_id=parsed_req_id).first()
+        prior = Change.objects.filter(created_by=user, request_id=parsed_req_id).first()
         if prior is not None:
             if prior.input_digest == input_digest and prior.root_key == root_key:
                 return prior, findings
-            raise PlanConflictError("REQUEST_ID_CONFLICT", "request_id was already used with different input.")
+            raise ChangeConflictError("REQUEST_ID_CONFLICT", "request_id was already used with different input.")
 
     record_keys = [r["key"] for r in ordered_records]
     base_revision = compute_base_revision(root_key, record_keys)
     if expected_base_revision and expected_base_revision != base_revision:
-        raise PlanConflictError("STALE_REVISION", "Base revision has changed since caller last inspected the root.")
+        raise ChangeConflictError("STALE_REVISION", "Base revision has changed since caller last inspected the root.")
 
-    operations, op_findings = _plan_operations(user, ordered_records, existing_root, recipe, recipe_args or {})
+    if recipe:
+        explicit = partial(explicit_fields, recipe, recipe_args or {})
+    operations, op_findings = _build_operations(user, ordered_records, existing_root, explicit)
     findings.extend(op_findings)
-    return store_review_plan(
+    return store_change(
         user,
         root_key=root_key,
         root_obj=existing_root,
-        plan_kind=f"recipe:{recipe}" if recipe else "intent_import",
+        kind=f"recipe:{recipe}" if recipe else kind or "intent_import",
         request_id=parsed_req_id,
         base_revision=base_revision,
         document=normalized_doc,
@@ -419,12 +428,11 @@ def visible_dependency_keys(user: Any, records: list[dict[str, Any]], root_obj: 
     return {key_bytes for key_bytes, obj in found.items() if obj.pk in visible and _in_scope(obj)}
 
 
-def _plan_operations(
+def _build_operations(
     user: Any,
     records: list[dict[str, Any]],
     root_obj: Any,
-    recipe: str | None,
-    recipe_args: dict[str, Any],
+    explicit: Callable[[dict[str, Any]], set[str]] | None,
 ) -> tuple[list[dict[str, Any]], list[FindingItem]]:
     """Diff ordered records against Nautobot and return one operation per record."""
     existing_by_key = _load_by_keys([rec["key"] for rec in records])
@@ -469,8 +477,8 @@ def _plan_operations(
                 continue
             before = serialize_model_instance(existing, core_aliases=aliases)
             incoming = rec
-            if recipe:
-                requested = explicit_fields(recipe, recipe_args, rec)
+            if explicit is not None:
+                requested = explicit(rec)
                 incoming = {**rec, "fields": {k: v for k, v in rec["fields"].items() if k in requested}}
                 moved = [name for name, value in rec["refs"].items() if before["refs"].get(name) != value]
                 if moved:
@@ -485,7 +493,7 @@ def _plan_operations(
                 message = f"User lacks 'change' permission for {rtype} {key}."
                 _add("blocked", rec, before, _denied(key, message))
                 continue
-            if existing.authority != AuthorityChoices.LOCAL:
+            if existing.authority not in (AuthorityChoices.LOCAL, AuthorityChoices.DISCOVERED):
                 message = f"Record {key} has authority='{existing.authority}' and cannot be edited directly."
                 _add("blocked", rec, before, _denied(key, message))
                 continue
@@ -496,31 +504,34 @@ def _plan_operations(
             _add("blocked", rec, before, _denied(key, str(exc), FindingCode.UNRESOLVED_ALIAS))
             continue
         _add("create" if existing is None else "update", after, before)
+        if existing is not None and existing.authority == AuthorityChoices.DISCOVERED:
+            # Nautobot mirrors these from the controller, so they only change by deploying.
+            operations[-1]["mirrored"] = True
         if core_targets:
-            # Part of the reviewed digest, so remapping an alias after review invalidates the plan.
+            # Part of the reviewed digest, so remapping an alias after review invalidates the change.
             operations[-1]["core_targets"] = core_targets
     return operations, findings
 
 
-def store_review_plan(
+def store_change(
     user: Any,
     *,
     root_key: list[Any],
     root_obj: Any,
-    plan_kind: str,
+    kind: str,
     request_id: uuid.UUID | None,
     base_revision: str,
     document: dict[str, Any],
     operations: list[dict[str, Any]],
     findings: list[FindingItem],
-) -> tuple[ReviewPlan, list[FindingItem]]:
-    """Persist a short-lived ``ReviewPlan`` together with its findings.
+) -> tuple[Change, list[FindingItem]]:
+    """Persist a draft ``Change`` together with its findings.
 
     Args:
-        user: User who will review and commit the plan.
+        user: User who will review and commit the change.
         root_key: Document root key.
-        root_obj: Existing root object, or ``None`` when the plan creates it.
-        plan_kind: Origin of the plan (``intent_import``, ``recipe:<name>``, ``track`` or ``adopt``).
+        root_obj: Existing root object, or ``None`` when the change creates it.
+        kind: Origin of the change (``intent_import``, ``recipe:<name>``, ``track`` or ``adopt``).
         request_id: Optional client idempotency UUID.
         base_revision: Revision digest of the affected records.
         document: Normalized input that produced the operations.
@@ -528,43 +539,43 @@ def store_review_plan(
         findings: Findings to attach.
 
     Returns:
-        Tuple ``(plan, findings)``.
+        Tuple ``(change, findings)``.
     """
-    counts = {"create": 0, "update": 0, "noop": 0, "blocked": 0}
+    counts = {"create": 0, "update": 0, "delete": 0, "noop": 0, "blocked": 0}
     for op in operations:
         counts[op["op"]] = counts.get(op["op"], 0) + 1
     input_digest = sha256_canonical(document)
-    now = timezone.now()
-    plan = ReviewPlan.objects.create(
+    # Clean up here too, so previews never pile up on sites that don't schedule the cleanup job.
+    Change.objects.filter(created_by=user, purge_at__lt=timezone.now()).delete()
+    change = Change.objects.create(
         fabric=root_obj if isinstance(root_obj, Fabric) else None,
         orchestrator=root_obj if isinstance(root_obj, Orchestrator) else None,
         root_key=root_key,
         created_by=user,
         request_id=request_id,
-        plan_kind=plan_kind,
+        kind=kind,
         base_revision=base_revision,
         input_digest=input_digest,
-        digest=compute_plan_digest(
+        digest=compute_change_digest(
             input_digest=input_digest,
             root_key=root_key,
             user_id=user.pk,
             base_revision=base_revision,
             operations=operations,
         ),
-        status=PlanStatusChoices.PREVIEW,
-        expires_at=now + timedelta(minutes=PLAN_COMMIT_TTL_MINUTES),
-        purge_at=now + timedelta(hours=PLAN_RETENTION_HOURS),
+        status=ChangeStatusChoices.DRAFT,
+        purge_at=timezone.now() + timedelta(hours=DRAFT_RETENTION_HOURS),
         counts=counts,
         operations=operations,
         normalized_document=document,
     )
 
-    # Persist findings linked to this plan
+    # Persist findings linked to this change
     for f in findings:
         Finding.objects.create(
-            fabric=plan.fabric,
-            orchestrator=plan.orchestrator,
-            review_plan=plan,
+            fabric=change.fabric,
+            orchestrator=change.orchestrator,
+            change=change,
             record_key=f.record_key,
             field_name=f.field_name,
             code=f.code,
@@ -573,7 +584,7 @@ def store_review_plan(
             remediation=f.remediation,
         )
 
-    return plan, findings
+    return change, findings
 
 
 def _blank_value(model_cls: type, field_name: str) -> Any:
@@ -627,7 +638,7 @@ def apply_record_operation(
         existing = _lookup_existing_by_key(key)
     action = "add" if existing is None else "change"
     if existing is not None and not user_can_access_object(user, existing, "change"):
-        raise PlanPermissionError(f"User no longer holds 'change' permission for {rtype} {key}.")
+        raise ChangePermissionError(f"User no longer holds 'change' permission for {rtype} {key}.")
     obj = existing if existing is not None else model_cls(authority=authority)
 
     # Populate key fields from structured key tuple
@@ -638,7 +649,7 @@ def apply_record_operation(
             setattr(obj, fname, _blank_value(model_cls, fname) if val is None else val)
 
     if resolver.resolve_changed(model_cls, op["before"], rec) != op.get("core_targets", {}):
-        raise PlanConflictError("STALE_REVISION", "A core object mapping changed after preview; preview again.")
+        raise ChangeConflictError("STALE_REVISION", "A core object mapping changed after preview; preview again.")
 
     m2m_pending: dict[str, list[Any]] = {}
     for rname, rval in rec.get("refs", {}).items():
@@ -667,7 +678,7 @@ def apply_record_operation(
 
     # The saved object must still satisfy the constraints on the user's permission, as in Nautobot's own views.
     if not user_can_access_object(user, obj, action):
-        raise PlanPermissionError(f"User's '{action}' permission does not cover {rtype} {key}.")
+        raise ChangePermissionError(f"User's '{action}' permission does not cover {rtype} {key}.")
 
     resolved_cache[canonical_json_bytes(key)] = obj
     return obj
@@ -935,163 +946,211 @@ def _assign_key_parts_to_model(obj: Any, rtype: str, parts: list[Any], get_ref: 
         setattr(obj, tgt_field, tgt)
 
 
-def _adoption_source(user: Any, plan: ReviewPlan) -> Source | None:
-    """Return the source behind a track/adopt plan, or ``None`` for other plans."""
-    if plan.plan_kind not in ("track", "adopt"):
+def apply_operations(
+    user: Any,
+    operations: list[dict[str, Any]],
+    *,
+    root_obj: Fabric | Orchestrator | None,
+    authority_for: Callable[[dict[str, Any]], str],
+    after_write: Callable[[dict[str, Any], Any], None] | None = None,
+) -> dict[str, int]:
+    """Write record operations to Nautobot. The caller provides the transaction.
+
+    Args:
+        user: User whose permissions apply.
+        operations: Record operations in dependency order.
+        root_obj: Existing fabric or orchestrator, or ``None`` when the operations create it.
+        authority_for: Returns the authority for a record that an operation creates.
+        after_write: Called with each operation and the record it created or updated.
+
+    Returns:
+        Number of records created, updated, deleted and left alone.
+    """
+    counts = {"created": 0, "updated": 0, "deleted": 0, "noop": 0}
+    default_status = Status.objects.filter(name="Planned").first()
+    resolver = CoreAliasResolver(user, root_obj)
+    saved: dict[bytes, Any] = {}
+    for op in operations:
+        if op["op"] == "noop":
+            counts["noop"] += 1
+        elif op["op"] != "delete":
+            obj = apply_record_operation(
+                op, saved, default_status, user=user, resolver=resolver, authority=authority_for(op)
+            )
+            counts["created" if op["before"] is None else "updated"] += 1
+            if after_write is not None:
+                after_write(op, obj)
+    # Children were listed after their parents, so removing in reverse order never leaves an orphan.
+    for op in reversed(operations):
+        if op["op"] == "delete":
+            counts["deleted"] += _delete_record(user, op["before"]["key"])
+    return counts
+
+
+def _delete_record(user: Any, key: list[Any]) -> int:
+    """Delete one record and the tracking data that belongs to it."""
+    obj = _lookup_existing_by_key(key)
+    if obj is None:
+        return 0
+    if not user_can_access_object(user, obj, "delete"):
+        raise ChangePermissionError(f"User does not hold 'delete' permission for {record_label(key)}.")
+    Ownership.objects.filter(model_label=obj.intent_type, object_uuid=obj.pk).delete()
+    obj.allow_managed_write = True
+    try:
+        obj.delete()
+    except ProtectedError as exc:
+        users = ", ".join(sorted({str(item) for item in exc.protected_objects})[:5])
+        raise ValidationError(f"{record_label(key)} is still used by: {users}.") from exc
+    return 1
+
+
+def check_permissions(user: Any, change: Change) -> None:
+    """Confirm that a user may still make every record change, and may still see what it applies to.
+
+    Args:
+        user: User saving or deploying the change.
+        change: Reviewed change.
+    """
+    actions = {"create": "add", "delete": "delete"}
+    for rtype, action in {
+        (op["target"], actions.get(op["op"], "change")) for op in change.operations if op["op"] != "noop"
+    }:
+        if not has_model_perm(user, INTENT_MODEL_REGISTRY[rtype], action):
+            raise ChangePermissionError(f"User no longer holds '{action}' permission for {rtype}.")
+    if change.fabric_id and not user_can_access_object(user, change.fabric, "view"):
+        raise ChangePermissionError("User no longer has access to the target Fabric.")
+    if change.orchestrator_id and not user_can_access_object(user, change.orchestrator, "view"):
+        raise ChangePermissionError("User no longer has access to the target Orchestrator.")
+
+
+def check_unaltered(change: Change) -> None:
+    """Confirm that the stored operations are the ones that were reviewed.
+
+    Args:
+        change: Reviewed change.
+    """
+    actual = compute_change_digest(
+        input_digest=change.input_digest,
+        root_key=change.root_key,
+        user_id=change.created_by_id,
+        base_revision=change.base_revision,
+        operations=change.operations,
+    )
+    if actual != change.digest:
+        raise ChangeConflictError("CHANGE_ALTERED", "The change was altered after review. Start a new one.")
+    if any(op["op"] == "blocked" for op in change.operations):
+        raise ChangeConflictError("CHANGE_BLOCKED", "This change contains blocked records and cannot be used.")
+
+
+def _adoption_source(user: Any, change: Change) -> Source | None:
+    """Return the source behind a track/adopt change, or ``None`` for other changes."""
+    if change.kind not in ("track", "adopt"):
         return None
-    source = Source.objects.filter(pk=plan.normalized_document.get("source_id")).first()
+    source = Source.objects.filter(pk=change.normalized_document.get("source_id")).first()
     if source is None or not can_manage_source(user, source):
-        raise PlanPermissionError("User no longer has permission to manage the discovery source for this plan.")
+        raise ChangePermissionError("User no longer has permission to manage the discovery source for this change.")
     return source
 
 
-def commit_plan(
+def save_design(
     user: Any,
-    plan: ReviewPlan,
+    change: Change,
     *,
     digest: str,
     request_id: str | None = None,
-) -> ReviewPlan:
-    """Commit an approved ``ReviewPlan`` transactionally to Nautobot with full rollback on any error.
+) -> Change:
+    """Save a draft to Nautobot only, all or nothing. Nothing is sent to a controller.
 
-    Enforces:
-    - Same-user ownership (different users cannot replay or commit another user's plan)
-    - Exact reviewed digest match, recomputed from the stored operations
-    - 30-minute expiry check
-    - Idempotent replay for the same ``commit_request_id``
-    - Locking existing root in ``transaction.atomic()`` and rechecking ``base_revision`` (409 on drift)
-    - Re-checking current model and object permissions on execution
-    - Persisting failure status outside the rolled-back transaction
+    The draft must belong to the user, match the reviewed digest, and still fit the current records.
 
     Args:
-        user: Authenticated user committing the plan.
-        plan: Target ``ReviewPlan`` instance.
-        digest: Reviewed SHA-256 digest presented by caller.
+        user: Authenticated user saving the change.
+        change: Draft to save.
+        digest: Reviewed SHA-256 digest presented by the caller.
         request_id: Client idempotency UUID.
 
     Returns:
-        Updated ``ReviewPlan`` instance.
+        Updated ``Change`` instance.
     """
-    if plan.created_by_id != user.pk:
-        raise PlanPermissionError("A ReviewPlan can only be committed by the user who created it.")
-
+    if change.created_by_id != user.pk:
+        raise ChangePermissionError("Only the person who created a draft can save it.")
     parsed_req = uuid.UUID(str(request_id)) if request_id else None
-
-    if plan.status == PlanStatusChoices.COMMITTED:
-        if parsed_req and plan.commit_request_id == parsed_req and plan.digest == digest:
-            return plan
-        raise PlanConflictError("ALREADY_COMMITTED", "ReviewPlan has already been committed.")
-
-    if plan.digest != digest:
-        raise PlanConflictError("DIGEST_MISMATCH", "Submitted digest does not match the reviewed plan digest.")
-
-    if timezone.now() > plan.expires_at:
-        plan.status = PlanStatusChoices.EXPIRED
-        plan.save(update_fields=["status", "last_updated"])
-        raise PlanConflictError(
-            "PLAN_EXPIRED", "ReviewPlan commit window (30 minutes) has expired; generate a new preview."
+    if _is_replay(change, parsed_req, digest):
+        return change
+    if change.digest != digest:
+        raise ChangeConflictError("DIGEST_MISMATCH", "Submitted digest does not match the reviewed change.")
+    check_unaltered(change)
+    if any(op.get("mirrored") for op in change.operations):
+        raise ChangeConflictError(
+            "DEPLOY_REQUIRED",
+            "This change edits records that follow the APIC, so it can only be made by deploying it.",
         )
-
-    actual_digest = compute_plan_digest(
-        input_digest=plan.input_digest,
-        root_key=plan.root_key,
-        user_id=plan.created_by_id,
-        base_revision=plan.base_revision,
-        operations=plan.operations,
-    )
-    if actual_digest != plan.digest:
-        raise PlanConflictError("PLAN_ALTERED", "ReviewPlan contents changed after review; generate a new preview.")
-
-    if any(op["op"] == "blocked" for op in plan.operations):
-        raise PlanConflictError("PLAN_BLOCKED", "ReviewPlan contains blocked operations and cannot be committed.")
-
-    # Recheck permissions right before commit (handles permission revocation between preview & commit).
-    for op in plan.operations:
-        if op["op"] != "noop":
-            model_cls = INTENT_MODEL_REGISTRY[op["target"]]
-            action = "add" if op["before"] is None else "change"
-            if not has_model_perm(user, model_cls, action):
-                raise PlanPermissionError(f"User no longer holds '{action}' permission for {op['target']}.")
-
-    if plan.fabric_id and not user_can_access_object(user, plan.fabric, "view"):
-        raise PlanPermissionError("User no longer has access to the target Fabric.")
-    if plan.orchestrator_id and not user_can_access_object(user, plan.orchestrator, "view"):
-        raise PlanPermissionError("User no longer has access to the target Orchestrator.")
-
-    adoption_source = _adoption_source(user, plan)
-    default_status = Status.objects.filter(name="Planned").first()
-    applied_counts = {"created": 0, "updated": 0, "noop": 0}
-    resolved_cache: dict[bytes, Any] = {}
+    check_permissions(user, change)
+    adoption_source = _adoption_source(user, change)
 
     try:
         with transaction.atomic():
-            # Lock the plan row and root row(s) in deterministic order.
-            locked_plan = ReviewPlan.objects.select_for_update().get(pk=plan.pk)
-            if locked_plan.status == PlanStatusChoices.COMMITTED:
-                if parsed_req and locked_plan.commit_request_id == parsed_req:
-                    return locked_plan
-                raise PlanConflictError("ALREADY_COMMITTED", "ReviewPlan was concurrently committed.")
-
-            if locked_plan.fabric_id:
-                Fabric.objects.select_for_update().filter(pk=locked_plan.fabric_id).first()
-            elif locked_plan.orchestrator_id:
-                Orchestrator.objects.select_for_update().filter(pk=locked_plan.orchestrator_id).first()
-
-            record_keys = [op["key"] for op in locked_plan.operations]
-            current_rev = compute_base_revision(locked_plan.root_key, record_keys)
-            if current_rev != locked_plan.base_revision:
-                raise PlanConflictError(
-                    "STALE_REVISION",
-                    "Local records changed after preview; re-run preview before committing.",
+            # Lock the draft and its root in a fixed order.
+            locked = Change.objects.select_for_update().get(pk=change.pk)
+            if _is_replay(locked, parsed_req, digest):
+                return locked
+            if locked.fabric_id:
+                Fabric.objects.select_for_update().filter(pk=locked.fabric_id).first()
+            elif locked.orchestrator_id:
+                Orchestrator.objects.select_for_update().filter(pk=locked.orchestrator_id).first()
+            if compute_base_revision(locked.root_key, [op["key"] for op in locked.operations]) != locked.base_revision:
+                raise ChangeConflictError(
+                    "STALE_REVISION", "Records changed in Nautobot after this draft was created. Start a new one."
                 )
+            if locked.digest != change.digest or locked.operations != change.operations:
+                raise ChangeConflictError("CHANGE_ALTERED", "The change was altered after review. Start a new one.")
 
-            if locked_plan.digest != plan.digest or locked_plan.operations != plan.operations:
-                raise PlanConflictError("PLAN_ALTERED", "ReviewPlan contents changed after review.")
-
-            resolver = CoreAliasResolver(user, locked_plan.fabric or locked_plan.orchestrator)
-            for op in locked_plan.operations:
-                if op["op"] == "noop":
-                    applied_counts["noop"] += 1
-                    continue
-                created_or_updated = apply_record_operation(
-                    op,
-                    resolved_cache,
-                    default_status,
-                    user=user,
-                    resolver=resolver,
-                    authority=AuthorityChoices.DISCOVERED if op["op"] == "track" else AuthorityChoices.LOCAL,
-                )
+            def _after_write(op: dict[str, Any], obj: Any) -> None:
                 if adoption_source is not None:
                     adopt_or_track_object(
                         adoption_source,
-                        created_or_updated,
+                        obj,
                         external_key=op["external_key"],
                         mode=op["op"],
                         managed_fields=op["managed_fields"],
                         baseline_digest=op["baseline_digest"],
                         scope_key=op["scope_key"],
                     )
-                if op["before"] is None:
-                    applied_counts["created"] += 1
-                else:
-                    applied_counts["updated"] += 1
-                if op["target"] == "Fabric" and not locked_plan.fabric_id:
-                    locked_plan.fabric = created_or_updated
-                elif op["target"] == "Orchestrator" and not locked_plan.orchestrator_id:
-                    locked_plan.orchestrator = created_or_updated
+                if op["target"] == "Fabric" and not locked.fabric_id:
+                    locked.fabric = obj
+                elif op["target"] == "Orchestrator" and not locked.orchestrator_id:
+                    locked.orchestrator = obj
 
-            locked_plan.status = PlanStatusChoices.COMMITTED
-            locked_plan.commit_request_id = parsed_req
-            locked_plan.committed_at = timezone.now()
-            locked_plan.commit_result = {"counts": applied_counts}
-            locked_plan.save()
-            return locked_plan
+            counts = apply_operations(
+                user,
+                locked.operations,
+                root_obj=locked.fabric or locked.orchestrator,
+                authority_for=lambda op: AuthorityChoices.DISCOVERED if op["op"] == "track" else AuthorityChoices.LOCAL,
+                after_write=_after_write,
+            )
+            locked.status = ChangeStatusChoices.DESIGN_SAVED
+            locked.commit_request_id = parsed_req
+            locked.completed_at = timezone.now()
+            locked.purge_at = None
+            locked.result = {"counts": counts}
+            locked.save()
+            return locked
 
     except (ValidationError, CanonicalCodecError, IntegrityError, ValueError) as exc:
-        # Persist failure status outside the rolled-back atomic block.
-        ReviewPlan.objects.filter(pk=plan.pk).update(
-            status=PlanStatusChoices.FAILED,
-            commit_result={"error": str(exc)},
+        # Record the failure outside the rolled-back transaction.
+        reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        Change.objects.filter(pk=change.pk).update(
+            status=ChangeStatusChoices.FAILED,
+            result={"error": reason},
             last_updated=timezone.now(),
         )
-        raise ValidationError(f"Plan commit rolled back due to validation failure: {exc}") from exc
+        raise ValidationError(f"Nothing was saved: {reason}") from exc
+
+
+def _is_replay(change: Change, request_id: uuid.UUID | None, digest: str) -> bool:
+    """Return True for a repeated request, and refuse anything else that is no longer a draft."""
+    if change.is_editable or change.status == ChangeStatusChoices.FAILED:
+        return False
+    if request_id and change.commit_request_id == request_id and change.digest == digest:
+        return True
+    raise ChangeConflictError("ALREADY_SAVED", "This change has already been used.")

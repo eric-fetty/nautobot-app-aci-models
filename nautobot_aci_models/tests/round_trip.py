@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from nautobot_aci_models.services.exporter import export_intent_document
-from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.services.planner import draft_change, save_design
 
 
 def assert_design_can_be_copied(test: Any, user: Any, root: Any) -> None:
@@ -16,7 +16,7 @@ def assert_design_can_be_copied(test: Any, user: Any, root: Any) -> None:
 
     Args:
         test: Running test case.
-        user: Superuser that owns the plan.
+        user: Superuser that owns the change.
         root: Fabric or Orchestrator to copy.
     """
     exported, findings = export_intent_document(user, root)
@@ -29,10 +29,10 @@ def assert_design_can_be_copied(test: Any, user: Any, root: Any) -> None:
     )
     expected = json.loads(renamed)
 
-    plan, findings = preview_plan(user, document=expected)
-    test.assertIsNotNone(plan, [f"{f.record_key}: {f.message}" for f in findings])
-    test.assertEqual(plan.counts["create"], len(expected["records"]))
-    commit_plan(user, plan, digest=plan.digest)
+    change, findings = draft_change(user, document=expected)
+    test.assertIsNotNone(change, [f"{f.record_key}: {f.message}" for f in findings])
+    test.assertEqual(change.counts["create"], len(expected["records"]))
+    save_design(user, change, digest=change.digest)
     copied, findings = export_intent_document(user, type(root).objects.get(key=f"{root.key}-copy"))
     test.assertIsNotNone(copied, [f.message for f in findings])
     by_key = {json.dumps(r["key"]): r for r in copied["records"]}

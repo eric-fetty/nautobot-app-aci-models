@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load form_helpers %}
+{% block title %}Add Many From a Spreadsheet{% endblock %}
+{% block content %}
+    <form method="post" enctype="multipart/form-data" id="aci-bulk">
+        {% csrf_token %}
+        {% if rows %}
+            <div class="alert {% if bad %}alert-danger{% elif warned %}alert-warning{% else %}alert-success{% endif %}" role="status">
+                {% if bad %}<strong>{{ bad }} of {{ rows|length }} row{{ rows|length|pluralize }} need{% if rows|length == 1 or bad == 1 %}s{% endif %} fixing.</strong> Edit the cells below, then check again. Nothing has been created.
+                {% elif warned %}<strong>You can continue, but read the warnings on {{ warned }} row{{ warned|pluralize }} first.</strong>
+                {% else %}<strong>All {{ rows|length }} row{{ rows|length|pluralize }} look good.</strong>{% endif %}
+            </div>
+            <div class="card mb-16">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0" id="aci-grid">
+                        <thead><tr><th scope="col">Row</th>{% for name in columns %}<th scope="col">{% if name == "vlan" or name == "vrf" %}{{ name|upper }}{% else %}{{ name|capfirst }}{% endif %}</th>{% endfor %}<th scope="col">Result</th></tr></thead>
+                        <tbody>
+                            {% for row in rows %}
+                                <tr{% if row.errors %} class="table-danger"{% endif %}>
+                                    <th scope="row">{{ row.number }}</th>
+                                    {% for name, value in row.cells %}<td><input class="form-control form-control-sm" value="{{ value }}" aria-label="{{ name|capfirst }}, row {{ row.number }}"></td>{% endfor %}
+                                    <td class="small" style="min-width: 18rem">
+                                        {% for text in row.errors %}<div class="text-danger"><span class="mdi mdi-alert-circle" aria-hidden="true"></span> {{ text }}</div>{% endfor %}
+                                        {% for text in row.warnings %}<div><span class="mdi mdi-alert text-warning" aria-hidden="true"></span> {{ text }}</div>{% endfor %}
+                                        {% if not row.errors %}<div>{{ row.summary }}{% if row.port_label %}, {{ row.port_label }}{% endif %}</div>{% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="card-footer d-flex gap-8">
+                    <button type="submit" name="action" value="check" class="btn {% if bad %}btn-primary{% else %}btn-secondary{% endif %}">Check again</button>
+                    {% if not bad %}<button type="submit" name="action" value="create" class="btn btn-primary">Review as one change <span class="mdi mdi-arrow-right" aria-hidden="true"></span></button>{% endif %}
+                </div>
+            </div>
+            <details class="mb-16"><summary>Start over or change the shared values</summary>
+        {% endif %}
+        <div class="row">
+            <div class="col-lg-5">
+                <div class="card mb-16"><div class="card-header"><strong>Where</strong></div><div class="card-body">
+                    {% render_field form.fabric %}{% render_field form.domain %}{% render_field form.tenant %}{% render_field form.vrf %}{% render_field form.application %}
+                </div></div>
+            </div>
+            <div class="col-lg-7">
+                <div class="card mb-16"><div class="card-header"><strong>What</strong></div><div class="card-body">
+                    <p>To put a port on a network that exists, a row needs a <strong>port</strong> and a <strong>network</strong>. New networks also need a <strong>VLAN</strong>, and a <strong>gateway</strong> if ACI should route them.</p>
+                    {% render_field form.table %}{% render_field form.file %}
+                    <details>
+                        <summary>Example and column names</summary>
+                        <pre class="small mt-8 mb-8">port&#9;network&#9;vlan&#9;gateway
+101 1/8&#9;web
+101 1/9&#9;web
+web-vpc&#9;db&#9;140&#9;192.0.2.1/24
+server12 eno1&#9;db</pre>
+                        <p class="small mb-0">A port can be a leaf and port, a vPC or port channel name, or a device and interface from Nautobot that is cabled to the fabric. Columns: {{ columns|join:", " }}. Without a header row, the columns must be in that order.</p>
+                    </details>
+                </div><div class="card-footer"><button type="submit" name="action" value="check" class="btn {% if rows %}btn-secondary{% else %}btn-primary{% endif %}">Check rows</button></div></div>
+            </div>
+        </div>
+        {% if rows %}</details>{% endif %}
+    </form>
+{% endblock %}
+{% block javascript %}
+    {{ block.super }}
+    <script>
+        // The grid is sent as one table, because hundreds of separate fields would exceed Django's form limit.
+        const grid = document.getElementById("aci-grid");
+        const table = document.getElementById("id_table");
+        let edited = false;
+        grid?.addEventListener("input", () => { edited = true; });
+        grid?.addEventListener("paste", (event) => {
+            const text = event.clipboardData.getData("text");
+            if (!/[\t\n]/.test(text.trim())) return;
+            event.preventDefault();
+            const rows = [...grid.tBodies[0].rows].map((row) => [...row.querySelectorAll("input")]);
+            const at = rows.findIndex((cells) => cells.includes(event.target));
+            const column = rows[at].indexOf(event.target);
+            text.replace(/\r/g, "").replace(/\n$/, "").split("\n").forEach((line, down) => {
+                line.split("\t").forEach((value, right) => {
+                    const cell = rows[at + down]?.[column + right];
+                    if (cell) cell.value = value.trim();
+                });
+            });
+            edited = true;
+        });
+        const write = () => {
+            const names = {{ columns|safe }};
+            const lines = [...grid.tBodies[0].rows].map((row) => [...row.querySelectorAll("input")].map((cell) => cell.value.replace(/\t/g, " ")).join("\t"));
+            table.value = [names.join("\t"), ...lines].join("\n");
+        };
+        document.getElementById("aci-bulk").addEventListener("submit", () => { if (grid && edited) write(); });
+    </script>
+{% endblock %}

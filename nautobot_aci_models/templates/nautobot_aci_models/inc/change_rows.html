@@ -12,15 +12,12 @@
             {% for row in rows %}
                 <tr>
                     <td>
-                        {% if row.op == "create" %}
-                            <span class="badge bg-success">{% if plan_saved %}Created{% else %}New{% endif %}</span>
-                        {% elif row.op == "update" %}
-                            <span class="badge bg-warning">{% if plan_saved %}Changed{% else %}Change{% endif %}</span>
-                        {% elif row.op == "blocked" %}
-                            <span class="badge bg-danger">Blocked</span>
-                        {% else %}
-                            <span class="badge bg-secondary">No change</span>
-                        {% endif %}
+                        {% if row.op == "create" %}<span class="badge bg-success">{% if is_saved %}Created{% else %}New{% endif %}</span>
+                        {% elif row.op == "update" or row.op == "track" or row.op == "adopt" %}<span class="badge bg-warning">{% if is_saved %}Changed{% else %}Change{% endif %}</span>
+                        {% elif row.op == "delete" %}<span class="badge bg-danger">{% if is_saved %}Removed{% else %}Remove{% endif %}</span>
+                        {% elif row.op == "withdraw" %}<span class="badge bg-warning">Fabric only</span>
+                        {% elif row.op == "blocked" %}<span class="badge bg-danger">Blocked</span>
+                        {% else %}<span class="badge bg-secondary">No change</span>{% endif %}
                     </td>
                     <td class="text-nowrap">{{ row.label }}</td>
                     <td>

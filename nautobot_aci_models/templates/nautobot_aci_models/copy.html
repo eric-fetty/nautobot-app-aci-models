@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% load form_helpers %}
+{% block title %}Copy an Application{% endblock %}
+{% block content %}
+    {% if not plan %}
+        <form method="get" class="card">
+            <div class="card-body">
+                <p>Copies EPGs, bridge domains, contracts and filters. You choose the ports, VLANs and gateways for the new place next. The original doesn't change.</p>
+                {% render_form form %}
+            </div>
+            <div class="card-footer"><button type="submit" class="btn btn-primary">Next</button></div>
+        </form>
+    {% else %}
+        <form method="post">
+            {% csrf_token %}
+            {% for field in form %}<input type="hidden" name="{{ field.name }}" value="{{ field.data|default_if_none:'' }}">{% endfor %}
+            {% if problems %}<div class="alert alert-danger" role="alert"><ul class="mb-0">{% for text in problems %}<li>{{ text }}</li>{% endfor %}</ul></div>{% endif %}
+            <p>Copying <strong>{{ source.name }}</strong> to <strong>{{ form.cleaned_data.target_fabric }}</strong>. Matching names are filled in for you.</p>
+            {% if plan.left_out %}
+                <div class="alert alert-warning" role="status"><strong>Not copied, so connect these yourself if you need them:</strong> {{ plan.left_out|join:", " }}</div>
+            {% endif %}
+            <div class="row">
+                {% for group in groups %}
+                    {% if group.items %}
+                        <div class="col-lg-6"><div class="card mb-16"><div class="card-header"><strong>{{ group.title }}{{ group.items|length|pluralize }}</strong></div>
+                            <div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th scope="col">Original</th><th scope="col">Copy</th></tr></thead><tbody>
+                                {% for item in group.items %}<tr><td>{{ item.label }}</td><td><input type="hidden" name="{{ group.name }}-old" value="{{ item.old }}"><input class="form-control form-control-sm" name="{{ group.name }}-new" value="{{ item.value }}" aria-label="New {{ group.title }} for {{ item.label }}"{% if group.name == "ports" %} placeholder="Leave blank to skip"{% elif group.name == "gateways" %} placeholder="Leave blank for no gateway"{% endif %}></td></tr>{% endfor %}
+                            </tbody></table></div></div></div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            <div class="d-flex gap-8"><button type="submit" class="btn btn-primary">Review as a change</button><a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:copy' %}">Start over</a></div>
+        </form>
+    {% endif %}
+{% endblock %}

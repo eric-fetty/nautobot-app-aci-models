@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import json
-
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from nautobot.apps.testing import TestCase
 from nautobot.extras.models import Status
 
-from nautobot_aci_models.choices import ExportFormatChoices
 from nautobot_aci_models.intent.codes import FindingCode
 from nautobot_aci_models.models import (
     AciTenant,
@@ -22,7 +19,6 @@ from nautobot_aci_models.models import (
     Orchestrator,
     Placement,
     Pod,
-    Realization,
     RemoteLocation,
     ResiliencyGroup,
     Schema,
@@ -36,7 +32,6 @@ from nautobot_aci_models.models import (
     TepPool,
     Transport,
 )
-from nautobot_aci_models.services.exporter import create_export_artifact
 from nautobot_aci_models.services.validation import validate_fabric, validate_orchestrator
 from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
 
@@ -214,27 +209,6 @@ class F4F5F6AcceptanceTests(TestCase):
             SiteOverride(
                 orchestrator=orch, template_object=tobj, site=site_w, field="name", override_value="renamed"
             ).validated_save()
-
-        # Render both NDO 4.4 and Unified ND 4.2.1 artifacts separately!
-        ndo_art, ndo_f = create_export_artifact(self.admin, orch, export_format=ExportFormatChoices.NDO_PLAN_V1)
-        self.assertIsNotNone(ndo_art, ndo_f)
-        self.assertEqual(json.loads(ndo_art.payload)["schema"], "nautobot-aci/ndo-plan/v1")
-
-        nd_art, nd_f = create_export_artifact(self.admin, orch, export_format=ExportFormatChoices.ND_PLAN_V1)
-        self.assertIsNotNone(nd_art, nd_f)
-        self.assertEqual(json.loads(nd_art.payload)["schema"], "nautobot-aci/nd-plan/v1")
-
-        # Realization marks tn_east as orchestrator-owned -> direct APIC render is blocked with OWNERSHIP_CONFLICT
-        Realization(
-            orchestrator=orch,
-            template_object=tobj,
-            site=site_e,
-            local_key=tn_east.canonical_key,
-            role="owned",
-        ).validated_save()
-        apic_art, apic_f = create_export_artifact(self.admin, east, export_format=ExportFormatChoices.APIC_PLAN_V1)
-        self.assertIsNone(apic_art)
-        self.assertTrue(any(f.code == FindingCode.OWNERSHIP_CONFLICT for f in apic_f))
 
     def test_f6_mini_virtual_legacy_vpod_and_cloud_only(self) -> None:
         # Mini ACI: 1 physical + 2 virtual members

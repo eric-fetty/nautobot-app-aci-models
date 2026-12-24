@@ -1,4 +1,4 @@
-"""Design Wizard helpers: recipe arguments, early design checks, and plain-language plan descriptions."""
+"""Design Wizard helpers: recipe arguments, early design checks, and plain-language change descriptions."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from nautobot_aci_models.models import (
     AciTenant,
     ApplicationProfile,
     BridgeDomain,
+    Change,
     Context,
     Domain,
     EndpointGroup,
     EpgDomain,
     GatewaySubnet,
-    ReviewPlan,
     StaticBinding,
 )
 from nautobot_aci_models.permissions import has_model_perm, restrict_queryset
@@ -300,17 +300,17 @@ def _changes(operation: dict[str, Any]) -> list[dict[str, str]]:
     return changes
 
 
-def describe_operations(plan: ReviewPlan) -> list[dict[str, Any]]:
-    """Describe each wizard plan operation in plain language, with its APIC DN for experts.
+def describe_operations(change: Change) -> list[dict[str, Any]]:
+    """Describe each wizard change operation in plain language, with its APIC DN for experts.
 
     Args:
-        plan: Previewed or committed ``ReviewPlan``.
+        change: Previewed or committed ``Change``.
 
     Returns:
         Rows with ``op``, ``label``, ``apic_class``, ``name``, ``scope``, ``note``, ``changes``, and ``dn``.
     """
     rows = []
-    for operation in plan.operations:
+    for operation in change.operations:
         record_type, key = operation["target"], operation["key"]
         label, apic_class = RECORD_LABELS[record_type]
         rows.append(
@@ -365,18 +365,18 @@ def visible_findings(findings: list[FindingItem]) -> list[dict[str, Any]]:
     return shown
 
 
-def saved_design_links(user: Any, plan: ReviewPlan) -> dict[str, Any]:
+def saved_design_links(user: Any, change: Change) -> dict[str, Any]:
     """Find the saved EPG and port assignments a user may open next.
 
     Args:
         user: Requesting user.
-        plan: Committed ``ReviewPlan``.
+        change: Committed ``Change``.
 
     Returns:
         Dictionary with ``epg`` (or None) and ``bindings``.
     """
     digests: dict[str, list[str]] = {"EndpointGroup": [], "StaticBinding": []}
-    for operation in plan.operations:
+    for operation in change.operations:
         if operation["target"] in digests:
             digests[operation["target"]].append(compute_key_digest(operation["key"]))
     epgs = EndpointGroup.objects.filter(key_digest__in=digests["EndpointGroup"])

@@ -32,7 +32,8 @@ from nautobot_aci_models.app_settings import (
     get_setting,
     set_setting,
 )
-from nautobot_aci_models.choices import PlanStatusChoices
+from nautobot_aci_models.change_views import WORKFLOW_ERRORS, error_text
+from nautobot_aci_models.choices import ChangeStatusChoices
 from nautobot_aci_models.detail_content import build_detail_content
 from nautobot_aci_models.filters import FILTERSETS_BY_MODEL
 from nautobot_aci_models.forms import (
@@ -43,10 +44,10 @@ from nautobot_aci_models.forms import (
     NetworkSegmentWizardForm,
 )
 from nautobot_aci_models.models import (
+    Change,
     Contract,
     Fabric,
     Finding,
-    ReviewPlan,
     Source,
     StaticBinding,
 )
@@ -60,7 +61,8 @@ from nautobot_aci_models.permissions import (
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 from nautobot_aci_models.services.csv_export import render_safe_csv
 from nautobot_aci_models.services.dashboard import get_dashboard_metrics
-from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissionError, commit_plan, preview_plan
+from nautobot_aci_models.services.deployer import apic_source, prepare_change
+from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.reconciliation import purge_expired_data
 from nautobot_aci_models.services.schedules import sync_source_schedule
 from nautobot_aci_models.services.trace import trace_contract, trace_workload_path
@@ -83,7 +85,7 @@ class OperationalUIViewSet(  # pylint: disable=abstract-method
     ObjectNotesViewMixin,
     ObjectDataComplianceViewMixin,
 ):
-    """Read-only UI for plans, artifacts, runs and other records written only by workflows."""
+    """Read-only UI for changes, events, runs and other records written only by workflows."""
 
     action_buttons = ("export",)
 
@@ -265,7 +267,7 @@ class SettingsView(LoginRequiredMixin, View):
 
 
 class FirstRunWizardView(LoginRequiredMixin, View):
-    """Guided and expert Design Wizard: describe a network, review the plan, then save it."""
+    """Guided and expert Design Wizard: describe a network, review the change, then save it."""
 
     template_name = "nautobot_aci_models/wizard.html"
     review_step = 4
@@ -283,22 +285,22 @@ class FirstRunWizardView(LoginRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def _saved_plan(self, request: HttpRequest) -> ReviewPlan | None:
-        """Return the plan this user just saved, if the URL names one."""
+    def _saved_change(self, request: HttpRequest) -> Change | None:
+        """Return the change this user just saved, if the URL names one."""
         try:
-            plan_id = uuid.UUID(request.GET.get("saved", ""))
+            change_id = uuid.UUID(request.GET.get("saved", ""))
         except ValueError:
             return None
-        return ReviewPlan.objects.filter(
-            pk=plan_id,
+        return Change.objects.filter(
+            pk=change_id,
             created_by=request.user,
-            plan_kind="recipe:network_segment",
-            status=PlanStatusChoices.COMMITTED,
+            kind="recipe:network_segment",
+            status=ChangeStatusChoices.DESIGN_SAVED,
         ).first()
 
     def get(self, request: HttpRequest) -> HttpResponse:
         """Render an empty wizard, optionally prefilled from the query string, or the saved confirmation."""
-        saved = self._saved_plan(request)
+        saved = self._saved_change(request)
         if saved is not None:
             context = {
                 "saved": saved,
@@ -311,11 +313,11 @@ class FirstRunWizardView(LoginRequiredMixin, View):
         return self._render(request, NetworkSegmentWizardForm(user=request.user, initial=initial))
 
     @staticmethod
-    def _next_network_query(plan: ReviewPlan) -> str:
+    def _next_network_query(change: Change) -> str:
         """Build the query string that starts another network in the same VRF and application."""
-        names = {op["target"]: op["key"][-1] for op in plan.operations}
+        names = {op["target"]: op["key"][-1] for op in change.operations}
         params = {
-            "fabric": plan.fabric_id,
+            "fabric": change.fabric_id,
             "tenant": names.get("AciTenant"),
             "context": names.get("Context"),
             "application": names.get("ApplicationProfile"),
@@ -323,45 +325,53 @@ class FirstRunWizardView(LoginRequiredMixin, View):
         return urlencode({key: value for key, value in params.items() if value})
 
     def post(self, request: HttpRequest) -> HttpResponse:
-        """Preview a design, or save the exact plan that was reviewed."""
+        """Preview a design, or save the exact change that was reviewed."""
         form = NetworkSegmentWizardForm(request.POST, user=request.user)
-        if request.POST.get("action") == "commit":
-            return self._commit(request, form)
+        if request.POST.get("action") in ("commit", "deploy"):
+            return self._use(request, form)
         if not form.is_valid():
             return self._render(request, form, step=form.first_error_step)
 
         recipe_args = build_recipe_args(form.cleaned_data)
-        plan, findings = preview_plan(request.user, recipe="network_segment", recipe_args=recipe_args)
-        if plan is not None:
+        change, findings = draft_change(request.user, recipe="network_segment", recipe_args=recipe_args)
+        if change is not None:
+            change.title = f"Add network {recipe_args['segment']} (VLAN {recipe_args['vid']})"
+            change.save()
             findings = [*findings, *check_segment_design(request.user, form.cleaned_data)]
-        writes = plan.counts["create"] + plan.counts["update"] if plan else 0
+        writes = change.counts["create"] + change.counts["update"] if change else 0
         return self._render(
             request,
             form,
             step=self.review_step,
-            plan=plan,
-            operations=describe_operations(plan) if plan else [],
+            change=change,
+            operations=describe_operations(change) if change else [],
             findings=visible_findings(findings),
-            is_saveable=bool(writes and not plan.counts["blocked"]),
+            is_saveable=bool(writes and not change.counts["blocked"]),
+            is_mirrored=bool(change and any(op.get("mirrored") for op in change.operations)),
+            can_deploy=bool(change and not change.counts["blocked"] and apic_source(change.fabric)),
             submitted=[(name, value) for name in form.fields for value in request.POST.getlist(name)],
             api_request=json.dumps({"recipe": "network_segment", "recipe_args": recipe_args}, indent=2),
         )
 
-    def _commit(self, request: HttpRequest, form: NetworkSegmentWizardForm) -> HttpResponse:
-        """Commit the reviewed plan, returning to the filled-in form if it can no longer be applied."""
+    def _use(self, request: HttpRequest, form: NetworkSegmentWizardForm) -> HttpResponse:
+        """Save the reviewed change in Nautobot, or continue to its page to deploy it."""
         try:
-            plan = ReviewPlan.objects.filter(pk=uuid.UUID(request.POST.get("plan_id", ""))).first()
+            change = Change.objects.filter(pk=uuid.UUID(request.POST.get("change_id", ""))).first()
         except ValueError:
-            plan = None
-        if plan is None:
-            raise Http404("ReviewPlan not found.")
+            change = None
+        if change is None:
+            raise Http404("Change not found.")
         try:
-            commit_plan(request.user, plan, digest=request.POST.get("digest", ""))
-        except (PlanConflictError, PlanPermissionError, ValidationError) as exc:
-            reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-            messages.error(request, f"Nothing was saved. {reason}")
+            if request.POST.get("action") == "deploy":
+                if change.created_by_id != request.user.pk:
+                    raise Http404("Change not found.")
+                prepare_change(change)
+                return redirect(change.get_absolute_url())
+            save_design(request.user, change, digest=request.POST.get("digest", ""))
+        except WORKFLOW_ERRORS as exc:
+            messages.error(request, f"Nothing was saved or sent. {error_text(exc)}")
             return self._render(request, form, step=3 if form.is_valid() else form.first_error_step)
-        return redirect(f"{reverse('plugins:nautobot_aci_models:wizard')}?{urlencode({'saved': plan.pk})}")
+        return redirect(f"{reverse('plugins:nautobot_aci_models:wizard')}?{urlencode({'saved': change.pk})}")
 
 
 class FabricChecklistView(LoginRequiredMixin, View):

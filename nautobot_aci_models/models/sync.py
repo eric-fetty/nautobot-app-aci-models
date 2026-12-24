@@ -1,4 +1,4 @@
-"""T07 & T16 Operational, planning, export, observation, ownership, and finding models."""
+"""Discovery, observation, ownership, alias, and finding models."""
 
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import (
     AdapterProfileChoices,
     DriftStatusChoices,
-    ExportFormatChoices,
     FindingSeverityChoices,
-    PlanStatusChoices,
     RootKindChoices,
     SchedulePresetChoices,
     SyncRunStatusChoices,
@@ -130,6 +128,15 @@ class Source(PrimaryModel):
         related_name="aci_peer_sources",
         verbose_name="HA Peer Integrations",
     )
+    deploy_integration = models.ForeignKey(
+        to="extras.ExternalIntegration",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_deploy_sources",
+        verbose_name="Deployment Integration",
+        help_text="Separate account that may change this fabric. Leave blank to keep the fabric read-only.",
+    )
     expected_remote_identity = models.CharField(
         max_length=255, blank=True, default="", verbose_name="Expected Cluster / Controller Identity"
     )
@@ -182,6 +189,8 @@ class Source(PrimaryModel):
             raise ValidationError({"fabric": "root_kind='Fabric' requires a Fabric reference."})
         if self.root_kind == RootKindChoices.ORCHESTRATOR and chosen != "orchestrator":
             raise ValidationError({"orchestrator": "root_kind='Orchestrator' requires an Orchestrator reference."})
+        if self.deploy_integration_id and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+            raise ValidationError({"deploy_integration": "Changes can be deployed to APIC sources only."})
         if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"auto_populate": "Population is available for APIC sources only."})
         # An unknown profile is reported against its own field by clean_fields().
@@ -408,114 +417,6 @@ class Ownership(PrimaryModel):
         return f"{self.model_label}({self.object_uuid}) <- {self.source.name}"
 
 
-class ReviewPlan(PrimaryModel):
-    """Immutable short-lived preview/review plan with digest gate for transactional Nautobot commits."""
-
-    natural_key_field_names = ["pk"]
-
-    fabric = models.ForeignKey(
-        to="nautobot_aci_models.Fabric",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="review_plans",
-        verbose_name="Fabric",
-    )
-    orchestrator = models.ForeignKey(
-        to="nautobot_aci_models.Orchestrator",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="review_plans",
-        verbose_name="Orchestrator",
-    )
-    root_key = models.JSONField(default=list, verbose_name="Root Key")
-    created_by = models.ForeignKey(
-        to=settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="aci_review_plans",
-        verbose_name="Created By",
-    )
-    request_id = models.UUIDField(null=True, blank=True, db_index=True, verbose_name="Client Request ID")
-    commit_request_id = models.UUIDField(null=True, blank=True, db_index=True, verbose_name="Commit Request ID")
-    plan_kind = models.CharField(max_length=32, default="intent_import", verbose_name="Plan Kind")
-    base_revision = models.CharField(max_length=64, verbose_name="Base Revision Digest")
-    input_digest = models.CharField(max_length=64, verbose_name="Input Digest")
-    digest = models.CharField(max_length=64, db_index=True, verbose_name="Reviewed Plan Digest")
-    status = models.CharField(
-        max_length=16,
-        choices=PlanStatusChoices,
-        default=PlanStatusChoices.PREVIEW,
-        db_index=True,
-        verbose_name="Plan Status",
-    )
-    expires_at = models.DateTimeField(db_index=True, verbose_name="Commit Expiry (UTC)")
-    purge_at = models.DateTimeField(db_index=True, verbose_name="Retention Purge At (UTC)")
-    counts = models.JSONField(default=dict, blank=True, verbose_name="Operation Counts")
-    operations = models.JSONField(default=list, blank=True, verbose_name="Ordered Operations")
-    normalized_document = models.JSONField(default=dict, blank=True, verbose_name="Normalized Input Document")
-    commit_result = models.JSONField(default=dict, blank=True, verbose_name="Commit Result")
-    committed_at = models.DateTimeField(null=True, blank=True, verbose_name="Committed At (UTC)")
-
-    class Meta:
-        """Meta attributes."""
-
-        ordering = ["-created"]
-        verbose_name = "Review Plan"
-        verbose_name_plural = "Review Plans"
-
-    def __str__(self) -> str:
-        """Return display representation."""
-        return f"Plan {self.pk} ({self.status}, {self.digest[:12]})"
-
-
-class Artifact(PrimaryModel):
-    """Protected immutable export artifact (intent-v1, apic-plan-v1, ndo-plan-v1, nd-plan-v1)."""
-
-    natural_key_field_names = ["pk"]
-
-    fabric = models.ForeignKey(
-        to="nautobot_aci_models.Fabric",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="artifacts",
-        verbose_name="Fabric",
-    )
-    orchestrator = models.ForeignKey(
-        to="nautobot_aci_models.Orchestrator",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="artifacts",
-        verbose_name="Orchestrator",
-    )
-    root_key = models.JSONField(default=list, verbose_name="Root Key")
-    created_by = models.ForeignKey(
-        to=settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="aci_artifacts",
-        verbose_name="Created By",
-    )
-    request_id = models.UUIDField(null=True, blank=True, db_index=True, verbose_name="Client Request ID")
-    export_format = models.CharField(max_length=24, choices=ExportFormatChoices, verbose_name="Export Format")
-    content_digest = models.CharField(max_length=64, db_index=True, verbose_name="Content SHA-256 Digest")
-    byte_length = models.PositiveIntegerField(default=0, verbose_name="Byte Size")
-    payload = models.TextField(verbose_name="Canonical Export Payload")
-    expires_at = models.DateTimeField(db_index=True, verbose_name="Expires At (UTC)")
-
-    class Meta:
-        """Meta attributes."""
-
-        ordering = ["-created"]
-        verbose_name = "Export Artifact"
-        verbose_name_plural = "Export Artifacts"
-
-    def __str__(self) -> str:
-        """Return display representation."""
-        return f"Artifact {self.pk} ({self.export_format}, {self.content_digest[:12]})"
-
-
 class Finding(PrimaryModel):
     """Persisted validation, capability, or drift diagnostic linked to a root and optional plan or sync run."""
 
@@ -537,8 +438,8 @@ class Finding(PrimaryModel):
         related_name="findings",
         verbose_name="Orchestrator",
     )
-    review_plan = models.ForeignKey(
-        to="nautobot_aci_models.ReviewPlan",
+    change = models.ForeignKey(
+        to="nautobot_aci_models.Change",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

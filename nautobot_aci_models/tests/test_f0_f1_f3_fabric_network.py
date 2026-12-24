@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
@@ -12,7 +10,6 @@ from nautobot.extras.models import MetadataType, Status
 from nautobot.ipam.models import VRF, Namespace, Prefix
 from nautobot.users.models import ObjectPermission
 
-from nautobot_aci_models.choices import ExportFormatChoices
 from nautobot_aci_models.intent.canonical import canonical_json_bytes
 from nautobot_aci_models.intent.codes import FindingCode
 from nautobot_aci_models.models import (
@@ -46,8 +43,8 @@ from nautobot_aci_models.models import (
     VlanBlock,
     VlanPool,
 )
-from nautobot_aci_models.services.exporter import create_export_artifact, export_intent_document
-from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.services.exporter import export_intent_document
+from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.trace import trace_workload_path
 from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
 from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
@@ -96,12 +93,12 @@ class F0F1F3AcceptanceTests(TestCase):
                 },
             ],
         }
-        plan, findings = preview_plan(self.admin, document=minimal_doc)
-        self.assertIsNotNone(plan)
+        change, findings = draft_change(self.admin, document=minimal_doc)
+        self.assertIsNotNone(change)
         self.assertEqual(findings, [])
         self.assertEqual(Fabric.objects.count(), 0)  # Zero inventory writes on preview!
 
-        commit_plan(self.admin, plan, digest=plan.digest)
+        save_design(self.admin, change, digest=change.digest)
         fab = Fabric.objects.get(key="east")
         self.assertEqual(fab.pods.count(), 1)
         self.assertEqual(fab.controllermembers.count(), 0)
@@ -111,7 +108,7 @@ class F0F1F3AcceptanceTests(TestCase):
         exported_1, ef1 = export_intent_document(self.admin, fab)
         self.assertEqual(ef1, [])
         # Re-preview exported document produces 100% noops and byte-identical re-export
-        plan2, _ = preview_plan(self.admin, document=exported_1)
+        plan2, _ = draft_change(self.admin, document=exported_1)
         self.assertEqual(plan2.counts["create"], 0)
         self.assertEqual(plan2.counts["update"], 0)
         self.assertEqual(plan2.counts["noop"], 2)
@@ -166,7 +163,7 @@ class F0F1F3AcceptanceTests(TestCase):
         fab, _pod, _leaf, dom, aaep, _pg, path = self._build_f1_underlay()
 
         # 1. Compile and preview network_segment recipe (L2-only external gateway)
-        plan, findings = preview_plan(
+        change, findings = draft_change(
             self.admin,
             recipe="network_segment",
             recipe_args={
@@ -181,14 +178,14 @@ class F0F1F3AcceptanceTests(TestCase):
                 "gateway_mode": "external",
             },
         )
-        self.assertIsNotNone(plan)
+        self.assertIsNotNone(change)
         self.assertEqual(findings, [])
-        self.assertEqual(plan.counts["create"], 7)
+        self.assertEqual(change.counts["create"], 7)
 
-        commit_plan(self.admin, plan, digest=plan.digest)
+        save_design(self.admin, change, digest=change.digest)
 
         # Repeat produces zero changes
-        plan_repeat, _ = preview_plan(
+        plan_repeat, _ = draft_change(
             self.admin,
             recipe="network_segment",
             recipe_args={
@@ -205,30 +202,6 @@ class F0F1F3AcceptanceTests(TestCase):
         )
         self.assertEqual(plan_repeat.counts["create"], 0)
         self.assertEqual(plan_repeat.counts["update"], 0)
-
-        # 2. Export apic-plan-v1 and assert exact target DN & fvRsPathAtt body!
-        artifact, exp_findings = create_export_artifact(self.admin, fab, export_format=ExportFormatChoices.APIC_PLAN_V1)
-        self.assertIsNotNone(artifact, exp_findings)
-        rendered = json.loads(artifact.payload)
-        path_ops = [op for op in rendered["operations"] if "rspathAtt" in op["path"]]
-        self.assertEqual(len(path_ops), 1)
-        self.assertEqual(
-            path_ops[0]["path"],
-            "/api/node/mo/uni/tn-shop/ap-store/epg-epg-web/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]].json",
-        )
-        self.assertEqual(
-            path_ops[0]["body"],
-            {
-                "fvRsPathAtt": {
-                    "attributes": {
-                        "tDn": "topology/pod-1/paths-101/pathep-[eth1/7]",
-                        "encap": "vlan-120",
-                        "mode": "regular",
-                        "instrImedcy": "immediate",
-                    }
-                }
-            },
-        )
 
         # 3. Forward trace works end-to-end
         binding = StaticBinding.objects.get(fabric=fab)

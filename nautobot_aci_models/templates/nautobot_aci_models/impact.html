@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% load helpers %}
+{% block title %}What uses {{ record }}?{% endblock %}
+{% block content %}
+    <div class="card">
+        <div class="card-header"><strong>What uses this {{ record|meta:"verbose_name" }}?</strong></div>
+        <div class="card-body">{% include "nautobot_aci_models/inc/impact.html" %}</div>
+        <div class="card-footer"><a class="btn btn-secondary" href="{{ record.get_absolute_url }}">Back to {{ record }}</a></div>
+    </div>
+{% endblock %}

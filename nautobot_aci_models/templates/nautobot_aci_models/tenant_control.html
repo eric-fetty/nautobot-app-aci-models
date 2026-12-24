@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Who is in charge of {{ tenant.name }}?{% endblock %}
+{% block content %}
+    <form method="post" class="card">
+        {% csrf_token %}
+        <div class="card-body">
+            <p>Tenant <strong>{{ tenant.name }}</strong> on {{ tenant.fabric }}. You can deploy changes to it either way.</p>
+            <div class="form-check mb-16">
+                <input class="form-check-input" type="radio" name="in_charge" value="apic" id="aci-apic"{% if not in_nautobot %} checked{% endif %}>
+                <label class="form-check-label" for="aci-apic"><strong>Follow the APIC</strong><br>Nautobot mirrors the fabric. When somebody changes the APIC by hand, Nautobot updates itself the next time it reads the fabric.</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="in_charge" value="nautobot" id="aci-nautobot"{% if in_nautobot %} checked{% endif %}>
+                <label class="form-check-label" for="aci-nautobot"><strong>Nautobot is in charge</strong><br>The design in Nautobot is the standard. When somebody changes the APIC by hand, What Changed lists the difference, and you accept it or put it back.</label>
+            </div>
+        </div>
+        <div class="card-footer d-flex gap-8">
+            {% if can_change %}<button type="submit" class="btn btn-primary">Save</button>{% endif %}
+            <a class="btn btn-secondary" href="{{ tenant.get_absolute_url }}">Cancel</a>
+        </div>
+    </form>
+{% endblock %}

@@ -14,18 +14,16 @@ from nautobot.apps.testing import APITestCase, TestCase
 from nautobot.extras.models import Status
 from nautobot.ipam.models import VRF, Namespace
 
-from nautobot_aci_models.choices import ExportFormatChoices
 from nautobot_aci_models.models import (
     ALL_MODELS,
     AciTenant,
-    Artifact,
+    Change,
     Context,
     CoreAlias,
     Fabric,
     Finding,
     Observation,
     Pod,
-    ReviewPlan,
     Source,
     SyncRun,
 )
@@ -71,7 +69,7 @@ class RestWorkflowAndApiTests(APITestCase):
             ],
         }
         resp_prev = self.client.post(
-            reverse("plugins-api:nautobot_aci_models-api:plan-preview"),
+            reverse("plugins-api:nautobot_aci_models-api:change-list"),
             data=json.dumps({"document": doc, "request_id": str(uuid.uuid4())}),
             content_type="application/json",
             **self.header,
@@ -84,7 +82,7 @@ class RestWorkflowAndApiTests(APITestCase):
 
         # 3. Commit via REST with exact reviewed digest
         resp_commit = self.client.post(
-            reverse("plugins-api:nautobot_aci_models-api:plan-commit", kwargs={"pk": pdata["plan_id"]}),
+            reverse("plugins-api:nautobot_aci_models-api:change-save-design", kwargs={"pk": pdata["id"]}),
             data=json.dumps({"digest": pdata["digest"], "request_id": str(uuid.uuid4())}),
             content_type="application/json",
             **self.header,
@@ -92,23 +90,14 @@ class RestWorkflowAndApiTests(APITestCase):
         self.assertEqual(resp_commit.status_code, 200, resp_commit.content)
         self.assertTrue(Fabric.objects.filter(key="api-fab").exists())
 
-        # 4. Export intent-v1 artifact and download with private, no-store + X-Content-SHA256
-        resp_exp = self.client.post(
-            reverse("plugins-api:nautobot_aci_models-api:export-create"),
-            data=json.dumps({"root": ["Fabric", "api-fab"], "format": "intent-v1"}),
-            content_type="application/json",
-            **self.header,
+        # 4. Read the design back
+        fabric = Fabric.objects.get(key="api-fab")
+        design = self.client.get(
+            reverse("plugins-api:nautobot_aci_models-api:fabric-design", kwargs={"pk": fabric.pk}), **self.header
         )
-        self.assertEqual(resp_exp.status_code, 201, resp_exp.content)
-        art_id = resp_exp.json()["artifact_id"]
-
-        resp_dl = self.client.get(
-            reverse("plugins-api:nautobot_aci_models-api:artifact-download", kwargs={"pk": art_id}),
-            **self.header,
-        )
-        self.assertEqual(resp_dl.status_code, 200)
-        self.assertEqual(resp_dl["Cache-Control"], "private, no-store")
-        self.assertEqual(resp_dl["X-Content-SHA256"], resp_exp.json()["content_digest"])
+        self.assertEqual(design.status_code, 200)
+        self.assertEqual(design["Cache-Control"], "private, no-store")
+        self.assertEqual(len(design.json()["records"]), 2)
 
         # 5. Read-only operational endpoints reject direct POST
         resp_ro = self.client.post(
@@ -166,22 +155,13 @@ class UiPanelsAcronymsAndCommandTests(TestCase):
             Observation.objects.create(
                 run=run, source=source, fabric=fab, vendor_class="fvTenant", external_key="uni/tn-shop"
             ),
-            ReviewPlan.objects.create(
+            Change.objects.create(
                 fabric=fab,
                 created_by=self.admin,
                 base_revision="a" * 64,
                 input_digest="b" * 64,
                 digest="c" * 64,
-                expires_at=expires,
                 purge_at=expires,
-            ),
-            Artifact.objects.create(
-                fabric=fab,
-                created_by=self.admin,
-                export_format=ExportFormatChoices.INTENT_V1,
-                content_digest="d" * 64,
-                payload="{}",
-                expires_at=expires,
             ),
             Finding.objects.create(fabric=fab, code="TEST", message="Detail page finding"),
         ]

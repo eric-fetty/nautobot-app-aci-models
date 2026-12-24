@@ -18,22 +18,22 @@ from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.app_settings import reset_all_settings, set_setting
 from nautobot_aci_models.choices import AuthorityChoices, SyncRunStatusChoices
-from nautobot_aci_models.jobs import AciExportArtifactJob, AciRetentionCleanupJob
+from nautobot_aci_models.jobs import AciRetentionCleanupJob
 from nautobot_aci_models.models import (
     AciTenant,
+    Change,
     EndpointSample,
     Fabric,
     FabricNode,
     Finding,
     Ownership,
     Pod,
-    ReviewPlan,
     Source,
 )
 from nautobot_aci_models.services.csv_export import sanitize_csv_cell
 from nautobot_aci_models.services.dashboard import get_dashboard_metrics
 from nautobot_aci_models.services.exporter import iter_intent_records_chunked
-from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissionError, commit_plan, preview_plan
+from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError, draft_change, save_design
 from nautobot_aci_models.services.reconciliation import (
     adopt_or_track_object,
     collect_source_snapshot,
@@ -216,12 +216,12 @@ class F8F9ReconciliationAndRbacTests(TestCase):
             ],
         }
         req_id = str(uuid.uuid4())
-        plan, _ = preview_plan(self.admin, document=doc, request_id=req_id)
-        self.assertIsNotNone(plan)
+        change, _ = draft_change(self.admin, document=doc, request_id=req_id)
+        self.assertIsNotNone(change)
 
-        # Replaying same request_id with identical input returns same plan
-        plan_same, _ = preview_plan(self.admin, document=doc, request_id=req_id)
-        self.assertEqual(plan.pk, plan_same.pk)
+        # Replaying same request_id with identical input returns same change
+        plan_same, _ = draft_change(self.admin, document=doc, request_id=req_id)
+        self.assertEqual(change.pk, plan_same.pk)
 
         # Replaying same request_id with different input raises 409 conflict
         doc_diff = {
@@ -235,25 +235,25 @@ class F8F9ReconciliationAndRbacTests(TestCase):
                 }
             ],
         }
-        with self.assertRaises(PlanConflictError):
-            preview_plan(self.admin, document=doc_diff, request_id=req_id)
+        with self.assertRaises(ChangeConflictError):
+            draft_change(self.admin, document=doc_diff, request_id=req_id)
 
-        # Different user cannot commit admin's plan
-        with self.assertRaises(PlanPermissionError):
-            commit_plan(self.viewer, plan, digest=plan.digest)
+        # Different user cannot commit admin's change
+        with self.assertRaises(ChangePermissionError):
+            save_design(self.viewer, change, digest=change.digest)
 
         # Edit local field after preview -> commit raises STALE_REVISION (409)
         self.east.display_name = "East Mutated"
         self.east.validated_save()
-        with self.assertRaises(PlanConflictError) as cm:
-            commit_plan(self.admin, plan, digest=plan.digest)
+        with self.assertRaises(ChangeConflictError) as cm:
+            save_design(self.admin, change, digest=change.digest)
         self.assertEqual(cm.exception.code, "STALE_REVISION")
 
         # Fresh preview -> commit -> idempotent replay with same commit_request_id succeeds
-        plan2, _ = preview_plan(self.admin, document=doc)
+        plan2, _ = draft_change(self.admin, document=doc)
         c_req = str(uuid.uuid4())
-        c1 = commit_plan(self.admin, plan2, digest=plan2.digest, request_id=c_req)
-        c2 = commit_plan(self.admin, plan2, digest=plan2.digest, request_id=c_req)
+        c1 = save_design(self.admin, plan2, digest=plan2.digest, request_id=c_req)
+        c2 = save_design(self.admin, plan2, digest=plan2.digest, request_id=c_req)
         self.assertEqual(c1.pk, c2.pk)
         self.east.refresh_from_db()
         self.assertEqual(self.east.display_name, "East Updated")
@@ -344,37 +344,15 @@ class AciJobsExecutionTests(TransactionTestCase):
             },
         )
 
-    def test_export_and_retention_cleanup_jobs(self) -> None:
-        refresh_job_model_from_job_class(Job, AciExportArtifactJob)
-        export_job = Job.objects.get(job_class_name="AciExportArtifactJob")
-        export_job.enabled = True
-        export_job.validated_save()
-        job_res = run_job_for_testing(
-            export_job,
-            username=self.admin.username,
-            fabric=self.east.pk,
-            export_format="intent-v1",
-        )
-        self.assertEqual(job_res.status, "SUCCESS", job_res.traceback)
-
-        # A blocked export must not look like a successful job.
-        AciTenant(fabric=self.east, name="job-tenant").validated_save()
-        Fabric.objects.filter(pk=self.east.pk).update(cluster_kind="lab")
-        blocked = run_job_for_testing(
-            export_job, username=self.admin.username, fabric=self.east.pk, export_format="apic-plan-v1"
-        )
-        self.assertEqual(blocked.status, "FAILURE")
-        self.assertIsNone(blocked.result["artifact_id"])
-
+    def test_retention_cleanup_job(self) -> None:
         past = timezone.now() - timedelta(days=60)
-        ReviewPlan.objects.create(
+        Change.objects.create(
             fabric=self.east,
             root_key=["Fabric", "job-east"],
             created_by=self.admin,
             base_revision="a" * 64,
             input_digest="b" * 64,
             digest="c" * 64,
-            expires_at=past,
             purge_at=past,
         )
         refresh_job_model_from_job_class(Job, AciRetentionCleanupJob)
@@ -383,5 +361,6 @@ class AciJobsExecutionTests(TransactionTestCase):
         clean_job.validated_save()
         res_clean = run_job_for_testing(clean_job, username=self.admin.username, dry_run=False)
         self.assertEqual(res_clean.status, "SUCCESS", res_clean.traceback)
+        self.assertFalse(Change.objects.exists())
         self.assertTrue(Fabric.objects.filter(pk=self.east.pk).exists())
         self.assertEqual(EndpointSample.objects.count(), 0)

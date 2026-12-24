@@ -5,7 +5,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 from nautobot.apps.urls import NautobotUIViewSetRouter
 
-from nautobot_aci_models import views
+from nautobot_aci_models import change_builder_views, change_views, views
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 
 app_name = "nautobot_aci_models"
@@ -17,6 +17,17 @@ for _spec in MODEL_ROUTE_SPECS:
 urlpatterns = [
     path("", views.OverviewDashboardView.as_view(), name="overview"),
     path("settings/", views.SettingsView.as_view(), name="settings"),
+    path("what-changed/", change_views.WhatChangedView.as_view(), name="what_changed"),
+    path("what-changed/<str:kind>/<uuid:pk>/", change_views.DraftFromEventView.as_view(), name="draft_from_event"),
+    path("new-change/", change_views.NewChangeView.as_view(), name="new_change"),
+    path("new-change/spreadsheet/", change_builder_views.BulkView.as_view(), name="bulk"),
+    path("new-change/retire/", change_builder_views.RetireView.as_view(), name="retire"),
+    path("new-change/copy/", change_builder_views.CopyView.as_view(), name="copy"),
+    path("changes/<uuid:pk>/details/", change_views.ChangeEditView.as_view(), name="change_details"),
+    path("changes/<uuid:pk>/ticket/", change_views.ChangeTicketView.as_view(), name="change_ticket"),
+    path("changes/<uuid:pk>/step/<str:step>/", change_views.ChangeActionView.as_view(), name="change_step"),
+    path("impact/<str:model>/<uuid:pk>/", change_views.ImpactView.as_view(), name="impact"),
+    path("aci-tenants/<uuid:pk>/control/", change_views.TenantControlView.as_view(), name="tenant_control"),
     path("wizard/", views.FirstRunWizardView.as_view(), name="wizard"),
     path("fabrics/<uuid:pk>/checklist/", views.FabricChecklistView.as_view(), name="fabric_checklist"),
     path("trace/binding/<uuid:pk>/", views.WorkloadTraceView.as_view(), name="trace_binding"),

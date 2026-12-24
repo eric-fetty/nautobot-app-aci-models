@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from nautobot_aci_models.intent.canonical import canonical_json_bytes, sha256_canonical
+from nautobot_aci_models.intent.canonical import sha256_canonical
 from nautobot_aci_models.intent.codes import FindingItem
 
 _SENSITIVE_KEY_RE = re.compile(
@@ -140,49 +140,8 @@ class RecordSet:
     findings: list[FindingItem] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class VendorOperation:
-    """One reviewable, allowlisted vendor operation inside a rendered plan artifact."""
-
-    op_key: str
-    depends_on: tuple[str, ...]
-    method: str
-    path: str
-    body: dict[str, Any]
-    affected_sites: tuple[str, ...]
-    before_digest: str
-    expected_result: dict[str, Any]
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to canonical plan operation dict."""
-        return {
-            "key": self.op_key,
-            "depends_on": list(self.depends_on),
-            "method": self.method,
-            "path": self.path,
-            "body": self.body,
-            "affected_sites": list(self.affected_sites),
-            "before_digest": self.before_digest,
-            "expected_result": self.expected_result,
-        }
-
-
-@dataclass
-class RenderResult:
-    """Output of a pure vendor renderer."""
-
-    artifact: dict[str, Any] | None
-    findings: list[FindingItem] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-
-    @property
-    def has_blocking_findings(self) -> bool:
-        """Return True when any finding blocks deployable output."""
-        return any(f.is_blocking for f in self.findings)
-
-
 class BaseVendorAdapter:
-    """Abstract pure-Python adapter protocol for decode/normalize/validate/diff/render/compare."""
+    """Abstract pure-Python adapter that turns controller responses into comparable records."""
 
     profile_id: str = ""
     product: str = ""
@@ -223,45 +182,3 @@ class BaseVendorAdapter:
     ) -> tuple[list[DecodedObservation], list[FindingItem]]:
         """Decode raw controller response JSON into normalized observations and findings."""
         raise NotImplementedError
-
-    def render(
-        self,
-        root_key: list[Any],
-        records: list[dict[str, Any]],
-        *,
-        baseline_observations: dict[str, dict[str, Any]] | None = None,
-        orchestrated_keys: set[bytes] | None = None,
-    ) -> RenderResult:
-        """Render allowlisted reviewable vendor operations from validated intent records."""
-        raise NotImplementedError
-
-    def compare_readback(
-        self,
-        expected_operations: list[dict[str, Any]],
-        observed_by_path: dict[str, dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Independently compare rendered operations against normalized read-back observations.
-
-        Args:
-            expected_operations: Operations from a rendered vendor plan artifact.
-            observed_by_path: Normalized observations indexed by relative DN or resource path.
-
-        Returns:
-            List of per-operation verification results (``verified`` / ``drifted`` / ``missing``).
-        """
-        results: list[dict[str, Any]] = []
-        for op in expected_operations:
-            target = op["path"]
-            expected = op.get("expected_result", {})
-            observed = observed_by_path.get(target)
-            if observed is None:
-                results.append(
-                    {"key": op["key"], "path": target, "status": "missing", "expected": expected, "observed": None}
-                )
-            elif canonical_json_bytes(observed) == canonical_json_bytes(expected):
-                results.append({"key": op["key"], "path": target, "status": "verified"})
-            else:
-                results.append(
-                    {"key": op["key"], "path": target, "status": "drifted", "expected": expected, "observed": observed}
-                )
-        return results
