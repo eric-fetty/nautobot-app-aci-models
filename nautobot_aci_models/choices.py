@@ -1054,12 +1054,16 @@ class FabricPolicyKindChoices(ChoiceSet):
 class AdapterProfileChoices(ChoiceSet):
     """Registered controller adapter profiles."""
 
+    APIC_6_0 = "apic-6.0"
     APIC_6_1 = "apic-6.1"
     APIC_6_2 = "apic-6.2"
     NDO_4_4 = "ndo-4.4"
     ND_4_2 = "nd-4.2.1"
 
+    APIC_PROFILES = (APIC_6_0, APIC_6_1, APIC_6_2)
+
     CHOICES = (
+        (APIC_6_0, "Cisco APIC 6.0(x)"),
         (APIC_6_1, "Cisco APIC 6.1(x)"),
         (APIC_6_2, "Cisco APIC 6.2(x)"),
         (NDO_4_4, "Cisco NDO 4.4(x)"),

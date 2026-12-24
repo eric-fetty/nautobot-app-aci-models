@@ -90,7 +90,9 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
             "name": binding.domain.name,
             "kind": binding.domain.kind,
             "vlan_pool": binding.domain.vlan_pool.name if binding.domain.vlan_pool_id else None,
-        },
+        }
+        if binding.domain_id
+        else None,
         "epg": {
             "name": epg.name,
             "application": epg.application.name,

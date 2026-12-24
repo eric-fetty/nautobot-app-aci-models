@@ -27,6 +27,8 @@ from nautobot_aci_models.models.base import ensure_exactly_one
 class CoreAlias(PrimaryModel):
     """Portable alias mapping ``(root, core_model, alias) -> local Nautobot UUID`` for intent exports/imports."""
 
+    natural_key_field_names = ["pk"]
+
     fabric = models.ForeignKey(
         to="nautobot_aci_models.Fabric",
         on_delete=models.PROTECT,
@@ -131,13 +133,23 @@ class Source(PrimaryModel):
     expected_remote_identity = models.CharField(
         max_length=255, blank=True, default="", verbose_name="Expected Cluster / Controller Identity"
     )
-    enabled_datasets = models.JSONField(default=list, blank=True, verbose_name="Enabled Datasets")
+    enabled_datasets = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Enabled Datasets",
+        help_text='Leave as [] to read all configuration, or list datasets, such as ["inventory", "access", "ports"].',
+    )
     active = models.BooleanField(default=True, verbose_name="Active")
     schedule_preset = models.CharField(
         max_length=16,
         choices=SchedulePresetChoices,
         default=SchedulePresetChoices.DISABLED,
         verbose_name="Collection Schedule",
+    )
+    auto_populate = models.BooleanField(
+        default=False,
+        verbose_name="Populate After Collection",
+        help_text="Create and refresh discovered records after every complete collection. APIC sources only.",
     )
     last_success_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Successful Collection (UTC)")
     last_tested_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Connection Test (UTC)")
@@ -170,6 +182,8 @@ class Source(PrimaryModel):
             raise ValidationError({"fabric": "root_kind='Fabric' requires a Fabric reference."})
         if self.root_kind == RootKindChoices.ORCHESTRATOR and chosen != "orchestrator":
             raise ValidationError({"orchestrator": "root_kind='Orchestrator' requires an Orchestrator reference."})
+        if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+            raise ValidationError({"auto_populate": "Population is available for APIC sources only."})
         # An unknown profile is reported against its own field by clean_fields().
         known_profile = self.adapter_profile in AdapterProfileChoices.values()
         supported = get_adapter(self.adapter_profile).datasets if known_profile else ()
@@ -196,6 +210,8 @@ class Source(PrimaryModel):
 
 class SyncRun(PrimaryModel):
     """Immutable audit and staging run record for a read-only controller collection."""
+
+    natural_key_field_names = ["pk"]
 
     source = models.ForeignKey(
         to="nautobot_aci_models.Source",
@@ -263,7 +279,9 @@ class SyncRun(PrimaryModel):
 
     def __str__(self) -> str:
         """Return display representation."""
-        return f"Run {self.pk} ({self.source.name}: {self.status})"
+        started = self.started_at or self.created
+        when = f"{timezone.localtime(started):%Y-%m-%d %H:%M}" if started else "not started"
+        return f"{self.source.name}, {when}"
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """Copy root FKs from Source."""
@@ -393,6 +411,8 @@ class Ownership(PrimaryModel):
 class ReviewPlan(PrimaryModel):
     """Immutable short-lived preview/review plan with digest gate for transactional Nautobot commits."""
 
+    natural_key_field_names = ["pk"]
+
     fabric = models.ForeignKey(
         to="nautobot_aci_models.Fabric",
         on_delete=models.PROTECT,
@@ -452,6 +472,8 @@ class ReviewPlan(PrimaryModel):
 class Artifact(PrimaryModel):
     """Protected immutable export artifact (intent-v1, apic-plan-v1, ndo-plan-v1, nd-plan-v1)."""
 
+    natural_key_field_names = ["pk"]
+
     fabric = models.ForeignKey(
         to="nautobot_aci_models.Fabric",
         on_delete=models.PROTECT,
@@ -496,6 +518,8 @@ class Artifact(PrimaryModel):
 
 class Finding(PrimaryModel):
     """Persisted validation, capability, or drift diagnostic linked to a root and optional plan or sync run."""
+
+    natural_key_field_names = ["pk"]
 
     fabric = models.ForeignKey(
         to="nautobot_aci_models.Fabric",

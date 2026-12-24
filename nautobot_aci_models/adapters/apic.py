@@ -1,21 +1,21 @@
-"""Pure-Python Cisco APIC 6.1(x) / 6.2(x) adapter, allowlisted renderer, and read-back comparator."""
+"""Pure-Python Cisco APIC 6.0(x) - 6.2(x) adapter, allowlisted renderer, and read-back comparator."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from nautobot_aci_models.adapters.apic_mapping import (
     APIC_ATTRIBUTE_MAPS,
     APIC_DEFAULTS,
-    APIC_RELATION_REFS,
-    decode_attributes,
     describe_unrendered,
     encode_attributes,
 )
+from nautobot_aci_models.adapters.apic_records import build_apic_records, resolve_key
 from nautobot_aci_models.adapters.base import (
     BaseVendorAdapter,
     DecodedObservation,
-    IntentProjection,
+    RecordSet,
     RenderResult,
     VendorOperation,
     redact_structure,
@@ -23,7 +23,7 @@ from nautobot_aci_models.adapters.base import (
 )
 from nautobot_aci_models.intent.canonical import canonical_json_bytes, sha256_canonical
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
-from nautobot_aci_models.intent.paths import extract_rspath_target, parse_access_path_dn, split_dn_segments
+from nautobot_aci_models.intent.paths import split_dn_segments
 
 # Allowlisted APIC classes across all 9 datasets from aci-automation.md.
 APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
@@ -47,6 +47,7 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "infraRsVlanNs",
         "infraAttEntityP",
         "infraRsDomP",
+        "infraProvAcc",
     ),
     "ports": (
         "infraNodeP",
@@ -56,6 +57,7 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "infraAccPortP",
         "infraHPortS",
         "infraPortBlk",
+        "infraSubPortBlk",
         "infraRsAccBaseGrp",
         "infraAccPortGrp",
         "infraAccBndlGrp",
@@ -63,6 +65,24 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "infraPortConfig",
         "fabricExplicitGEp",
         "fabricNodePEp",
+        "fabricHIfPol",
+        "cdpIfPol",
+        "lldpIfPol",
+        "lacpLagPol",
+        "stpIfPol",
+        "mcpIfPol",
+        "l2IfPol",
+        "stormctrlIfPol",
+        "infraRsHIfPol",
+        "infraRsCdpIfPol",
+        "infraRsLldpIfPol",
+        "infraRsLacpPol",
+        "infraRsStpIfPol",
+        "infraRsMcpIfPol",
+        "infraRsL2IfPol",
+        "infraRsStormctrlIfPol",
+        "pcAggrIf",
+        "pcRsMbrIfs",
     ),
     "tenant": (
         "fvTenant",
@@ -88,19 +108,35 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "vzRsFiltAtt",
         "fvRsProv",
         "fvRsCons",
+        "fvRsConsIf",
+        "fvRsProtBy",
         "vzAny",
+        "vzRsAnyToProv",
+        "vzRsAnyToCons",
+        "vzRsAnyToConsIf",
         "vzTaboo",
+        "vzTSubj",
+        "vzRsDenyRule",
+        "vzOOBBrCP",
         "vzCPIf",
+        "vzRsIf",
         "fvESg",
+        "fvRsScope",
+        "fvEPgSelector",
         "fvEPSelector",
+        "fvTagSelector",
     ),
     "external": (
         "l2extOut",
+        "l2extRsEBd",
+        "l2extRsL2DomAtt",
         "l2extInstP",
         "l3extOut",
         "l3extRsEctx",
+        "l3extRsL3DomAtt",
         "l3extLNodeP",
         "l3extRsNodeL3OutAtt",
+        "l3extLoopBackIfP",
         "l3extLIfP",
         "l3extRsPathL3OutAtt",
         "l3extMember",
@@ -108,12 +144,14 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "l3extInstP",
         "l3extSubnet",
         "fvRsBDToOut",
+        "bgpExtP",
+        "ospfExtP",
+        "eigrpExtP",
     ),
     "routing": (
         "bgpPeerP",
         "bgpAsP",
-        "ospfExtP",
-        "eigrpExtP",
+        "bgpLocalAsnP",
         "ipRouteP",
         "ipNexthopP",
         "rtctrlProfile",
@@ -241,94 +279,6 @@ def _parent_dn(dn: str) -> str:
     return "/".join(segs[:-1])
 
 
-def _resolve_apic_intent_key(fabric_key: list[Any], cls_name: str, dn: str, attrs: dict[str, Any]) -> list[Any] | None:
-    """Resolve a known APIC MO DN into its portable ``nautobot-aci/intent/v1`` record key."""
-    segs = split_dn_segments(dn)
-    if cls_name == "fabricPod" and len(segs) >= 2 and segs[-1].startswith("pod-"):
-        return ["Pod", fabric_key, int(segs[-1].split("-", 1)[1])]
-    if cls_name in ("fabricNode", "fabricNodeIdentP") and (attrs.get("nodeId") or attrs.get("id")):
-        nid = int(attrs.get("nodeId") or attrs["id"])
-        return ["FabricNode", fabric_key, nid]
-    if cls_name == "fvTenant" and len(segs) >= 2 and segs[1].startswith("tn-"):
-        return ["AciTenant", fabric_key, segs[1][3:]]
-    if cls_name == "fvCtx" and len(segs) >= 3 and segs[1].startswith("tn-") and segs[2].startswith("ctx-"):
-        return ["Context", ["AciTenant", fabric_key, segs[1][3:]], segs[2][4:]]
-    if cls_name == "fvBD" and len(segs) >= 3 and segs[1].startswith("tn-") and segs[2].startswith("BD-"):
-        return ["BridgeDomain", ["AciTenant", fabric_key, segs[1][3:]], segs[2][3:]]
-    if cls_name == "fvAp" and len(segs) >= 3 and segs[1].startswith("tn-") and segs[2].startswith("ap-"):
-        return ["ApplicationProfile", ["AciTenant", fabric_key, segs[1][3:]], segs[2][3:]]
-    if cls_name == "fvAEPg" and len(segs) >= 4 and segs[3].startswith("epg-"):
-        ap_key = ["ApplicationProfile", ["AciTenant", fabric_key, segs[1][3:]], segs[2][3:]]
-        return ["EndpointGroup", ap_key, segs[3][4:]]
-    if cls_name == "fvSubnet" and len(segs) >= 4 and attrs.get("ip"):
-        tn_key = ["AciTenant", fabric_key, segs[1][3:]]
-        if segs[2].startswith("BD-"):
-            return ["GatewaySubnet", ["BridgeDomain", tn_key, segs[2][3:]], attrs["ip"]]
-        if len(segs) >= 5 and segs[2].startswith("ap-") and segs[3].startswith("epg-"):
-            epg_key = ["EndpointGroup", ["ApplicationProfile", tn_key, segs[2][3:]], segs[3][4:]]
-            return ["GatewaySubnet", epg_key, attrs["ip"]]
-    if cls_name == "fvRsPathAtt" and len(segs) >= 5:
-        tn_key = ["AciTenant", fabric_key, segs[1][3:]]
-        epg_key = ["EndpointGroup", ["ApplicationProfile", tn_key, segs[2][3:]], segs[3][4:]]
-        target_dn = attrs.get("tDn") or extract_rspath_target(dn)
-        parsed = parse_access_path_dn(target_dn)
-        return ["StaticBinding", epg_key, ["AccessPath", fabric_key, parsed.canonical_dn]]
-    if cls_name == "vzFilter" and len(segs) >= 3 and segs[2].startswith("flt-"):
-        return ["Filter", ["AciTenant", fabric_key, segs[1][3:]], segs[2][4:]]
-    if cls_name == "vzEntry" and len(segs) >= 4 and segs[3].startswith("e-"):
-        flt_key = ["Filter", ["AciTenant", fabric_key, segs[1][3:]], segs[2][4:]]
-        return ["FilterEntry", flt_key, segs[3][2:]]
-    if cls_name == "vzBrCP" and len(segs) >= 3 and segs[2].startswith("brc-"):
-        return ["Contract", ["AciTenant", fabric_key, segs[1][3:]], "standard", segs[2][4:]]
-    if cls_name == "vzSubj" and len(segs) >= 4 and segs[3].startswith("subj-"):
-        ctr_key = ["Contract", ["AciTenant", fabric_key, segs[1][3:]], "standard", segs[2][4:]]
-        return ["Subject", ctr_key, segs[3][5:]]
-    if cls_name in ("fvRsCtx", "vzRsSubjFiltAtt", "fvRsBd", "fvRsDomAtt", "fvRsProv", "fvRsCons"):
-        return _resolve_relation_key(fabric_key, cls_name, segs, attrs)
-    if cls_name == "l3extOut" and len(segs) >= 3 and segs[2].startswith("out-"):
-        return ["L3Out", ["AciTenant", fabric_key, segs[1][3:]], segs[2][4:]]
-    return None
-
-
-def _tenant_child(fabric_key: list[Any], target_dn: str, prefix: str) -> tuple[list[Any], str] | None:
-    """Split ``uni/tn-<tenant>/<prefix><name>`` into its tenant key and object name."""
-    segs = split_dn_segments(target_dn) if target_dn else []
-    if len(segs) == 3 and segs[1].startswith("tn-") and segs[2].startswith(prefix):
-        return ["AciTenant", fabric_key, segs[1][3:]], segs[2][len(prefix) :]
-    return None
-
-
-def _resolve_relation_key(
-    fabric_key: list[Any], cls_name: str, segs: list[str], attrs: dict[str, Any]
-) -> list[Any] | None:
-    """Resolve a relation MO to the intent record it configures, using the target DN APIC resolved."""
-    if len(segs) < 4 or not segs[1].startswith("tn-"):
-        return None
-    tn_key = ["AciTenant", fabric_key, segs[1][3:]]
-    target_dn = str(attrs.get("tDn") or "")
-
-    if cls_name == "fvRsCtx" and segs[2].startswith("BD-"):
-        return ["BridgeDomain", tn_key, segs[2][3:]]
-
-    if cls_name == "vzRsSubjFiltAtt" and segs[2].startswith("brc-") and segs[3].startswith("subj-"):
-        subj_key = ["Subject", ["Contract", tn_key, "standard", segs[2][4:]], segs[3][5:]]
-        target = _tenant_child(fabric_key, target_dn, "flt-")
-        return ["SubjectFilter", subj_key, "both", ["Filter", *target]] if target else None
-
-    if not (segs[2].startswith("ap-") and segs[3].startswith("epg-")):
-        return None
-    epg_key = ["EndpointGroup", ["ApplicationProfile", tn_key, segs[2][3:]], segs[3][4:]]
-    if cls_name == "fvRsBd":
-        return epg_key
-    if cls_name == "fvRsDomAtt" and target_dn.startswith("uni/phys-"):
-        return ["EpgDomain", epg_key, ["Domain", fabric_key, "physical", "", target_dn[len("uni/phys-") :]]]
-    if cls_name in ("fvRsProv", "fvRsCons"):
-        target = _tenant_child(fabric_key, target_dn, "brc-")
-        role = "provide" if cls_name == "fvRsProv" else "consume"
-        return ["ContractBinding", epg_key, role, ["Contract", target[0], "standard", target[1]]] if target else None
-    return None
-
-
 def _normalize_apic_attributes(cls_name: str, raw_attrs: dict[str, Any]) -> dict[str, Any]:
     """Strip operational/volatile attributes and redact any sensitive fields."""
     sanitized = redact_structure(raw_attrs)
@@ -341,51 +291,95 @@ def _normalize_apic_attributes(cls_name: str, raw_attrs: dict[str, Any]) -> dict
     return cleaned
 
 
+# Record type -> datasets that must all be read before a missing record can be called missing.
+_RECORD_TYPE_DATASETS: dict[str, frozenset[str]] = {
+    rtype: frozenset(datasets)
+    for datasets, rtypes in (
+        (("inventory",), ("ControllerMember", "NodeLink")),
+        # Placeholder switches and paths also come from the configuration that mentions them.
+        (
+            ("inventory", "ports", "tenant", "external"),
+            ("Pod", "FabricNode", "FabricExtender", "AccessPath", "PathMember"),
+        ),
+        (("access",), ("VlanPool", "VlanBlock", "Domain", "AttachableEntityProfile")),
+        (
+            ("ports",),
+            (
+                "ProtectionGroup",
+                "InterfacePolicy",
+                "PolicyGroup",
+                "InterfaceProfile",
+                "PortSelector",
+                "PortBlock",
+                "SwitchProfile",
+                "SwitchSelector",
+                "NodeBlock",
+            ),
+        ),
+        (
+            ("tenant",),
+            (
+                "AciTenant",
+                "Context",
+                "BridgeDomain",
+                "ApplicationProfile",
+                "EndpointGroup",
+                "GatewaySubnet",
+                "EpgDomain",
+            ),
+        ),
+        (("tenant", "ports"), ("StaticBinding",)),
+        (
+            ("policy",),
+            ("Filter", "FilterEntry", "Contract", "Subject", "SubjectFilter", "ContractInterface", "SecurityGroup"),
+        ),
+        (("policy",), ("SecuritySelector",)),
+        (("tenant", "policy", "external"), ("ContractBinding",)),
+        (("tenant", "external"), ("BdOutside",)),
+        (
+            ("external",),
+            (
+                "L2Out",
+                "L3Out",
+                "ExternalEpg",
+                "ExternalSubnet",
+                "LogicalNodeProfile",
+                "RoutedNode",
+                "LogicalInterfaceProfile",
+            ),
+        ),
+        (("external", "ports"), ("RoutedAttachment", "RoutedAddress")),
+        (("external", "ports", "routing"), ("BgpPeer", "StaticRoute", "NextHop")),
+    )
+    for rtype in rtypes
+}
+
+
 class ApicAdapter(BaseVendorAdapter):
-    """Pure Cisco APIC 6.1(x) / 6.2(x) decoder, allowlisted renderer, and read-back comparator."""
+    """Pure Cisco APIC 6.0(x) - 6.2(x) decoder, allowlisted renderer, and read-back comparator."""
 
     product = "APIC"
     schema_name = "nautobot-aci/apic-plan/v1"
     datasets = tuple(APIC_DATASET_CLASSES)
-    default_datasets = ("tenant",)
+    # Everything population reads. Services (faults and health) and distribution are opt-in.
+    default_datasets = ("inventory", "access", "ports", "tenant", "policy", "external", "routing")
     tenant_scoped_datasets = frozenset({"tenant", "policy", "external", "routing", "services"})
-    record_type_datasets = {
-        **{
-            rtype: frozenset(ds for ds, classes in APIC_DATASET_CLASSES.items() if cls_name in classes)
-            for cls_name, (rtype, _) in APIC_ATTRIBUTE_MAPS.items()
-        },
-        "Pod": frozenset({"inventory"}),
-        "FabricNode": frozenset({"inventory"}),
-        "L3Out": frozenset({"external"}),
-    }
+    record_type_datasets = _RECORD_TYPE_DATASETS
     vendor_defaults = APIC_DEFAULTS
 
     def __init__(self, profile_id: str = "apic-6.1") -> None:
         """Initialize adapter for the requested APIC release profile."""
         self.profile_id = profile_id
 
-    def project(
+    def build_records(
         self,
         root_key: list[Any],
-        vendor_class: str,
-        external_key: str,
-        attributes: dict[str, Any],
-    ) -> IntentProjection | None:
-        """Translate one normalized APIC MO into the intent fields and references it proves."""
-        if vendor_class not in APIC_ATTRIBUTE_MAPS and vendor_class not in APIC_RELATION_REFS:
-            return None
-        key = _resolve_apic_intent_key(root_key, vendor_class, external_key, attributes)
-        if key is None:
-            return None
-        refs: dict[str, Any] = {}
-        if vendor_class in APIC_RELATION_REFS:
-            rtype, ref_name = APIC_RELATION_REFS[vendor_class]
-            prefix, target_type = ("ctx-", "Context") if rtype == "BridgeDomain" else ("BD-", "BridgeDomain")
-            target = _tenant_child(root_key, str(attributes.get("tDn") or ""), prefix)
-            if target is None:
-                return None
-            refs[ref_name] = [target_type, *target]
-        return IntentProjection(key=key, fields=decode_attributes(vendor_class, attributes), refs=refs)
+        observations: Iterable[tuple[str, str, dict[str, Any]]],
+        *,
+        known_vpc_pairs: dict[tuple[int, int], int] | None = None,
+    ) -> RecordSet:
+        """Translate one APIC snapshot into the intent records it describes."""
+        return build_apic_records(root_key, observations, known_vpc_pairs=known_vpc_pairs)
 
     def decode(
         self,
@@ -481,7 +475,7 @@ class ApicAdapter(BaseVendorAdapter):
 
             norm_fields = _normalize_apic_attributes(cls_name, attrs)
             try:
-                resolved_key = _resolve_apic_intent_key(root_key, cls_name, dn, attrs)
+                resolved_key = resolve_key(root_key, cls_name, dn, attrs)
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 resolved_key = None
                 findings.append(

@@ -1,0 +1,2 @@
+Added a guide to populating Nautobot from an APIC, with screenshots, and removed the notices that discovery does not work.
+Removed descriptions of problems that are now fixed, and simplified the uninstall steps.

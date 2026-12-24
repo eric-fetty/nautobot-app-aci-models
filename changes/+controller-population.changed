@@ -1,0 +1,5 @@
+Changed discovery sources with no datasets selected to read all configuration datasets instead of only tenants.
+Changed static bindings to allow an empty domain on discovered records. Local designs still require one.
+Changed fabric validation to check designs only. Discovered bindings still count when a design reuses their VLAN.
+Changed exports to include the discovered records a design refers to. APIC plans leave them out because the controller already has them.
+Changed drift comparison to cover pods, switches, access policies, contracts, and L3Outs.

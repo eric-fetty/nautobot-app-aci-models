@@ -14,7 +14,13 @@ from django.utils import timezone
 from nautobot.extras.models import MetadataType, ObjectMetadata
 
 from nautobot_aci_models.adapters import get_adapter
-from nautobot_aci_models.adapters.base import BaseVendorAdapter, DecodedObservation, IntentProjection, redact_text
+from nautobot_aci_models.adapters.base import (
+    BaseVendorAdapter,
+    DecodedObservation,
+    IntentRecord,
+    RecordSet,
+    redact_text,
+)
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import (
     AuthorityChoices,
@@ -24,6 +30,7 @@ from nautobot_aci_models.choices import (
 )
 from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest
 from nautobot_aci_models.intent.codes import REMEDIATION_GUIDE, FindingCode, FindingItem
+from nautobot_aci_models.intent.registry import RECORD_SCHEMAS
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
     Artifact,
@@ -31,6 +38,7 @@ from nautobot_aci_models.models import (
     Finding,
     Observation,
     Ownership,
+    ProtectionGroup,
     ReviewPlan,
     Source,
     SyncRun,
@@ -45,6 +53,7 @@ from nautobot_aci_models.services.transport import (
 )
 
 logger = logging.getLogger(__name__)
+WRITE_BATCH_SIZE = 1000
 
 
 class MetadataStamper:
@@ -137,6 +146,56 @@ class MetadataStamper:
                 # Direct .update() avoids generating ObjectChange audit noise on unchanged runs.
                 ObjectMetadata.objects.filter(pk=existing_ld.pk).update(_value=now_iso)
 
+    def stamp_created(self, tracked: list[tuple[Any, list[str]]]) -> None:
+        """Stamp many newly tracked objects at once.
+
+        Args:
+            tracked: ``(object, managed field names)`` pairs that have no metadata from this source yet.
+        """
+        now_iso = timezone.now().isoformat()
+        by_type: dict[ContentType, list[tuple[Any, list[str]]]] = {}
+        for obj, managed_fields in tracked:
+            by_type.setdefault(self._get_ct(obj), []).append((obj, managed_fields))
+        for name, metadata_type in self.types.items():
+            rows = []
+            for ct, pairs in by_type.items():
+                if ct.pk not in self.allowed_cts[name]:
+                    continue
+                stamped = set(
+                    ObjectMetadata.objects.filter(metadata_type=metadata_type, assigned_object_type=ct).values_list(
+                        "assigned_object_id", flat=True
+                    )
+                )
+                rows.extend(
+                    ObjectMetadata(
+                        metadata_type=metadata_type,
+                        assigned_object_type=ct,
+                        assigned_object_id=obj.pk,
+                        _value=now_iso if name == "Last Discovered" else self.source_label,
+                        scoped_fields=managed_fields if name == "Managed By Discovery" else [],
+                    )
+                    for obj, managed_fields in pairs
+                    if obj.pk not in stamped
+                )
+            ObjectMetadata.objects.bulk_create(rows, batch_size=WRITE_BATCH_SIZE)
+
+    def stamp_seen(self, model_cls: type, object_ids: list[Any]) -> None:
+        """Refresh ``Last Discovered`` for many objects without creating change-log entries.
+
+        Args:
+            model_cls: Model that every ID belongs to.
+            object_ids: Primary keys of objects seen again.
+        """
+        if "Last Discovered" not in self.types:
+            return
+        ct = ContentType.objects.get_for_model(model_cls)
+        for start in range(0, len(object_ids), WRITE_BATCH_SIZE):
+            ObjectMetadata.objects.filter(
+                metadata_type=self.types["Last Discovered"],
+                assigned_object_type=ct,
+                assigned_object_id__in=object_ids[start : start + WRITE_BATCH_SIZE],
+            ).update(_value=timezone.now().isoformat())
+
     def clear_managed_metadata(self, obj: Any) -> None:
         """Remove only this source's ``Managed By Discovery`` metadata upon adoption."""
         if "Managed By Discovery" not in self.types:
@@ -150,7 +209,7 @@ class MetadataStamper:
         ).delete()
 
 
-def _source_metadata_label(adapter_profile: str) -> str:
+def source_metadata_label(adapter_profile: str) -> str:
     """Map an adapter profile ID to its seeded MetadataChoice label."""
     if adapter_profile.startswith("apic"):
         return "ACI Models: APIC"
@@ -304,7 +363,6 @@ def _stage_snapshot(
 ) -> None:
     """Persist observations and findings, then update the baseline when the snapshot is complete."""
     source = run.source
-    root_key = source.get_root_object().get_intent_key()
     now = timezone.now()
 
     # Deduplicate observations by (vendor_class, external_key_digest), parents first (shortest DN first).
@@ -312,30 +370,20 @@ def _stage_snapshot(
     for ob in sorted(observations, key=lambda o: (len(o.external_key), o.vendor_class, o.external_key)):
         unique_obs[(ob.vendor_class, ob.external_key_digest)] = ob
 
-    local_objects = _load_local_objects([ob.resolved_intent_key for ob in unique_obs.values()])
-    owned_elsewhere = set(Ownership.objects.exclude(source_id=source.pk).values_list("model_label", "object_uuid"))
+    record_set = build_snapshot_records(
+        source, [(ob.vendor_class, ob.external_key, ob.normalized_fields) for ob in unique_obs.values()]
+    )
+    keys = [ob.resolved_intent_key for ob in unique_obs.values()] + [r.key for r in record_set.records.values()]
+    local_objects = load_local_objects(keys)
+    outcomes, differences, compared = _compare_records(source, adapter, record_set, local_objects)
     drift_counts = Counter({c: 0 for c in DriftStatusChoices.values()})
-    differences: dict[tuple[str, str], dict[str, Any]] = {}
-    compared: set[tuple[str, str]] = set()
-
-    with transaction.atomic():
-        for ob in unique_obs.values():
-            projection = adapter.project(root_key, ob.vendor_class, ob.external_key, ob.normalized_fields)
-            local_obj = (
-                local_objects.get(compute_key_digest(ob.resolved_intent_key)) if ob.resolved_intent_key else None
-            )
-            drift_status, changes = _classify_observation_drift(ob, local_obj, projection, adapter, owned_elsewhere)
-            drift_counts[drift_status] += 1
-            if projection is not None and local_obj is not None:
-                record = canonical_json_str(projection.key)
-                compared.update((record, name) for name in (*projection.fields, *projection.refs))
-                for name, desired, observed in changes:
-                    differences[(record, name)] = {
-                        "record_key": projection.key,
-                        "desired_value": desired,
-                        "observed_value": observed,
-                    }
-            Observation.objects.create(
+    rows: list[Observation] = []
+    for ob in unique_obs.values():
+        record_id = record_set.contributions.get((ob.vendor_class, ob.external_key))
+        drift_status = outcomes[record_id] if record_id else _classify_unmapped(ob, local_objects)
+        drift_counts[drift_status] += 1
+        rows.append(
+            Observation(
                 run=run,
                 source=source,
                 fabric=source.fabric,
@@ -344,13 +392,17 @@ def _stage_snapshot(
                 external_key=ob.external_key,
                 external_key_digest=ob.external_key_digest,
                 parent_key=ob.parent_key,
-                resolved_intent_key=ob.resolved_intent_key,
+                resolved_intent_key=record_set.records[record_id].key if record_id else ob.resolved_intent_key,
                 normalized_fields=ob.normalized_fields,
                 content_digest=ob.content_digest,
                 drift_status=drift_status,
                 is_unknown_class=ob.is_unknown_class,
             )
+        )
 
+    with transaction.atomic():
+        # Snapshots are working data, not inventory, so they are written in bulk without change-log entries.
+        Observation.objects.bulk_create(rows, batch_size=WRITE_BATCH_SIZE)
         for f in findings:
             Finding.objects.create(
                 fabric=source.fabric,
@@ -372,6 +424,7 @@ def _stage_snapshot(
             run.status = SyncRunStatusChoices.COMPLETE
             run.is_complete_baseline = True
             observed_external_keys = {ob.external_key for ob in unique_obs.values()}
+            observed_external_keys.update(record.external_key for record in record_set.records.values())
             drift_counts[DriftStatusChoices.MISSING_REMOTE] = _update_ownership_staleness(
                 source, run.scope_key, observed_external_keys, _covered_record_types(adapter, run.datasets), now
             )
@@ -384,7 +437,28 @@ def _stage_snapshot(
         run.save()
 
 
-def _load_local_objects(keys: list[list[Any] | None], chunk_size: int = 1000) -> dict[str, Any]:
+def build_snapshot_records(source: Source, observations: list[tuple[str, str, dict[str, Any]]]) -> RecordSet:
+    """Translate a snapshot into intent records, using vPC pairs already modeled for the fabric.
+
+    Args:
+        source: Discovery source that was read.
+        observations: ``(vendor class, external key, attributes)`` for every collected object.
+
+    Returns:
+        Records, contributions and findings.
+    """
+    pairs = {
+        (low, high): group_id
+        for low, high, group_id in ProtectionGroup.objects.filter(fabric_id=source.fabric_id).values_list(
+            "node_a__node_id", "node_b__node_id", "group_id"
+        )
+    }
+    return get_adapter(source.adapter_profile).build_records(
+        source.get_root_object().get_intent_key(), observations, known_vpc_pairs=pairs
+    )
+
+
+def load_local_objects(keys: list[list[Any] | None], chunk_size: int = 1000) -> dict[str, Any]:
     """Load the local records matching observed keys, indexed by key digest."""
     digests: dict[str, set[str]] = {}
     for key in keys:
@@ -395,58 +469,112 @@ def _load_local_objects(keys: list[list[Any] | None], chunk_size: int = 1000) ->
         ordered = sorted(wanted)
         for start in range(0, len(ordered), chunk_size):
             chunk = ordered[start : start + chunk_size]
-            found.update(
-                {obj.key_digest: obj for obj in INTENT_MODEL_REGISTRY[rtype].objects.filter(key_digest__in=chunk)}
-            )
+            queryset = with_key_relations(INTENT_MODEL_REGISTRY[rtype].objects.filter(key_digest__in=chunk), rtype)
+            found.update({obj.key_digest: obj for obj in queryset})
     return found
 
 
-def _compare_projection(
-    local_obj: Any, projection: IntentProjection, adapter: BaseVendorAdapter
-) -> list[tuple[str, Any, Any]]:
-    """Return ``(name, desired, observed)`` for each field or reference the controller reports differently."""
-    record = serialize_model_instance(local_obj)
+def with_key_relations(queryset: Any, record_type: str) -> Any:
+    """Join and prefetch the relations needed to serialize records, so comparison does not query per record."""
+    refs = RECORD_SCHEMAS[record_type].refs
+    model = queryset.model
+    joins: list[str] = []
+
+    def _walk(model_cls: Any, prefix: str) -> None:
+        for model_field in model_cls._meta.concrete_fields:
+            related = model_field.related_model
+            name = model_field.name
+            is_key = related is not None and not model_field.null and getattr(related, "intent_type", "")
+            if is_key and prefix.count("__") < 6:
+                joins.append(f"{prefix}{name}")
+                _walk(related, f"{prefix}{name}__")
+
+    _walk(model, "")
+    for name, spec in refs.items():
+        if spec.startswith("ref:") and f"{name}" not in joins and hasattr(model, name):
+            joins.append(name)
+            _walk(model._meta.get_field(name).related_model, f"{name}__")
+    prefetch = [name for name, spec in refs.items() if "_set" in spec.split(":")[0] and hasattr(model, name)]
+    return queryset.select_related(*joins).prefetch_related(*prefetch)
+
+
+def compare_record(local_obj: Any, record: IntentRecord, adapter: BaseVendorAdapter) -> list[tuple[str, Any, Any]]:
+    """Return ``(name, desired, observed)`` for each field or reference the controller reports differently.
+
+    Args:
+        local_obj: Record in Nautobot.
+        record: The same record as described by the controller.
+        adapter: Adapter that knows the controller's defaults.
+
+    Returns:
+        Differences; empty when everything the controller reported matches.
+    """
+    local = serialize_model_instance(local_obj)
     changes = []
-    for section, observed_values in (("fields", projection.fields), ("refs", projection.refs)):
+    for section, observed_values in (("fields", record.fields), ("refs", record.refs)):
         for name, observed in observed_values.items():
-            desired = record[section].get(name)
+            desired = local[section].get(name)
             desired = None if desired in ("", []) else desired
             observed = None if observed in ("", []) else observed
-            if desired is None and observed == adapter.vendor_defaults.get((projection.key[0], name)):
+            if desired is None and observed == adapter.vendor_defaults.get((record.key[0], name)):
                 continue
             if desired != observed:
                 changes.append((name, desired, observed))
     return changes
 
 
-def _classify_observation_drift(
-    ob: DecodedObservation,
-    local_obj: Any,
-    projection: IntentProjection | None,
-    adapter: BaseVendorAdapter,
-    owned_elsewhere: set[tuple[str, Any]],
-) -> tuple[str, list[tuple[str, Any, Any]]]:
-    """Compare one normalized observation against local intent without mutating local intent."""
+def _compare_records(
+    source: Source, adapter: BaseVendorAdapter, record_set: RecordSet, local_objects: dict[str, Any]
+) -> tuple[dict[bytes, str], dict[tuple[str, str], dict[str, Any]], set[tuple[str, str]]]:
+    """Compare every observed record with Nautobot without changing anything.
+
+    Returns:
+        Drift status per record, differences per field, and the fields that were compared.
+    """
+    owned_elsewhere = set(Ownership.objects.exclude(source_id=source.pk).values_list("model_label", "object_uuid"))
+    outcomes: dict[bytes, str] = {}
+    differences: dict[tuple[str, str], dict[str, Any]] = {}
+    compared: set[tuple[str, str]] = set()
+    for record_id, record in record_set.records.items():
+        local_obj = local_objects.get(compute_key_digest(record.key))
+        if local_obj is None:
+            outcomes[record_id] = DriftStatusChoices.UNTRACKED_REMOTE
+            continue
+        # A switch that is only mentioned has stand-in values, which say nothing about the modeled switch.
+        changes = [] if record.is_placeholder else compare_record(local_obj, record, adapter)
+        identity = record_id.decode()
+        compared.update((identity, name) for name in (*record.fields, *record.refs))
+        for name, desired, observed in changes:
+            differences[(identity, name)] = {
+                "record_key": record.key,
+                "desired_value": desired,
+                "observed_value": observed,
+            }
+        if not changes:
+            outcomes[record_id] = DriftStatusChoices.IN_SYNC
+        elif (
+            local_obj.authority == AuthorityChoices.ORCHESTRATED
+            or (local_obj.intent_type, local_obj.pk) in owned_elsewhere
+        ):
+            outcomes[record_id] = DriftStatusChoices.CONFLICT
+        else:
+            outcomes[record_id] = DriftStatusChoices.CHANGED
+    return outcomes, differences, compared
+
+
+def _classify_unmapped(ob: DecodedObservation, local_objects: dict[str, Any]) -> str:
+    """Classify an object that no intent record describes, so nothing can be claimed about its settings."""
     if ob.is_unknown_class:
-        return DriftStatusChoices.UNKNOWN, []
-    if not ob.resolved_intent_key or ob.resolved_intent_key[0] not in INTENT_MODEL_REGISTRY:
-        return DriftStatusChoices.UNVERIFIED, []
-    if local_obj is None:
-        return DriftStatusChoices.UNTRACKED_REMOTE, []
-    if projection is None:
-        # The object exists, but this class has no field mapping, so nothing can be claimed about its settings.
-        return DriftStatusChoices.UNVERIFIED, []
-    changes = _compare_projection(local_obj, projection, adapter)
-    if not changes:
-        return DriftStatusChoices.IN_SYNC, []
-    if local_obj.authority == AuthorityChoices.ORCHESTRATED or (local_obj.intent_type, local_obj.pk) in owned_elsewhere:
-        return DriftStatusChoices.CONFLICT, changes
-    return DriftStatusChoices.CHANGED, changes
+        return DriftStatusChoices.UNKNOWN
+    key = ob.resolved_intent_key
+    if key and key[0] in INTENT_MODEL_REGISTRY and compute_key_digest(key) not in local_objects:
+        return DriftStatusChoices.UNTRACKED_REMOTE
+    return DriftStatusChoices.UNVERIFIED
 
 
 def _covered_record_types(adapter: BaseVendorAdapter, datasets: list[str]) -> set[str]:
-    """Return the record types a complete read of ``datasets`` would have returned."""
-    return {rtype for rtype, names in adapter.record_type_datasets.items() if names & set(datasets)}
+    """Return the record types whose absence is proven by a complete read of ``datasets``."""
+    return {rtype for rtype, names in adapter.record_type_datasets.items() if names <= set(datasets)}
 
 
 def _sync_drift_findings(
@@ -506,46 +634,54 @@ def _update_ownership_staleness(
     Two consecutive misses in the same scope mark an object stale; nothing is ever deleted. Record types
     outside the datasets that were read are left alone, because their absence proves nothing.
     """
-    stamper = MetadataStamper(_source_metadata_label(source.adapter_profile))
-    missing = 0
+    stamper = MetadataStamper(source_metadata_label(source.adapter_profile))
+    seen: dict[str, list[Ownership]] = {}
+    missing: list[Ownership] = []
     for own in Ownership.objects.filter(source_id=source.pk, model_label__in=covered_types):
-        obj = INTENT_MODEL_REGISTRY[own.model_label].objects.filter(pk=own.object_uuid).first()
-        record_key = obj.get_intent_key() if obj is not None else [own.model_label, own.external_key]
         if own.external_key in observed_external_keys:
-            Ownership.objects.filter(pk=own.pk).update(
-                scope_key=scope_key,
-                consecutive_misses=0,
-                is_stale=False,
-                last_seen_at=now,
-                last_updated=now,
+            seen.setdefault(own.model_label, []).append(own)
+        else:
+            missing.append(own)
+
+    for label, owned in seen.items():
+        for start in range(0, len(owned), WRITE_BATCH_SIZE):
+            Ownership.objects.filter(pk__in=[own.pk for own in owned[start : start + WRITE_BATCH_SIZE]]).update(
+                scope_key=scope_key, consecutive_misses=0, is_stale=False, last_seen_at=now, last_updated=now
             )
-            _stale_findings(source, own, record_key).update(resolved=True, resolved_at=now, last_updated=now)
-            if obj is not None:
-                stamper.stamp_tracked(obj, managed_fields=None, is_new=False)
+        stamper.stamp_seen(INTENT_MODEL_REGISTRY[label], [own.object_uuid for own in owned])
+        for own in owned:
+            if own.is_stale:
+                _stale_findings(source, own, _owned_record_key(own)).update(
+                    resolved=True, resolved_at=now, last_updated=now
+                )
+
+    # A different scope says nothing about these objects, so their counters start over.
+    other_scope = [own.pk for own in missing if own.scope_key != scope_key]
+    Ownership.objects.filter(pk__in=other_scope).update(scope_key=scope_key, consecutive_misses=0, last_updated=now)
+    absent = [own for own in missing if own.scope_key == scope_key]
+    for own in absent:
+        misses = own.consecutive_misses + 1
+        Ownership.objects.filter(pk=own.pk).update(consecutive_misses=misses, is_stale=misses >= 2, last_updated=now)
+        if misses < 2:
             continue
-        if own.scope_key != scope_key:
-            # Scope changed: reset miss counter without marking stale.
-            Ownership.objects.filter(pk=own.pk).update(scope_key=scope_key, consecutive_misses=0, last_updated=now)
-            continue
-        missing += 1
-        new_misses = own.consecutive_misses + 1
-        is_stale = new_misses >= 2
-        Ownership.objects.filter(pk=own.pk).update(
-            consecutive_misses=new_misses,
-            is_stale=is_stale,
-            last_updated=now,
-        )
-        if is_stale and not _stale_findings(source, own, record_key).exists():
+        record_key = _owned_record_key(own)
+        if not _stale_findings(source, own, record_key).exists():
             Finding.objects.create(
                 fabric=source.fabric,
                 orchestrator=source.orchestrator,
                 code=FindingCode.STALE_OBJECT,
                 record_key=record_key,
                 severity=FindingSeverityChoices.WARNING,
-                message=f"Tracked object '{own.external_key}' was absent across {new_misses} consecutive complete snapshots.",
+                message=f"Tracked object '{own.external_key}' was absent across {misses} consecutive complete snapshots.",
                 remediation=REMEDIATION_GUIDE[FindingCode.STALE_OBJECT],
             )
-    return missing
+    return len(absent)
+
+
+def _owned_record_key(own: Ownership) -> list[Any]:
+    """Return the record key of a tracked object, falling back to its controller identity."""
+    obj = INTENT_MODEL_REGISTRY[own.model_label].objects.filter(pk=own.object_uuid).first()
+    return obj.get_intent_key() if obj is not None else [own.model_label, own.external_key]
 
 
 def adopt_or_track_object(
@@ -577,7 +713,7 @@ def adopt_or_track_object(
     Returns:
         Updated ``Ownership`` instance (or None after full adoption removes mask).
     """
-    stamper = MetadataStamper(_source_metadata_label(source.adapter_profile))
+    stamper = MetadataStamper(source_metadata_label(source.adapter_profile))
     now = timezone.now()
 
     if mode == "track":

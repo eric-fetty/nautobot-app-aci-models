@@ -8,6 +8,7 @@ from typing import Any
 
 from nautobot_aci_models.choices import (
     AllocationModeChoices,
+    AuthorityChoices,
     InterfacePolicyKindChoices,
     L3OutPurposeChoices,
     PathKindChoices,
@@ -150,6 +151,13 @@ def _policy_group_has_port_local_vlan(pg: PolicyGroup) -> bool:
     ).exists()
 
 
+def _path_leaf_ids(path: AccessPath) -> list[Any]:
+    """Return the primary keys of the leaf switches a path lands on."""
+    if path.kind == PathKindChoices.VPC and path.protection_group_id:
+        return [path.protection_group.node_a_id, path.protection_group.node_b_id]
+    return [path.node_id] if path.node_id else []
+
+
 def validate_fabric(fabric: Fabric) -> list[FindingItem]:
     """Run complete cross-row validation on a Fabric and return structured findings.
 
@@ -162,6 +170,9 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
     - Multi-Pod TEP overlaps, missing IPN transport, and Back-to-Back 5.2(3)/2-pod/OSPF gates
     - Conservative tenant L3Out protocol allowlist & SharedService completeness
     - Active ContainerMapping VLAN advisories
+
+    Discovered paths and bindings describe what the controller already runs, so they are not checked as
+    designs. They still count when a designed binding would reuse their VLAN.
 
     Args:
         fabric: Target ``Fabric`` instance.
@@ -202,8 +213,10 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
         )
 
     # 3. AccessPath vPC readiness (members on both peers)
-    vpc_paths = AccessPath.objects.filter(fabric_id=fabric.pk, kind=PathKindChoices.VPC).select_related(
-        "protection_group__node_a", "protection_group__node_b"
+    vpc_paths = (
+        AccessPath.objects.filter(fabric_id=fabric.pk, kind=PathKindChoices.VPC)
+        .exclude(authority=AuthorityChoices.DISCOVERED)
+        .select_related("protection_group__node_a", "protection_group__node_b")
     )
     for vp in vpc_paths:
         member_nodes = set(PathMember.objects.filter(path_id=vp.pk).values_list("node_id", flat=True))
@@ -219,16 +232,16 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
             )
 
     # 4. StaticBinding domain/AAEP/VLAN chain + portGlobal vs portLocal conflict checks
-    bindings = list(
-        StaticBinding.objects.filter(fabric_id=fabric.pk)
-        .select_related(
-            "epg__application__tenant",
-            "path__node",
-            "path__protection_group__node_a",
-            "path__protection_group__node_b",
-            "domain__vlan_pool",
-        )
-        .all()
+    all_bindings = StaticBinding.objects.filter(fabric_id=fabric.pk).select_related(
+        "epg__application__tenant",
+        "path__node",
+        "path__protection_group__node_a",
+        "path__protection_group__node_b",
+        "domain__vlan_pool",
+    )
+    bindings = list(all_bindings.exclude(authority=AuthorityChoices.DISCOVERED))
+    discovered_bindings = all_bindings.filter(
+        authority=AuthorityChoices.DISCOVERED, encap_vid__in={b.encap_vid for b in bindings}
     )
     epg_domains_map: dict[Any, set[Any]] = defaultdict(set)
     for ed in EpgDomain.objects.filter(fabric_id=fabric.pk).values_list("epg_id", "domain_id"):
@@ -255,7 +268,17 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
             )
 
         # EPG must attach the resolving Domain.
-        if b.domain_id not in epg_domains_map.get(b.epg_id, set()):
+        if b.domain_id is None:
+            findings.append(
+                FindingItem(
+                    code=FindingCode.NO_DOMAIN_PATH,
+                    severity=FindingSeverity.BLOCKING,
+                    record_key=b_key,
+                    field_name="domain",
+                    message=f"No domain on EPG '{b.epg.name}' supplies VLAN {b.encap_vid}.",
+                )
+            )
+        elif b.domain_id not in epg_domains_map.get(b.epg_id, set()):
             findings.append(
                 FindingItem(
                     code=FindingCode.NO_DOMAIN_PATH,
@@ -281,7 +304,8 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                 )
             )
         else:
-            chain_ok = False
+            # A binding without a domain is already reported above.
+            chain_ok = b.domain_id is None
             for pg in pgs:
                 if _policy_group_has_port_local_vlan(pg):
                     is_port_local = True
@@ -302,7 +326,7 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                 )
 
         # Check static VlanBlock coverage for static binding.
-        if not b.domain.vlan_pool_id:
+        if b.domain_id is not None and not b.domain.vlan_pool_id:
             findings.append(
                 FindingItem(
                     code=FindingCode.NO_DOMAIN_PATH,
@@ -312,7 +336,7 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                     message=f"Domain '{b.domain.name}' has no VLAN Pool assigned.",
                 )
             )
-        else:
+        elif b.domain_id is not None:
             blocks = vlan_blocks_by_pool.get(b.domain.vlan_pool_id, [])
             matching_static = [
                 blk
@@ -334,14 +358,14 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
                 )
 
         # Track leaf member(s) for portGlobal vs portLocal checks.
-        if b.path.kind == PathKindChoices.VPC and b.path.protection_group_id:
-            leaf_ids = [b.path.protection_group.node_a_id, b.path.protection_group.node_b_id]
-        elif b.path.node_id:
-            leaf_ids = [b.path.node_id]
-        else:
-            leaf_ids = []
-        for lid in leaf_ids:
+        for lid in _path_leaf_ids(b.path):
             leaf_vid_usage[(lid, b.encap_vid)].append((b, is_port_local))
+
+    for b in discovered_bindings:
+        for lid in _path_leaf_ids(b.path):
+            if (lid, b.encap_vid) in leaf_vid_usage:
+                pgs, _ = resolve_effective_policy_groups_for_path(b.path)
+                leaf_vid_usage[(lid, b.encap_vid)].append((b, any(_policy_group_has_port_local_vlan(pg) for pg in pgs)))
 
     for (_leaf_id, vid), usages in leaf_vid_usage.items():
         if len(usages) < 2:
@@ -353,9 +377,9 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
         all_port_local = all(u[1] for u in usages)
         distinct_paths = len({u[0].path_id for u in usages}) == len(usages)
         distinct_domains = len({u[0].domain_id for u in usages}) == len(usages)
-        distinct_pools = len({u[0].domain.vlan_pool_id for u in usages}) == len(usages)
+        distinct_pools = len({u[0].domain and u[0].domain.vlan_pool_id for u in usages}) == len(usages)
         if not (all_port_local and distinct_paths and distinct_domains and distinct_pools):
-            for b, _ in usages:
+            for b in (usage[0] for usage in usages if usage[0].authority != AuthorityChoices.DISCOVERED):
                 findings.append(
                     FindingItem(
                         code=FindingCode.VLAN_CONFLICT,

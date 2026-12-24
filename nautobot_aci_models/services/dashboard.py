@@ -68,6 +68,7 @@ def get_dashboard_metrics(
             pod_count=Count("pods", distinct=True),
             node_count=Count("fabricnodes", distinct=True),
             epg_count=Count("endpointgroups", distinct=True),
+            verified_release=Max("sources__last_verified_version"),
         )[:page_size]
     )
     visible_fabric_ids = [f.pk for f in visible_fabrics]

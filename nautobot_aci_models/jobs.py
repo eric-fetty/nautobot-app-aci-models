@@ -1,25 +1,90 @@
-"""Registered Nautobot Jobs for ACI intent planning, export, read-only collection, and retention cleanup."""
+"""Registered Nautobot Jobs for ACI intent planning, export, read-only collection, population, and retention cleanup."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from nautobot.apps.jobs import BooleanVar, ChoiceVar, Job, ObjectVar, StringVar, register_jobs
+from nautobot.apps.jobs import BooleanVar, ChoiceVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
 
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ExportFormatChoices, SyncRunStatusChoices
 from nautobot_aci_models.intent.canonical import parse_strict_json
-from nautobot_aci_models.models import Fabric, Orchestrator, ReviewPlan, Source
+from nautobot_aci_models.models import Fabric, Orchestrator, ReviewPlan, Source, SyncRun
 from nautobot_aci_models.permissions import can_manage_source, user_can_access_object
 from nautobot_aci_models.services.exporter import create_export_artifact
 from nautobot_aci_models.services.planner import commit_plan, preview_plan
+from nautobot_aci_models.services.population import OUTCOMES, populate_from_run
 from nautobot_aci_models.services.reconciliation import (
     collect_source_snapshot,
     purge_expired_data,
     test_source_connection,
 )
 from nautobot_aci_models.services.transport import build_source_transport
+
+# Large fabrics hold tens of thousands of objects; Nautobot's default limit is 5 minutes.
+COLLECTION_SOFT_TIME_LIMIT = 2 * 60 * 60
+COLLECTION_TIME_LIMIT = COLLECTION_SOFT_TIME_LIMIT + 5 * 60
+_OUTCOME_LABELS = {
+    "created": "Created",
+    "updated": "Updated",
+    "unchanged": "Already matched",
+    "kept": "Kept, because somebody else owns them",
+    "skipped": "Not imported",
+}
+
+
+class _CollectionJob(Job):  # pylint: disable=abstract-method
+    """Shared steps for jobs that read a controller."""
+
+    class Meta:
+        """Meta attributes."""
+
+        abstract = True
+
+    def check_access(self, source: Source | None) -> Source:
+        """Return the source when this user may read it now."""
+        if source is None:
+            raise ValueError("Source is required.")
+        if not can_manage_source(self.user, source):
+            raise PermissionError("User lacks change permission on Source or view permission on its root.")
+        if not get_setting("collection_enabled"):
+            raise PermissionError(
+                "Collection is turned off. An administrator can turn it on under ACI > Settings "
+                "(Enable Read-Only Controller Collection)."
+            )
+        return source
+
+    def collect(self, source: Source, scope_key: str = "all") -> SyncRun:
+        """Read the controller and store the snapshot."""
+        self.logger.info("Reading %s. Nothing on the controller is changed.", source.name)
+        run = collect_source_snapshot(source, build_source_transport(source), user=self.user, scope_key=scope_key)
+        SyncRun.objects.filter(pk=run.pk).update(job_result=self.job_result)
+        if run.status == SyncRunStatusChoices.FAILED:
+            self.fail("Collection failed (%s): %s", run.error_code, run.summary.get("error", ""))
+        else:
+            self.logger.info(
+                "Read %d objects in %d pages (status: %s).",
+                run.object_count,
+                run.page_count,
+                run.status,
+                extra={"object": run},
+            )
+        return run
+
+    def populate(self, run: SyncRun, *, dry_run: bool, tenants: list[str] | None = None) -> dict[str, Any]:
+        """Create and refresh discovered records, log the detail, and return the totals."""
+        result = populate_from_run(self.user, run, dry_run=dry_run, tenants=tenants, progress=self.logger.info)
+        for outcome in OUTCOMES:
+            counts = getattr(result, outcome)
+            if counts:
+                detail = ", ".join(f"{rtype} {count}" for rtype, count in sorted(counts.items()))
+                self.logger.info("%s: %d (%s)", _OUTCOME_LABELS[outcome], sum(counts.values()), detail)
+        for finding in result.findings:
+            self.logger.warning("%s", finding.message, extra={"grouping": finding.code})
+        if dry_run:
+            self.logger.info("Preview only: nothing was saved. Run again without Dry Run to save.")
+        return {"dry_run": dry_run, **result.totals(), "findings": len(result.findings)}
 
 
 class AciPreviewPlanJob(Job):
@@ -154,37 +219,80 @@ class AciTestSourceJob(Job):
         return result
 
 
-class AciCollectSourceJob(Job):
+class AciCollectSourceJob(_CollectionJob):
     """Singleton read-only collection job for a configured Discovery Source."""
 
     source = ObjectVar(model=Source, description="Configured Discovery Source.")
-    scope_key = StringVar(default="all", description="Logical collection scope key.")
+    scope_key = StringVar(
+        default="all", label="Scope", description="Use 'all' for everything, or 'tenant:<name>' for one tenant."
+    )
 
     class Meta:
         """Meta attributes."""
 
         name = "ACI: Collect Read-Only Controller Snapshot"
-        description = "Stage controller observations and compute drift without altering local ACI intent."
+        description = (
+            "Read a controller and compare it with Nautobot. Existing records change only when the source has "
+            "Populate After Collection turned on."
+        )
         is_singleton = True
         has_sensitive_variables = False
+        soft_time_limit = COLLECTION_SOFT_TIME_LIMIT
+        time_limit = COLLECTION_TIME_LIMIT
 
     def run(self, *args: Any, source: Source | None = None, scope_key: str = "all", **kwargs: Any) -> dict[str, Any]:
-        """Execute bounded read-only collection."""
+        """Collect a snapshot, and populate from it when the source asks for that."""
         del args, kwargs
-        if source is None:
-            raise ValueError("Source is required.")
-        if not can_manage_source(self.user, source):
-            raise PermissionError("User lacks change permission on Source or view permission on its root.")
-        if not get_setting("collection_enabled"):
-            raise PermissionError("Collection is disabled in Constance settings (collection_enabled=False).")
-        run = collect_source_snapshot(source, build_source_transport(source), user=self.user, scope_key=scope_key)
+        source = self.check_access(source)
+        run = self.collect(source, scope_key)
+        output = {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
+        if source.auto_populate and run.is_complete_baseline:
+            output["population"] = self.populate(run, dry_run=False)
+        return output
+
+
+class AciPopulateFabricJob(_CollectionJob):
+    """Read an APIC and create or refresh the matching records in Nautobot."""
+
+    source = ObjectVar(
+        model=Source,
+        query_params={"root_kind": "Fabric"},
+        description="APIC discovery source to read.",
+    )
+    tenants = StringVar(
+        required=False,
+        default="",
+        description="Import only these tenants, separated by commas. Leave empty for all. Tenant 'common' is always included.",
+    )
+    dryrun = DryRunVar(default=True, label="Dry Run", description="Report what would change without saving anything.")
+
+    class Meta:
+        """Meta attributes."""
+
+        name = "ACI: Populate Fabric From Controller"
+        description = (
+            "Read an APIC and create the matching fabric, access, tenant, policy and L3Out records in Nautobot. "
+            "Never writes to the controller, changes local designs or deletes records."
+        )
+        is_singleton = True
+        has_sensitive_variables = False
+        dryrun_default = True
+        soft_time_limit = COLLECTION_SOFT_TIME_LIMIT
+        time_limit = COLLECTION_TIME_LIMIT
+
+    def run(
+        self, *args: Any, source: Source | None = None, tenants: str = "", dryrun: bool = True, **kwargs: Any
+    ) -> dict[str, Any]:
+        """Collect a fresh snapshot and populate from it."""
+        del args, kwargs
+        source = self.check_access(source)
+        run = self.collect(source)
+        output = {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
         if run.status == SyncRunStatusChoices.FAILED:
-            self.fail("Collection run %s failed (%s): %s", run.pk, run.error_code, run.summary.get("error", ""))
-        else:
-            self.logger.info(
-                "Collection run %s completed with status=%s (%d objects).", run.pk, run.status, run.object_count
-            )
-        return {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
+            return output
+        names = [name.strip() for name in (tenants or "").split(",") if name.strip()]
+        output["population"] = self.populate(run, dry_run=dryrun, tenants=names)
+        return output
 
 
 class AciRetentionCleanupJob(Job):
@@ -221,5 +329,6 @@ register_jobs(
     AciExportArtifactJob,
     AciTestSourceJob,
     AciCollectSourceJob,
+    AciPopulateFabricJob,
     AciRetentionCleanupJob,
 )

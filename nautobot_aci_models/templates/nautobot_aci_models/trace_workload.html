@@ -18,7 +18,7 @@
                     <dt class="col-sm-3">Access Path</dt>
                     <dd class="col-sm-9"><code>{{ trace.path }}</code> (VLAN {{ trace.vlan }}, mode: {{ trace.mode }})</dd>
                     <dt class="col-sm-3">Resolving Domain</dt>
-                    <dd class="col-sm-9">{{ trace.domain.name }} ({{ trace.domain.kind }}) / VLAN Pool: {{ trace.domain.vlan_pool|default:"None" }}</dd>
+                    <dd class="col-sm-9">{% if trace.domain %}{{ trace.domain.name }} ({{ trace.domain.kind }}) / VLAN Pool: {{ trace.domain.vlan_pool|default:"None" }}{% else %}No domain on this EPG supplies the VLAN{% endif %}</dd>
                     <dt class="col-sm-3">EPG</dt>
                     <dd class="col-sm-9">{{ trace.epg.tenant }} / {{ trace.epg.application }} / <strong>{{ trace.epg.name }}</strong></dd>
                     <dt class="col-sm-3">Bridge Domain (BD)</dt>

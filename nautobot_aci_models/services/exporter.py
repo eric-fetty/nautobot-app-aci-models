@@ -10,10 +10,10 @@ from django.utils import timezone
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ExportFormatChoices
-from nautobot_aci_models.intent.canonical import canonical_json_bytes, sha256_canonical
+from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.graph import resolve_dependency_closure, sort_records_topologically
-from nautobot_aci_models.intent.registry import INTENT_SCHEMA_URI, RECORD_SCHEMAS
+from nautobot_aci_models.intent.registry import INTENT_SCHEMA_URI, RECORD_SCHEMAS, extract_record_dependencies
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
     Artifact,
@@ -194,6 +194,47 @@ def iter_intent_records_chunked(
             yield batch
 
 
+def _discovered_dependencies(user: Any, root: Fabric, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Load the discovered records that a design refers to, such as the tenant and ports it builds on."""
+    aliases = load_core_aliases(root)
+    known = {canonical_json_bytes(record["key"]) for record in records}
+    found: list[dict[str, Any]] = []
+    pending = records
+    while pending:
+        wanted: dict[str, set[str]] = {}
+        for record in pending:
+            for key in extract_record_dependencies(record):
+                if canonical_json_bytes(key) not in known:
+                    wanted.setdefault(key[0], set()).add(compute_key_digest(key))
+        pending = []
+        for rtype, digests in wanted.items():
+            queryset = INTENT_MODEL_REGISTRY[rtype].objects.filter(
+                key_digest__in=digests, authority=AuthorityChoices.DISCOVERED
+            )
+            for obj in restrict_queryset(queryset, user, "view"):
+                record = serialize_model_instance(obj, core_aliases=aliases)
+                known.add(canonical_json_bytes(record["key"]))
+                pending.append(record)
+        found.extend(pending)
+    return found
+
+
+def _without_discovered(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop records the controller already has, because posting them again could overwrite its settings."""
+    digests: dict[str, dict[str, bytes]] = {}
+    for record in records:
+        digests.setdefault(record["key"][0], {})[compute_key_digest(record["key"])] = canonical_json_bytes(
+            record["key"]
+        )
+    discovered: set[bytes] = set()
+    for rtype, by_digest in digests.items():
+        rows = INTENT_MODEL_REGISTRY[rtype].objects.filter(
+            key_digest__in=list(by_digest), authority=AuthorityChoices.DISCOVERED
+        )
+        discovered.update(by_digest[digest] for digest in rows.values_list("key_digest", flat=True))
+    return [record for record in records if canonical_json_bytes(record["key"]) not in discovered]
+
+
 def export_intent_document(
     user: Any,
     root: Fabric | Orchestrator,
@@ -203,7 +244,8 @@ def export_intent_document(
 ) -> tuple[dict[str, Any] | None, list[FindingItem]]:
     """Export a deterministic, topologically ordered ``nautobot-aci/intent/v1`` document.
 
-    Enforces complete visibility of every dependency in the closure.
+    Enforces complete visibility of every dependency in the closure. Discovered records are left out, except
+    those a design refers to.
 
     Args:
         user: Requesting user.
@@ -227,6 +269,8 @@ def export_intent_document(
     all_records: list[dict[str, Any]] = []
     for chunk in iter_intent_records_chunked(user, root, include_discovered=include_discovered):
         all_records.extend(chunk)
+    if not include_discovered and isinstance(root, Fabric):
+        all_records.extend(_discovered_dependencies(user, root, all_records))
 
     external_keys: set[bytes] = set()
     if isinstance(root, Orchestrator):
@@ -313,7 +357,7 @@ def create_export_artifact(
         adapter = get_adapter(profile)
         render_res = adapter.render(
             root.get_intent_key(),
-            doc["records"],
+            _without_discovered(doc["records"]),
             orchestrated_keys=orchestrated_keys,
         )
         findings.extend(render_res.findings)

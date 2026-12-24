@@ -694,7 +694,7 @@ def build_source_transport(source: Any) -> BoundedHttpsTransport:
         Transport for APIC, NDO or Unified Nexus Dashboard.
     """
     integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
-    if source.adapter_profile in (AdapterProfileChoices.APIC_6_1, AdapterProfileChoices.APIC_6_2):
+    if source.adapter_profile in AdapterProfileChoices.APIC_PROFILES:
         return ApicHttpsTransport(integrations, expected_identity=source.expected_remote_identity)
     return NexusDashboardHttpsTransport(
         integrations,

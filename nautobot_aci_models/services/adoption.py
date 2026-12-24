@@ -5,8 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from nautobot_aci_models.adapters import get_adapter
-from nautobot_aci_models.choices import AuthorityChoices
+from nautobot_aci_models.choices import AuthorityChoices, DriftStatusChoices
 from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.graph import sort_records_topologically
@@ -20,6 +19,7 @@ from nautobot_aci_models.services.planner import (
     store_review_plan,
     visible_dependency_keys,
 )
+from nautobot_aci_models.services.reconciliation import build_snapshot_records
 
 
 def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
@@ -33,28 +33,29 @@ def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
     Returns:
         Candidates with ``key``, ``fields``, ``refs``, ``external_key``, ``vendor_class`` and ``drift_status``.
     """
-    adapter = get_adapter(run.source.adapter_profile)
-    root_key = run.source.get_root_object().get_intent_key()
-    candidates: dict[bytes, dict[str, Any]] = {}
-    observations = run.observations.filter(is_unknown_class=False, resolved_intent_key__isnull=False)
-    for obs in sorted(observations, key=lambda o: (len(o.external_key), o.vendor_class, o.external_key)):
-        projection = adapter.project(root_key, obs.vendor_class, obs.external_key, obs.normalized_fields)
-        if projection is None:
-            continue
-        # The object itself has the shortest DN, so it is seen first and supplies the external key.
-        candidate = candidates.setdefault(
-            canonical_json_bytes(projection.key),
-            {
-                "key": projection.key,
-                "fields": {},
-                "refs": {},
-                "external_key": obs.external_key,
-                "vendor_class": obs.vendor_class,
-                "drift_status": obs.drift_status,
-            },
+    observations = list(
+        run.observations.filter(is_unknown_class=False).values_list(
+            "vendor_class", "external_key", "normalized_fields", "drift_status"
         )
-        candidate["fields"].update(projection.fields)
-        candidate["refs"].update(projection.refs)
+    )
+    record_set = build_snapshot_records(run.source, [row[:3] for row in observations])
+    drift = {
+        record_set.contributions[(vendor_class, external_key)]: drift_status
+        for vendor_class, external_key, _attrs, drift_status in observations
+        if (vendor_class, external_key) in record_set.contributions
+    }
+    candidates = {
+        record_id: {
+            "key": record.key,
+            "fields": record.fields,
+            "refs": record.refs,
+            "external_key": record.external_key,
+            "vendor_class": record.vendor_class,
+            # Paths and placeholder switches are only mentioned by other objects, so no observation classifies them.
+            "drift_status": drift.get(record_id, DriftStatusChoices.UNVERIFIED),
+        }
+        for record_id, record in record_set.records.items()
+    }
     return candidates
 
 

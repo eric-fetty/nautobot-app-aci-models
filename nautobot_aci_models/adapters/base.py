@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -113,12 +114,30 @@ class DecodedObservation:
 
 
 @dataclass(frozen=True)
-class IntentProjection:
-    """Intent fields and references that one vendor observation can prove."""
+class IntentRecord:
+    """Intent fields and references proven by one or more controller objects."""
 
     key: list[Any]
     fields: dict[str, Any]
     refs: dict[str, Any]
+    external_key: str
+    vendor_class: str
+    # True when the controller only mentions the object, so the values here are stand-ins.
+    is_placeholder: bool = False
+
+
+@dataclass(frozen=True)
+class RecordSet:
+    """Every intent record described by one controller snapshot."""
+
+    # Canonical key bytes -> record.
+    records: dict[bytes, IntentRecord] = field(default_factory=dict)
+    # (vendor class, external key) -> canonical key bytes of the record that object describes.
+    contributions: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    # Canonical key bytes -> why a record cannot be created from what the controller reported.
+    incomplete: dict[bytes, str] = field(default_factory=dict)
+    # Controller configuration problems that affect what can be imported.
+    findings: list[FindingItem] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -172,20 +191,30 @@ class BaseVendorAdapter:
     default_datasets: tuple[str, ...] = ()
     # Datasets that can be limited to one tenant with scope ``tenant:<name>``.
     tenant_scoped_datasets: frozenset[str] = frozenset()
-    # Intent record type -> datasets that would return it on a complete read.
+    # Intent record type -> datasets that must all be read before its absence means anything.
     record_type_datasets: dict[str, frozenset[str]] = {}
     # (record type, field) -> value the controller reports when the field is not configured.
     vendor_defaults: dict[tuple[str, str], Any] = {}
 
-    def project(
+    def build_records(
         self,
         root_key: list[Any],
-        vendor_class: str,
-        external_key: str,
-        attributes: dict[str, Any],
-    ) -> IntentProjection | None:
-        """Translate one normalized observation into comparable intent, or ``None`` when no mapping exists."""
-        del root_key, vendor_class, external_key, attributes
+        observations: Iterable[tuple[str, str, dict[str, Any]]],
+        *,
+        known_vpc_pairs: dict[tuple[int, int], int] | None = None,
+    ) -> RecordSet:
+        """Translate a whole snapshot into comparable intent records.
+
+        Args:
+            root_key: Document root key.
+            observations: ``(vendor class, external key, attributes)`` for every collected object.
+            known_vpc_pairs: Leaf pairs with a protection group in Nautobot, mapped to its group ID.
+
+        Returns:
+            Records, contributions and findings; empty when the adapter has no mapping.
+        """
+        del root_key, observations, known_vpc_pairs
+        return RecordSet()
 
     def decode(
         self,

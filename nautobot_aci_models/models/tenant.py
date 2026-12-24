@@ -10,6 +10,7 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from nautobot_aci_models.choices import (
+    AuthorityChoices,
     BindingModeChoices,
     DomainKindChoices,
     EnforcementChoices,
@@ -627,8 +628,11 @@ class StaticBinding(AciFabricScopedModel):
     domain = models.ForeignKey(
         to="nautobot_aci_models.Domain",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="static_bindings",
         verbose_name="Resolving Domain",
+        help_text="Required for designs. Discovered bindings can lack one, because APIC accepts an EPG without a domain.",
     )
     encap_vid = models.PositiveSmallIntegerField(
         validators=[MinValueValidator(1), MaxValueValidator(4094)],
@@ -690,6 +694,8 @@ class StaticBinding(AciFabricScopedModel):
         self.sync_derived_scope()
         ensure_same_fabric(self.fabric_id, self.path, "path")
         ensure_same_fabric(self.fabric_id, self.domain, "domain")
+        if self.domain_id is None and self.authority != AuthorityChoices.DISCOVERED:
+            raise ValidationError({"domain": "A static binding requires the Domain that supplies its VLAN."})
 
         if self.vlan is not None:
             if self.vlan.vid != self.encap_vid:

@@ -12,7 +12,8 @@ from nautobot_aci_models.adapters.base import (
     REDACTED_PLACEHOLDER,
     BaseVendorAdapter,
     DecodedObservation,
-    IntentProjection,
+    IntentRecord,
+    RecordSet,
     RenderResult,
     VendorOperation,
     redact_structure,
@@ -27,15 +28,13 @@ def get_adapter(profile_id: str) -> BaseVendorAdapter:
     """Return an instantiated pure-Python adapter for ``profile_id``.
 
     Args:
-        profile_id: Registered profile identifier (e.g. ``apic-6.1``, ``apic-6.2``, ``ndo-4.4``, ``nd-4.2.1``).
+        profile_id: Registered profile identifier (e.g. ``apic-6.0``, ``apic-6.2``, ``ndo-4.4``, ``nd-4.2.1``).
 
     Returns:
         Instantiated ``BaseVendorAdapter`` subclass.
     """
-    if profile_id == AdapterProfileChoices.APIC_6_1:
-        return ApicAdapter(profile_id=AdapterProfileChoices.APIC_6_1)
-    if profile_id == AdapterProfileChoices.APIC_6_2:
-        return ApicAdapter(profile_id=AdapterProfileChoices.APIC_6_2)
+    if profile_id in AdapterProfileChoices.APIC_PROFILES:
+        return ApicAdapter(profile_id=profile_id)
     if profile_id == AdapterProfileChoices.NDO_4_4:
         return NdoAdapter()
     if profile_id == AdapterProfileChoices.ND_4_2:
@@ -50,12 +49,13 @@ __all__ = (
     "BaseVendorAdapter",
     "DecodedObservation",
     "ND_4_2_OPENAPI_OPERATIONS",
-    "IntentProjection",
+    "IntentRecord",
     "NDO_OPENAPI_OPERATIONS",
     "NdAdapter",
     "NdoAdapter",
     "OPT_IN_APIC_CLASSES",
     "REDACTED_PLACEHOLDER",
+    "RecordSet",
     "RenderResult",
     "VendorOperation",
     "get_adapter",

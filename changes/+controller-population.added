@@ -1,0 +1,5 @@
+Added the "ACI: Populate Fabric From Controller" job, which reads an APIC and creates or refreshes fabric, access, tenant, policy, and L3Out records. It has a dry-run preview and an optional tenant filter.
+Added a "Populate After Collection" option to discovery sources, so schedules can keep discovered records up to date.
+Added setup steps and action buttons to the Discovery Source page, and comparison, population, and finding details to the Collection Sync Run page.
+Added findings that explain what could not be imported from a controller.
+Added an APIC 6.0(x) adapter profile.

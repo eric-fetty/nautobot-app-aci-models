@@ -197,12 +197,6 @@ APIC_FLAG_MAPS: dict[str, dict[str, dict[str, str]]] = {
     "vzRsSubjFiltAtt": {"directives": {"log": "log"}},
 }
 
-# Relation classes that set a reference on the parent record: class -> (record type, reference name).
-APIC_RELATION_REFS: dict[str, tuple[str, str]] = {
-    "fvRsCtx": ("BridgeDomain", "context"),
-    "fvRsBd": ("EndpointGroup", "bridge_domain"),
-}
-
 # Values APIC reports when nothing is configured, equivalent to a blank intent field.
 APIC_DEFAULTS: dict[tuple[str, str], Any] = {("BridgeDomain", "mac"): "00:22:bd:f8:19:ff"}
 

@@ -44,6 +44,7 @@ from nautobot_aci_models.services.reconciliation import adopt_or_track_object
 PLAN_COMMIT_TTL_MINUTES = 30
 PLAN_RETENTION_HOURS = 24
 _QUERY_CHUNK = 1000
+_LOOK_UP = object()
 
 
 class PlanConflictError(Exception):
@@ -583,7 +584,7 @@ def _blank_value(model_cls: type, field_name: str) -> Any:
     return "" if model_field.default is NOT_PROVIDED else model_field.get_default()
 
 
-def _apply_record_operation(
+def apply_record_operation(
     op: dict[str, Any],
     resolved_cache: dict[bytes, Any],
     default_status: Status | None,
@@ -591,8 +592,22 @@ def _apply_record_operation(
     user: Any,
     resolver: CoreAliasResolver,
     authority: str = AuthorityChoices.LOCAL,
+    existing: Any = _LOOK_UP,
 ) -> Any:
-    """Create or update one record, enforcing the user's object permissions before and after saving."""
+    """Create or update one record, enforcing the user's object permissions before and after saving.
+
+    Args:
+        op: Operation with ``op``, ``before``, ``after`` and optional ``core_targets``.
+        resolved_cache: Saved records by canonical key bytes; the saved record is added.
+        default_status: Status for a new root without one.
+        user: User whose permissions apply.
+        resolver: Resolver for links to Nautobot core objects.
+        authority: Authority given to a new record.
+        existing: Current record, or ``None`` when the caller already knows there is none.
+
+    Returns:
+        Saved model instance.
+    """
     rec = op["after"]
     key = rec["key"]
     rtype = key[0]
@@ -608,7 +623,8 @@ def _apply_record_operation(
             resolved_cache[kb] = obj
         return resolved_cache[kb]
 
-    existing = _lookup_existing_by_key(key)
+    if existing is _LOOK_UP:
+        existing = _lookup_existing_by_key(key)
     action = "add" if existing is None else "change"
     if existing is not None and not user_can_access_object(user, existing, "change"):
         raise PlanPermissionError(f"User no longer holds 'change' permission for {rtype} {key}.")
@@ -1037,7 +1053,7 @@ def commit_plan(
                 if op["op"] == "noop":
                     applied_counts["noop"] += 1
                     continue
-                created_or_updated = _apply_record_operation(
+                created_or_updated = apply_record_operation(
                     op,
                     resolved_cache,
                     default_status,
