@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from nautobot_aci_models.choices import AllocationModeChoices, DomainKindChoices, PathKindChoices
+from nautobot_aci_models.choices import AllocationModeChoices, DomainKindChoices
 from nautobot_aci_models.intent.canonical import CanonicalCodecError, canonical_json_bytes, normalize_ip_interface
 from nautobot_aci_models.intent.describe import describe_port
 from nautobot_aci_models.intent.recipes import compile_network_segment
@@ -134,7 +134,7 @@ class BulkPlanner:
         for binding in existing:
             self.bindings.setdefault((binding.path_id, binding.encap_vid), []).append(binding)
             self.epg_vlans.setdefault(binding.epg_id, Counter())[binding.encap_vid] += 1
-            for leaf in _leaves(binding.path):
+            for leaf in binding.path.leaf_ids:
                 self.leaf_vlans.setdefault((leaf, binding.encap_vid), set()).add(binding.epg_id)
         self.epg_domains: dict[Any, list[Domain]] = {}
         domains = Domain.objects.filter(fabric=fabric, kind=DomainKindChoices.PHYSICAL)
@@ -261,7 +261,7 @@ class BulkPlanner:
             row.warnings.append("This port already has this network. Nothing changes.")
         elif on_port:
             row.errors.append(f"VLAN {row.vlan} on this port already belongs to EPG {on_port[0].epg.name}.")
-        elif any(self.leaf_vlans.get((leaf, row.vlan), set()) - {epg_id} for leaf in _leaves(row.path)):
+        elif any(self.leaf_vlans.get((leaf, row.vlan), set()) - {epg_id} for leaf in row.path.leaf_ids):
             row.warnings.append(f"Another EPG on the same leaf already uses VLAN {row.vlan}.")
 
     def _check_together(self, rows: list[Row]) -> None:
@@ -395,13 +395,6 @@ def _network_id(row: Row) -> str:
 def _network_name(values: dict[str, str]) -> str:
     """Return the full name of a network that doesn't exist yet."""
     return "/".join(values.get(name, "").lower() for name in ("tenant", "application", "network"))
-
-
-def _leaves(path: AccessPath) -> list[Any]:
-    """Return the primary keys of the leaves behind a port."""
-    if path.kind == PathKindChoices.VPC and path.protection_group_id:
-        return [path.protection_group.node_a_id, path.protection_group.node_b_id]
-    return [path.node_id] if path.node_id else []
 
 
 def _allows(domain: Domain, vlan: int) -> bool:

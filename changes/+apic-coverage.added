@@ -1,0 +1,5 @@
+Added discovery of route maps, management addresses, fabric policies, TEP pools, AAEP bindings, direct port settings, DHCP relay policies, route targets, inherited and intra-EPG contracts, and spine and breakout policy groups.
+Added discovery of the fabric's release, ID, infrastructure VLAN, and AS number.
+Added fields for APIC settings that Nautobot could not show, such as aliases, host routes, external EPG QoS classes, BGP options, and storm control rates.
+Added the VNID and policy tag of discovered VRFs, bridge domains, and EPGs, and the model and release of discovered switches and APICs.
+Added an option to link discovered records to Nautobot devices, interfaces, addresses, VLANs, and cables, and to create or complete those objects.

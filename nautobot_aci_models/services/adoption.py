@@ -38,7 +38,7 @@ def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
             "vendor_class", "external_key", "normalized_fields", "drift_status"
         )
     )
-    record_set = build_snapshot_records(run.source, [row[:3] for row in observations])
+    record_set = build_snapshot_records(run.source, [row[:3] for row in observations], run.collected_classes)
     drift = {
         record_set.contributions[(vendor_class, external_key)]: drift_status
         for vendor_class, external_key, _attrs, drift_status in observations
@@ -55,6 +55,8 @@ def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
             "drift_status": drift.get(record_id, DriftStatusChoices.UNVERIFIED),
         }
         for record_id, record in record_set.records.items()
+        # The fabric belongs to people. Discovery only completes it.
+        if not record.fill_blank
     }
     return candidates
 

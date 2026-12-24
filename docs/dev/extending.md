@@ -53,12 +53,14 @@ Do not rename existing codes, because people's scripts depend on them.
 
 ## Import more from APIC
 
-1. Add the class to a dataset in `APIC_DATASET_CLASSES` in `adapters/apic.py`. An APIC that does not know a class rejects the request and fails the run, so check that every supported release has it.
-2. In `adapters/apic_records.py`, teach `resolve_key()` which record the object describes. Named tenant objects need only a line in `_CHILD_RULES`.
-3. Add the fields and references in the matching `read_` method. Use `add()` for an object that describes a record, and `mention()` for one that only refers to it.
-4. If the record type is new, add it to `_RECORD_TYPE_DATASETS`. List every dataset that must be read before a missing record can be called missing.
-5. Add made-up objects to `tests/test_population.py`. Never paste output from a real fabric.
-6. Update [What is imported](../user/discovery.md#what-is-imported).
+1. Add the class to a dataset in `APIC_DATASET_CLASSES` in `adapters/apic.py`. A class that is not in `_REQUIRED_APIC_CLASSES` is optional: if a release does not have it, the run continues and reports it.
+2. Teach the app which record the object describes. Named tenant objects need only a line in `_CHILD_RULES` in `adapters/apic_records.py`. For the rest, see `resolve_key()` there.
+3. Read the fields. Simple attributes go in `APIC_ATTRIBUTE_MAPS`, with `read_only` unless the app can also deploy them. Anything else goes in a reader: `apic_records.py`, `apic_infrastructure.py`, or `apic_routing.py`. Use `add()` for an object that describes a record, and `mention()` for one that only refers to it.
+4. If a value comes from another object, set it to `None` when that object is gone, but only if `was_read()` says that its class was read.
+5. If the APIC reports a default for a setting that nobody changed, add it to `APIC_EQUIVALENTS`. Otherwise designs that leave it blank show up as different.
+6. If the record type is new, add it to `_RECORD_TYPE_DATASETS`, and to `_RECORD_TYPE_CLASSES` if its classes are optional. This decides when a missing record can be called missing.
+7. Use the setting in `tests/full_apic.py`, with made-up values. Never paste output from a real fabric. `test_apic_coverage.py` fails until every field is imported or explained in `adapters/apic_coverage.py`.
+8. Update [What is imported](../user/discovery.md#what-is-imported).
 
 ## Deploy more to APIC
 

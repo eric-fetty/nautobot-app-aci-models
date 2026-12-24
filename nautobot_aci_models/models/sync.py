@@ -13,6 +13,7 @@ from nautobot.apps.models import PrimaryModel
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import (
     AdapterProfileChoices,
+    CoreInventoryModeChoices,
     DriftStatusChoices,
     FindingSeverityChoices,
     RootKindChoices,
@@ -160,6 +161,66 @@ class Source(PrimaryModel):
         verbose_name="Populate After Collection",
         help_text="Create and refresh discovered records after every complete collection. APIC sources only.",
     )
+    core_inventory = models.CharField(
+        max_length=16,
+        choices=CoreInventoryModeChoices,
+        default=CoreInventoryModeChoices.OFF,
+        verbose_name="Nautobot Inventory",
+        help_text=(
+            "What population may do with Nautobot's own devices, interfaces, addresses, VRFs and VLANs. Existing "
+            "values are never overwritten, and nothing is deleted. APIC sources only."
+        ),
+    )
+    core_namespace = models.ForeignKey(
+        to="ipam.Namespace",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_sources",
+        verbose_name="IPAM Namespace",
+        help_text="Where addresses belong when their VRF has no IPAM VRF. Without one, such addresses are skipped.",
+    )
+    leaf_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_leaf_sources",
+        verbose_name="Leaf Device Role",
+        help_text="Role for leaf switches that population creates. Without one, leaves are only linked.",
+    )
+    spine_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_spine_sources",
+        verbose_name="Spine Device Role",
+        help_text="Role for spine switches that population creates. Without one, spines are only linked.",
+    )
+    controller_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_controller_sources",
+        verbose_name="APIC Device Role",
+        help_text="Role for APICs that population creates. Without one, APICs are only linked.",
+    )
+    device_location = models.ForeignKey(
+        to="dcim.Location",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_sources",
+        verbose_name="Device Location",
+        help_text="Where population puts devices that it creates. A pod with exactly one location uses that instead.",
+    )
+    core_components = models.BooleanField(
+        default=False,
+        verbose_name="Include Hardware Components",
+        help_text="Also record line cards, supervisors, power supplies, fans and optics as inventory items.",
+    )
     last_success_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Successful Collection (UTC)")
     last_tested_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Connection Test (UTC)")
     last_verified_version = models.CharField(
@@ -195,6 +256,11 @@ class Source(PrimaryModel):
             raise ValidationError({"deploy_integration": "Changes can be deployed to APIC sources only."})
         if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"auto_populate": "Population is available for APIC sources only."})
+        if (
+            self.core_inventory != CoreInventoryModeChoices.OFF
+            and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES
+        ):
+            raise ValidationError({"core_inventory": "Nautobot inventory can be filled from APIC sources only."})
         # An unknown profile is reported against its own field by clean_fields().
         known_profile = self.adapter_profile in AdapterProfileChoices.values()
         supported = get_adapter(self.adapter_profile).datasets if known_profile else ()
@@ -265,6 +331,12 @@ class SyncRun(PrimaryModel):
     request_id = models.UUIDField(null=True, blank=True, db_index=True, verbose_name="Client Request ID")
     scope_key = models.CharField(max_length=255, default="all", db_index=True, verbose_name="Collection Scope")
     datasets = models.JSONField(default=list, blank=True, verbose_name="Requested Datasets")
+    collected_classes = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Classes Read",
+        help_text="Object classes that the controller supports and this run read completely.",
+    )
     status = models.CharField(
         max_length=16,
         choices=SyncRunStatusChoices,

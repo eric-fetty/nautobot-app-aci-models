@@ -41,6 +41,7 @@ Give the app its own controller accounts, and do not share them with other tools
 | Configuration read from the controller | Collection run and its observations | 30 days by default. After 48 hours, one snapshot per day. The newest complete run is always kept |
 | What changed, when, and the APIC account that did it | Fabric events | One year |
 | Records created by population | The normal ACI models, with authority **Discovered** | Until someone adopts and deletes them |
+| Devices, interfaces, addresses, VLANs, and cables | Nautobot's own inventory, only if you [turn it on](discovery.md#fill-in-nautobots-own-inventory) | Until someone deletes them. The app never does |
 | Which source manages a record | Discovery field ownerships, and Nautobot object metadata named `Discovered By`, `Managed By Discovery`, and `Last Discovered` | As long as the source manages the record |
 
 Observations and events contain names, addresses, and descriptions from your fabric, and the names of APIC accounts. Limit who can view them as you would the APIC itself.

@@ -1217,3 +1217,17 @@ class RootKindChoices(ChoiceSet):
         (FABRIC, "Fabric"),
         (ORCHESTRATOR, "Orchestrator"),
     )
+
+
+class CoreInventoryModeChoices(ChoiceSet):
+    """What discovery may do with Nautobot's own devices, interfaces and addresses."""
+
+    OFF = "off"
+    LINK = "link"
+    FILL = "fill"
+
+    CHOICES = (
+        (OFF, "Off"),
+        (LINK, "Link existing objects"),
+        (FILL, "Link, create and fill in blanks"),
+    )

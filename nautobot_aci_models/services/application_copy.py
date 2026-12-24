@@ -78,7 +78,7 @@ def plan_copy(user: Any, source: ApplicationProfile, target: Fabric) -> CopyPlan
         BridgeDomain.objects.filter(epgs__application=source).distinct().select_related("tenant", "context__tenant")
     ):
         _add(bridge_domain)
-        if bridge_domain.context.tenant.name not in SYSTEM_TENANTS:
+        if bridge_domain.context and bridge_domain.context.tenant.name not in SYSTEM_TENANTS:
             contexts[bridge_domain.context_id] = bridge_domain.context
     for context in contexts.values():
         record = serialize(context)

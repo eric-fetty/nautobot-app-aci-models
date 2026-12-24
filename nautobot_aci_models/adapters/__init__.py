@@ -6,6 +6,7 @@ from nautobot_aci_models.adapters.apic import (
     ALL_KNOWN_APIC_CLASSES,
     APIC_DATASET_CLASSES,
     OPT_IN_APIC_CLASSES,
+    OPTIONAL_APIC_CLASSES,
     ApicAdapter,
 )
 from nautobot_aci_models.adapters.base import (
@@ -51,6 +52,7 @@ __all__ = (
     "NDO_OPENAPI_OPERATIONS",
     "NdAdapter",
     "NdoAdapter",
+    "OPTIONAL_APIC_CLASSES",
     "OPT_IN_APIC_CLASSES",
     "REDACTED_PLACEHOLDER",
     "RecordSet",

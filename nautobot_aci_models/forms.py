@@ -17,6 +17,9 @@ from nautobot.apps.forms import (
     StatusModelBulkEditFormMixin,
     TagsBulkEditFormMixin,
 )
+from nautobot.dcim.models import Location
+from nautobot.extras.models import Role
+from nautobot.ipam.models import Namespace
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, BindingModeChoices, DomainKindChoices, ImmediacyChoices
@@ -41,6 +44,7 @@ from nautobot_aci_models.permissions import restrict_queryset
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 
 _NON_EDITABLE_FIELDS = {"canonical_key", "key_digest"}
+_DEVICE_ROLES = {"content_types": "dcim.device"}
 
 
 def _dataset_choices() -> list[tuple[str, list[tuple[str, str]]]]:
@@ -55,6 +59,12 @@ def _dataset_choices() -> list[tuple[str, list[tuple[str, str]]]]:
     ]
 
 
+def _source_text(name: str) -> dict[str, Any]:
+    """Return the label and help text that the model gives a discovery source field."""
+    model_field = Source._meta.get_field(name)
+    return {"label": model_field.verbose_name, "help_text": model_field.help_text}
+
+
 class _SourceFormMixin(forms.Form):
     """Replace the raw JSON dataset field with a list to choose from."""
 
@@ -64,6 +74,24 @@ class _SourceFormMixin(forms.Form):
         label="Datasets",
         widget=StaticSelect2Multiple(),
         help_text="Leave empty to read all configuration, which population needs. Faults and health are never read by default.",
+    )
+    core_namespace = DynamicModelChoiceField(
+        queryset=Namespace.objects.all(), required=False, **_source_text("core_namespace")
+    )
+    device_location = DynamicModelChoiceField(
+        queryset=Location.objects.all(),
+        required=False,
+        query_params={"content_type": "dcim.device"},
+        **_source_text("device_location"),
+    )
+    leaf_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("leaf_role")
+    )
+    spine_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("spine_role")
+    )
+    controller_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("controller_role")
     )
 
 

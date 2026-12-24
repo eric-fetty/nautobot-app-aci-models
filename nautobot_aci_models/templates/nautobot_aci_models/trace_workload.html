@@ -24,7 +24,7 @@
                     <dt class="col-sm-3">Bridge Domain (BD)</dt>
                     <dd class="col-sm-9">{{ trace.bridge_domain.name }} (Unicast Routing: {{ trace.bridge_domain.unicast_routing }})</dd>
                     <dt class="col-sm-3">VRF (Context)</dt>
-                    <dd class="col-sm-9">{{ trace.context.name }} (Enforcement: {{ trace.context.enforcement }})</dd>
+                    <dd class="col-sm-9">{% if trace.context.name %}{{ trace.context.name }} (Enforcement: {{ trace.context.enforcement }}){% else %}None. Its VRF does not exist on the controller.{% endif %}</dd>
                     <dt class="col-sm-3">Gateway Subnets</dt>
                     <dd class="col-sm-9">
                         {% for sub in trace.subnets %}

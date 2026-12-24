@@ -225,6 +225,7 @@ class _RunPopulationPanel(Panel):
             "rows": population_rows(run, context["request"].user),
             "totals": population["totals"],
             "tenants": population.get("tenants"),
+            "inventory": population.get("inventory"),
         }
 
 
@@ -286,11 +287,26 @@ def _source_content() -> ObjectDetailContent:
                     "active",
                     "schedule_preset",
                     "auto_populate",
+                    "core_inventory",
+                    "core_namespace",
+                    "device_location",
+                    "leaf_role",
+                    "spine_role",
+                    "controller_role",
+                    "core_components",
                     "last_tested_at",
                     "last_verified_version",
                     "last_success_at",
                 ),
-                hide_if_unset=("fabric", "orchestrator"),
+                hide_if_unset=(
+                    "fabric",
+                    "orchestrator",
+                    "core_namespace",
+                    "device_location",
+                    "leaf_role",
+                    "spine_role",
+                    "controller_role",
+                ),
                 value_transforms={"enabled_datasets": [_format_datasets]},
             ),
             _SourceStatusPanel(

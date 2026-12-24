@@ -7,7 +7,7 @@ from typing import Any
 from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Q
 
-from nautobot_aci_models.choices import AllocationModeChoices, PathKindChoices
+from nautobot_aci_models.choices import AllocationModeChoices
 from nautobot_aci_models.intent.canonical import compute_key_digest
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.paths import describe_access_path
@@ -92,13 +92,6 @@ def build_recipe_args(cleaned: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
-def _leaf_ids(path: AccessPath) -> list[Any]:
-    """Return the primary keys of the leaf nodes behind an access path."""
-    if path.kind == PathKindChoices.VPC and path.protection_group_id:
-        return [path.protection_group.node_a_id, path.protection_group.node_b_id]
-    return [path.node_id] if path.node_id else []
-
-
 def _check_vlan_pool(domain: Domain, vid: int) -> FindingItem | None:
     """Warn when ``vid`` is not in a static block of the domain's VLAN pool."""
     pool = domain.vlan_pool
@@ -141,12 +134,13 @@ def _check_port(path: AccessPath, domain: Domain) -> list[FindingItem]:
 
 def _check_vlan_reuse(user: Any, cleaned: dict[str, Any], epg_name: str) -> FindingItem | None:
     """Warn when another EPG already uses the VLAN on one of the chosen leaves."""
-    leaf_ids = {leaf_id for path in cleaned["paths"] for leaf_id in _leaf_ids(path)}
+    leaf_ids = {leaf_id for path in cleaned["paths"] for leaf_id in path.leaf_ids}
     vid = cleaned["vid"]
     conflicts = (
         StaticBinding.objects.filter(fabric=cleaned["fabric"], encap_vid=vid)
         .filter(
             Q(path__node_id__in=leaf_ids)
+            | Q(path__peer_node_id__in=leaf_ids)
             | Q(path__protection_group__node_a_id__in=leaf_ids)
             | Q(path__protection_group__node_b_id__in=leaf_ids)
         )
