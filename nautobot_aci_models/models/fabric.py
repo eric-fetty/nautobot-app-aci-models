@@ -22,7 +22,12 @@ from nautobot_aci_models.choices import (
     ProtectionModeChoices,
 )
 from nautobot_aci_models.intent.canonical import CanonicalCodecError
-from nautobot_aci_models.intent.paths import ParsedAccessPath, build_access_path_dn, parse_access_path_dn
+from nautobot_aci_models.intent.paths import (
+    ParsedAccessPath,
+    build_access_path_dn,
+    describe_access_path,
+    parse_access_path_dn,
+)
 from nautobot_aci_models.models.base import (
     AciFabricScopedModel,
     AciRootModel,
@@ -737,6 +742,11 @@ class AccessPath(AciFabricScopedModel):
     def __str__(self) -> str:
         """Return display representation."""
         return f"{self.fabric.key}: {self.path_key}"
+
+    @property
+    def port_label(self) -> str:
+        """Return a readable port name such as ``Leaf 101 · eth1/7 (Pod 1)``."""
+        return describe_access_path(self.path_key)
 
     def sync_derived_scope(self) -> None:
         """Derive fabric and canonical APIC path_key from structured path fields."""

@@ -1,0 +1,18 @@
+{% load static %}
+<section class="card" aria-labelledby="aci-start-title">
+    <div class="card-body">
+        <h2 class="fs-3" id="aci-start-title">First, describe your fabric</h2>
+        <p>The wizard adds networks to switches and ports that Nautobot already knows about. It found no fabric you can view, so set these up first:</p>
+        <ol class="mb-16">
+            <li><strong>A fabric</strong>, with at least one pod and one leaf switch.</li>
+            <li><strong>A physical domain</strong> with a VLAN pool, which says which VLANs are allowed.</li>
+            <li><strong>Access paths</strong>, the ports your servers plug in to.</li>
+        </ol>
+        <div class="d-flex flex-wrap gap-8">
+            {% if can_create_fabric %}
+                <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary">Create a fabric</a>
+            {% endif %}
+            <a href="{% static 'nautobot_aci_models/docs/user/app_getting_started.html' %}" class="btn btn-secondary">Follow the tutorial</a>
+        </div>
+    </div>
+</section>

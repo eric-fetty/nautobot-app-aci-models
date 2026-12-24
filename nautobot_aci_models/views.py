@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -11,6 +13,7 @@ from django.core.exceptions import BadRequest, PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views import View
 from nautobot.apps.views import (
     NautobotUIViewSet,
@@ -29,6 +32,8 @@ from nautobot_aci_models.app_settings import (
     get_setting,
     set_setting,
 )
+from nautobot_aci_models.choices import PlanStatusChoices
+from nautobot_aci_models.detail_content import build_detail_content
 from nautobot_aci_models.filters import FILTERSETS_BY_MODEL
 from nautobot_aci_models.forms import (
     BULK_FORMS_BY_MODEL,
@@ -60,6 +65,14 @@ from nautobot_aci_models.services.reconciliation import purge_expired_data
 from nautobot_aci_models.services.schedules import sync_source_schedule
 from nautobot_aci_models.services.trace import trace_contract, trace_workload_path
 from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
+from nautobot_aci_models.services.wizard import (
+    build_recipe_args,
+    check_segment_design,
+    describe_operations,
+    saved_design_links,
+    user_can_save_design,
+    visible_findings,
+)
 from nautobot_aci_models.tables import TABLES_BY_MODEL
 
 
@@ -139,6 +152,7 @@ def _build_ui_viewset_for_spec(spec: ModelRouteSpec) -> type[NautobotUIViewSet]:
         "serializer_class": SERIALIZERS_BY_MODEL[model_cls],
         "table_class": TABLES_BY_MODEL[model_cls],
         "lookup_field": "pk",
+        "object_detail_content": build_detail_content(model_cls),
     }
     return type(f"{model_cls.__name__}UIViewSet", (_ui_base_class(spec),), attrs)
 
@@ -251,59 +265,103 @@ class SettingsView(LoginRequiredMixin, View):
 
 
 class FirstRunWizardView(LoginRequiredMixin, View):
-    """Offline design wizard compiling ``network_segment`` recipe with preview & digest-gated commit."""
+    """Guided and expert Design Wizard: describe a network, review the plan, then save it."""
 
     template_name = "nautobot_aci_models/wizard.html"
+    review_step = 4
+
+    def _render(self, request: HttpRequest, form: NetworkSegmentWizardForm, **extra: Any) -> HttpResponse:
+        """Render the wizard with the context shared by every state."""
+        fabrics = form.fields["fabric"].queryset
+        context = {
+            "form": form,
+            "step": 1,
+            "has_fabric": fabrics.exists(),
+            "can_create_fabric": has_model_perm(request.user, Fabric, "add"),
+            "can_save": user_can_save_design(request.user),
+            **extra,
+        }
+        return render(request, self.template_name, context)
+
+    def _saved_plan(self, request: HttpRequest) -> ReviewPlan | None:
+        """Return the plan this user just saved, if the URL names one."""
+        try:
+            plan_id = uuid.UUID(request.GET.get("saved", ""))
+        except ValueError:
+            return None
+        return ReviewPlan.objects.filter(
+            pk=plan_id,
+            created_by=request.user,
+            plan_kind="recipe:network_segment",
+            status=PlanStatusChoices.COMMITTED,
+        ).first()
 
     def get(self, request: HttpRequest) -> HttpResponse:
-        """Render the offline design & network-segment wizard."""
-        form = NetworkSegmentWizardForm()
-        return render(request, self.template_name, {"form": form, "plan": None, "findings": []})
+        """Render an empty wizard, optionally prefilled from the query string, or the saved confirmation."""
+        saved = self._saved_plan(request)
+        if saved is not None:
+            context = {
+                "saved": saved,
+                "operations": describe_operations(saved),
+                "next_query": self._next_network_query(saved),
+                **saved_design_links(request.user, saved),
+            }
+            return render(request, self.template_name, context)
+        initial = {name: request.GET[name] for name in NetworkSegmentWizardForm.PREFILL_FIELDS if request.GET.get(name)}
+        return self._render(request, NetworkSegmentWizardForm(user=request.user, initial=initial))
+
+    @staticmethod
+    def _next_network_query(plan: ReviewPlan) -> str:
+        """Build the query string that starts another network in the same VRF and application."""
+        names = {op["target"]: op["key"][-1] for op in plan.operations}
+        params = {
+            "fabric": plan.fabric_id,
+            "tenant": names.get("AciTenant"),
+            "context": names.get("Context"),
+            "application": names.get("ApplicationProfile"),
+        }
+        return urlencode({key: value for key, value in params.items() if value})
 
     def post(self, request: HttpRequest) -> HttpResponse:
-        """Preview or commit a compiled network-segment plan."""
-        action = request.POST.get("action", "preview")
-        if action == "commit":
-            plan_id = request.POST.get("plan_id")
-            digest = request.POST.get("digest", "")
-            plan = ReviewPlan.objects.filter(pk=plan_id).first()
-            if plan is None:
-                raise Http404("ReviewPlan not found.")
-            try:
-                committed = commit_plan(request.user, plan, digest=digest)
-                messages.success(request, f"Committed ReviewPlan {committed.pk}: {committed.commit_result}")
-                return redirect("plugins:nautobot_aci_models:overview")
-            except (PlanConflictError, PlanPermissionError) as exc:
-                messages.error(request, str(exc))
-                return redirect("plugins:nautobot_aci_models:wizard")
+        """Preview a design, or save the exact plan that was reviewed."""
+        form = NetworkSegmentWizardForm(request.POST, user=request.user)
+        if request.POST.get("action") == "commit":
+            return self._commit(request, form)
+        if not form.is_valid():
+            return self._render(request, form, step=form.first_error_step)
 
-        form = NetworkSegmentWizardForm(request.POST)
-        plan = None
-        findings = []
-        if form.is_valid():
-            cd = form.cleaned_data
-            gateways = [line.strip() for line in (cd.get("gateways") or "").splitlines() if line.strip()]
-            plan, findings = preview_plan(
-                request.user,
-                recipe="network_segment",
-                recipe_args={
-                    "fabric": cd["fabric"],
-                    "tenant": cd["tenant"],
-                    "context": cd["context"],
-                    "application": cd["application"],
-                    "segment": cd["segment"],
-                    "vid": cd["vid"],
-                    "domain": cd["domain"],
-                    "paths": [cd["path"]],
-                    "gateway_mode": cd["gateway_mode"],
-                    "gateways": gateways,
-                },
-            )
-        return render(
+        recipe_args = build_recipe_args(form.cleaned_data)
+        plan, findings = preview_plan(request.user, recipe="network_segment", recipe_args=recipe_args)
+        if plan is not None:
+            findings = [*findings, *check_segment_design(request.user, form.cleaned_data)]
+        writes = plan.counts["create"] + plan.counts["update"] if plan else 0
+        return self._render(
             request,
-            self.template_name,
-            {"form": form, "plan": plan, "findings": [f.to_dict() for f in findings]},
+            form,
+            step=self.review_step,
+            plan=plan,
+            operations=describe_operations(plan) if plan else [],
+            findings=visible_findings(findings),
+            is_saveable=bool(writes and not plan.counts["blocked"]),
+            submitted=[(name, value) for name in form.fields for value in request.POST.getlist(name)],
+            api_request=json.dumps({"recipe": "network_segment", "recipe_args": recipe_args}, indent=2),
         )
+
+    def _commit(self, request: HttpRequest, form: NetworkSegmentWizardForm) -> HttpResponse:
+        """Commit the reviewed plan, returning to the filled-in form if it can no longer be applied."""
+        try:
+            plan = ReviewPlan.objects.filter(pk=uuid.UUID(request.POST.get("plan_id", ""))).first()
+        except ValueError:
+            plan = None
+        if plan is None:
+            raise Http404("ReviewPlan not found.")
+        try:
+            commit_plan(request.user, plan, digest=request.POST.get("digest", ""))
+        except (PlanConflictError, PlanPermissionError, ValidationError) as exc:
+            reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            messages.error(request, f"Nothing was saved. {reason}")
+            return self._render(request, form, step=3 if form.is_valid() else form.first_error_step)
+        return redirect(f"{reverse('plugins:nautobot_aci_models:wizard')}?{urlencode({'saved': plan.pk})}")
 
 
 class FabricChecklistView(LoginRequiredMixin, View):

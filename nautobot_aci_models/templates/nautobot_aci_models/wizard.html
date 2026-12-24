@@ -1,88 +1,169 @@
 {% extends "base.html" %}
+{% load static %}
 
-{% block title %}ACI Offline Design Wizard{% endblock %}
+{% block title %}ACI Design Wizard{% endblock %}
+
+{% block extra_styles %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'nautobot_aci_models/css/wizard.css' %}">
+{% endblock %}
 
 {% block content %}
-    <div class="container-fluid">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h1 class="mb-0">ACI Network-Centric Design Wizard</h1>
-            <a href="{% url 'plugins:nautobot_aci_models:overview' %}" class="btn btn-outline-primary">Back to Overview</a>
+    <div
+        id="aci-wizard"
+        data-mode="guided"
+        data-step="{{ step|default:1 }}"
+        data-tenants-url="{% url 'plugins-api:nautobot_aci_models-api:acitenant-list' %}"
+        data-contexts-url="{% url 'plugins-api:nautobot_aci_models-api:context-list' %}"
+        data-applications-url="{% url 'plugins-api:nautobot_aci_models-api:applicationprofile-list' %}"
+        data-bridge-domains-url="{% url 'plugins-api:nautobot_aci_models-api:bridgedomain-list' %}"
+        data-epgs-url="{% url 'plugins-api:nautobot_aci_models-api:endpointgroup-list' %}"
+        data-domains-url="{% url 'plugins-api:nautobot_aci_models-api:domain-list' %}"
+        data-pools-url="{% url 'plugins-api:nautobot_aci_models-api:vlanpool-list' %}"
+        data-blocks-url="{% url 'plugins-api:nautobot_aci_models-api:vlanblock-list' %}"
+        data-paths-url="{% url 'plugins-api:nautobot_aci_models-api:accesspath-list' %}"
+    >
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-12 mb-16">
+            <p class="mb-0 text-secondary">Add a network to your fabric's ports. You review everything before it is saved, and your switches are never contacted.</p>
+            {% if form and has_fabric %}
+                <div class="btn-group" role="group" aria-label="Wizard mode">
+                    <button type="button" class="btn btn-secondary btn-sm active" data-wizard-mode="guided" aria-pressed="true">Guided</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-wizard-mode="expert" aria-pressed="false">Expert</button>
+                </div>
+            {% endif %}
         </div>
 
-        <div class="card mb-4">
-            <div class="card-header"><strong>Compile and Preview Network Segment Recipe</strong></div>
-            <div class="card-body">
-                <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="preview">
-                    <div class="row g-3">
-                        {% for field in form %}
-                            <div class="col-md-4">
-                                <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
-                                {{ field }}
-                                {% if field.help_text %}
-                                    <div class="form-text">{{ field.help_text }}</div>
-                                {% endif %}
-                                {% if field.errors %}
-                                    <div class="text-danger small">{{ field.errors }}</div>
-                                {% endif %}
-                            </div>
-                        {% endfor %}
-                    </div>
-                    <div class="mt-3">
-                        <button type="submit" class="btn btn-primary">Preview Dependency Tree</button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        {% if saved %}
+            {% include "nautobot_aci_models/inc/wizard_saved.html" %}
+        {% elif not has_fabric %}
+            {% include "nautobot_aci_models/inc/wizard_start.html" %}
+        {% else %}
+            {% if not can_save %}
+                <div class="alert alert-info" role="status">You can explore and preview designs. Saving one needs the ACI Models Operator permission.</div>
+            {% endif %}
 
-        {% if findings %}
-            <div class="card mb-4">
-                <div class="card-header"><strong>Preview Findings</strong></div>
-                <ul class="list-group list-group-flush">
-                    {% for f in findings %}
-                        <li class="list-group-item">
-                            <span class="badge bg-warning">{{ f.severity|upper }}</span>
-                            <code>{{ f.code }}</code> — {{ f.message }}
-                        </li>
-                    {% endfor %}
-                </ul>
-            </div>
-        {% endif %}
+            <ol class="aci-steps mb-16" aria-label="Progress">
+                <li><button type="button" data-goto="1"><span class="aci-step-number">1</span> Where</button></li>
+                <li><button type="button" data-goto="2"><span class="aci-step-number">2</span> Network</button></li>
+                <li><button type="button" data-goto="3"><span class="aci-step-number">3</span> VLAN &amp; gateway</button></li>
+                <li><button type="button" data-goto="4"><span class="aci-step-number">4</span> Review</button></li>
+            </ol>
 
-        {% if plan %}
-            <div class="card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <strong>Reviewed Plan Preview (Digest: <code>{{ plan.digest|slice:":16" }}</code>)</strong>
-                    <form method="post" class="d-inline">
+            <div class="row">
+                <div class="col-lg-8">
+                    <form method="post" action="{% url 'plugins:nautobot_aci_models:wizard' %}" id="aci-wizard-form" autocomplete="off" data-submit-once>
                         {% csrf_token %}
-                        <input type="hidden" name="action" value="commit">
-                        <input type="hidden" name="plan_id" value="{{ plan.pk }}">
-                        <input type="hidden" name="digest" value="{{ plan.digest }}">
-                        <button type="submit" class="btn btn-primary btn-sm">Commit Approved Plan</button>
+                        <input type="hidden" name="action" value="preview">
+                        {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+
+                        <section class="card mb-16" data-step-panel="1"{% if step != 1 %} hidden{% endif %} aria-labelledby="aci-step-1">
+                            <div class="card-header"><strong id="aci-step-1">Where will it run?</strong></div>
+                            <div class="card-body">
+                                <p class="aci-guided-only">Pick the fabric, then the ports the servers are plugged in to.</p>
+                                <div class="row">
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.fabric width="col-md-6" %}
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.domain width="col-md-6" apic="physDomP" %}
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.paths %}
+                                </div>
+                                <div class="alert alert-warning mt-12 mb-0" role="status" data-missing="domain" hidden>
+                                    This fabric has no physical domain yet, so no VLANs are allowed on its ports.
+                                    <a href="{% url 'plugins:nautobot_aci_models:domain_add' %}" class="alert-link" data-add-link>Add a domain</a>
+                                </div>
+                                <div class="alert alert-warning mt-12 mb-0" role="status" data-missing="paths" hidden>
+                                    This fabric has no ports yet.
+                                    <a href="{% url 'plugins:nautobot_aci_models:accesspath_add' %}" class="alert-link" data-add-link>Add an access path</a>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="card mb-16" data-step-panel="2"{% if step != 2 %} hidden{% endif %} aria-labelledby="aci-step-2">
+                            <div class="card-header"><strong id="aci-step-2">What is the network called?</strong></div>
+                            <div class="card-body">
+                                <p class="aci-guided-only">Type a new name to create something, or pick an existing name to add to it.</p>
+                                <div class="row">
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.tenant width="col-md-6" apic="fvTenant" track="tenant" %}
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.context width="col-md-6" apic="fvCtx" track="context" %}
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.application width="col-md-6" apic="fvAp" track="application" %}
+                                    {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.segment width="col-md-6" %}
+                                </div>
+                                <details class="mt-16" data-advanced{% if form.bd_name.value or form.epg_name.value %} open{% endif %}>
+                                    <summary>Use my own object names</summary>
+                                    <div class="row mt-4">
+                                        {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.bd_name width="col-md-6" apic="fvBD" track="bd" %}
+                                        {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.epg_name width="col-md-6" apic="fvAEPg" track="epg" %}
+                                    </div>
+                                </details>
+                            </div>
+                        </section>
+
+                        <section class="card mb-16" data-step-panel="3"{% if step != 3 %} hidden{% endif %} aria-labelledby="aci-step-3">
+                            <div class="card-header"><strong id="aci-step-3">How do servers connect?</strong></div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <div class="row">{% include "nautobot_aci_models/inc/wizard_field.html" with field=form.vid %}</div>
+                                        <div class="small mt-4" data-vlan-hint role="status" hidden></div>
+                                    </div>
+                                    <fieldset class="col-12" data-field="gateway_mode">
+                                        <legend class="aci-legend">Where is the default gateway?</legend>
+                                        <div class="row">
+                                            <div class="col-md-6">
+                                                <input type="radio" class="btn-check" name="gateway_mode" id="id_gateway_mode_external" value="external"{% if form.gateway_mode.value != "aci" %} checked{% endif %}>
+                                                <label class="aci-choice" for="id_gateway_mode_external">
+                                                    <strong>Outside ACI</strong>
+                                                    <span class="small text-secondary">A router or firewall you already have. ACI only switches traffic (Layer 2).</span>
+                                                </label>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <input type="radio" class="btn-check" name="gateway_mode" id="id_gateway_mode_aci" value="aci"{% if form.gateway_mode.value == "aci" %} checked{% endif %}>
+                                                <label class="aci-choice" for="id_gateway_mode_aci">
+                                                    <strong>On ACI</strong>
+                                                    <span class="small text-secondary">The fabric is the gateway and routes between networks (Layer 3).</span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </fieldset>
+                                    <div class="col-12" data-gateway-addresses{% if form.gateway_mode.value != "aci" %} hidden{% endif %}>
+                                        <div class="row">{% include "nautobot_aci_models/inc/wizard_field.html" with field=form.gateways required=True apic="fvSubnet" %}</div>
+                                        <div class="small text-secondary mt-4">Moving a gateway that is already in use? Plan the cutover, so the same address is never live in two places.</div>
+                                    </div>
+                                </div>
+                                <details class="mt-16" data-advanced{% if form.mode.errors or form.immediacy.errors %} open{% endif %}>
+                                    <summary>Port options</summary>
+                                    <div class="row mt-4">
+                                        {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.mode width="col-md-6" %}
+                                        {% include "nautobot_aci_models/inc/wizard_field.html" with field=form.immediacy width="col-md-6" %}
+                                    </div>
+                                </details>
+                            </div>
+                        </section>
+
+                        <div class="d-flex justify-content-between mb-16" data-form-actions{% if step == 4 %} hidden{% endif %}>
+                            <button type="button" class="btn btn-secondary" data-wizard-back>Back</button>
+                            <div class="ms-auto">
+                                <button type="button" class="btn btn-primary" data-wizard-next>Next</button>
+                                <button type="submit" class="btn btn-primary" data-wizard-preview>Review the design</button>
+                            </div>
+                        </div>
                     </form>
+
+                    {% if step == 4 %}
+                        <div data-step-panel="4">{% include "nautobot_aci_models/inc/wizard_review.html" %}</div>
+                    {% endif %}
                 </div>
-                <div class="table-responsive">
-                    <table class="table table-sm mb-0">
-                        <thead>
-                            <tr>
-                                <th>Operation</th>
-                                <th>Type</th>
-                                <th>Canonical Key</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for op in plan.operations %}
-                                <tr>
-                                    <td><span class="badge bg-info">{{ op.op|upper }}</span></td>
-                                    <td>{{ op.target }}</td>
-                                    <td><code>{{ op.key }}</code></td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
+
+                <aside class="col-lg-4" aria-labelledby="aci-summary-title">
+                    <div class="card aci-summary">
+                        <div class="card-header"><strong id="aci-summary-title">Your design</strong></div>
+                        <div class="card-body"><ul class="aci-tree" data-summary></ul></div>
+                    </div>
+                </aside>
             </div>
         {% endif %}
     </div>
+{% endblock %}
+
+{% block javascript %}
+    {{ block.super }}
+    <script src="{% static 'nautobot_aci_models/js/wizard.js' %}"></script>
 {% endblock %}

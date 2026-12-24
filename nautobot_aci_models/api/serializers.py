@@ -16,6 +16,7 @@ from nautobot_aci_models.intent.canonical import (
     normalize_strict_prefix,
 )
 from nautobot_aci_models.intent.registry import validate_record_key
+from nautobot_aci_models.models import AccessPath
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 
 _NORMALIZED_FIELD_FNS = {
@@ -94,15 +95,14 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
             "read_only_fields": tuple(read_only_names),
         },
     )
-    return type(
-        f"{model_cls.__name__}Serializer",
-        (AciBaseModelSerializer,),
-        {
-            "__module__": __name__,
-            "__doc__": f"REST serializer for {model_cls._meta.verbose_name}.",
-            "Meta": meta_cls,
-        },
-    )
+    attrs = {
+        "__module__": __name__,
+        "__doc__": f"REST serializer for {model_cls._meta.verbose_name}.",
+        "Meta": meta_cls,
+    }
+    if model_cls is AccessPath:
+        attrs["port_label"] = serializers.CharField(read_only=True)
+    return type(f"{model_cls.__name__}Serializer", (AciBaseModelSerializer,), attrs)
 
 
 SERIALIZERS_BY_MODEL: dict[type, type[AciBaseModelSerializer]] = {}

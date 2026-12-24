@@ -1,0 +1,10 @@
+<div class="{{ width|default:'col-12' }}" data-field="{{ field.name }}">
+    <div class="d-flex align-items-center gap-6 mb-4">
+        <label class="form-label mb-0{% if field.field.required or required %} nb-required{% endif %}" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {% if apic %}<code class="aci-expert-only small">{{ apic }}</code>{% endif %}
+        {% if track %}<span class="badge" data-record-state="{{ track }}" hidden></span>{% endif %}
+    </div>
+    {{ field }}
+    <div class="text-danger small mt-4" data-field-error="{{ field.name }}" role="alert"{% if not field.errors %} hidden{% endif %}>{{ field.errors|join:" " }}</div>
+    {% if field.help_text %}<div class="form-text aci-guided-only">{{ field.help_text }}</div>{% endif %}
+</div>

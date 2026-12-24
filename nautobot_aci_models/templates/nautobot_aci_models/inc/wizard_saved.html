@@ -1,0 +1,41 @@
+<section class="card mb-16" aria-labelledby="aci-saved-title">
+    <div class="card-body">
+        <div class="d-flex align-items-center gap-12 mb-8">
+            <span class="mdi mdi-check-circle fs-1 text-success" aria-hidden="true"></span>
+            <div>
+                <h2 class="fs-2 mb-0" id="aci-saved-title">Saved to Nautobot</h2>
+                <div class="text-secondary">
+                    {% with counts=saved.commit_result.counts %}{{ counts.created }} created, {{ counts.updated }} changed, {{ counts.noop }} already in place.{% endwith %}
+                    Your switches have not been changed.
+                </div>
+            </div>
+        </div>
+        <h3 class="fs-4 fw-bold mt-16">What next?</h3>
+        <div class="row mb-16">
+            {% if saved.fabric %}
+                <div class="col-md-4">
+                    <a class="aci-next card h-100 text-decoration-none" href="{% url 'plugins:nautobot_aci_models:fabric_checklist' pk=saved.fabric.pk %}">
+                        <span class="card-body"><strong class="d-block">Check the fabric</strong><span class="small text-secondary">Find missing links or VLAN conflicts across the whole fabric.</span></span>
+                    </a>
+                </div>
+            {% endif %}
+            {% if bindings %}
+                <div class="col-md-4">
+                    <a class="aci-next card h-100 text-decoration-none" href="{% url 'plugins:nautobot_aci_models:trace_binding' pk=bindings.0.pk %}">
+                        <span class="card-body"><strong class="d-block">Trace the path</strong><span class="small text-secondary">Follow the VLAN from {{ bindings.0.path.port_label }} to its VRF.</span></span>
+                    </a>
+                </div>
+            {% endif %}
+            <div class="col-md-4">
+                <a class="aci-next card h-100 text-decoration-none" href="{% url 'plugins:nautobot_aci_models:wizard' %}?{{ next_query }}">
+                    <span class="card-body"><strong class="d-block">Add another network</strong><span class="small text-secondary">Start again with the same tenant, VRF, and application.</span></span>
+                </a>
+            </div>
+        </div>
+        {% include "nautobot_aci_models/inc/wizard_operations.html" %}
+    </div>
+    <div class="card-footer d-flex gap-8">
+        {% if epg %}<a class="btn btn-secondary" href="{{ epg.get_absolute_url }}">Open EPG {{ epg.name }}</a>{% endif %}
+        <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:overview' %}">Go to overview</a>
+    </div>
+</section>

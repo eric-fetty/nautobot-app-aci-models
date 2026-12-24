@@ -1,0 +1,85 @@
+{% load tz %}
+<section class="card mb-16" aria-labelledby="aci-review-title">
+    <div class="card-header"><strong id="aci-review-title">Review</strong></div>
+    <div class="card-body">
+        {% if not plan %}
+            <div class="alert alert-danger" role="alert">
+                <strong>This design needs a fix before it can be saved.</strong> The reasons are listed below.
+            </div>
+        {% elif plan.counts.blocked %}
+            <div class="alert alert-danger" role="alert">
+                <strong>This design cannot be saved.</strong> Nothing has changed.
+            </div>
+        {% elif is_saveable %}
+            <div class="alert alert-info" role="status">
+                <strong>{% if findings %}You can save this, but read the warnings first.{% else %}Ready to save.{% endif %}</strong>
+                {% if plan.counts.create %}{{ plan.counts.create }} new record{{ plan.counts.create|pluralize }}{% endif %}{% if plan.counts.create and plan.counts.update %}, {% endif %}{% if plan.counts.update %}{{ plan.counts.update }} change{{ plan.counts.update|pluralize }} to existing records{% endif %}.
+                Nothing has been saved yet, and saving never contacts your switches.
+            </div>
+        {% else %}
+            <div class="alert alert-info" role="status">
+                <strong>Nothing to save.</strong> Every record in this design already exists exactly as shown.
+            </div>
+        {% endif %}
+
+        {% if findings %}
+            <h2 class="fs-4 fw-bold">Check these first</h2>
+            <ul class="list-group mb-16">
+                {% for finding in findings %}
+                    <li class="list-group-item d-flex gap-8 align-items-start">
+                        {% if finding.severity == "error" or finding.severity == "blocking" %}
+                            <span class="badge bg-danger">Must fix</span>
+                        {% else %}
+                            <span class="badge bg-warning">Warning</span>
+                        {% endif %}
+                        <div>
+                            <div>{{ finding.message }}</div>
+                            <div class="small text-secondary">{{ finding.remediation }} <code class="aci-expert-only">{{ finding.code }}</code></div>
+                        </div>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+
+        {% if operations %}
+            {% include "nautobot_aci_models/inc/wizard_operations.html" %}
+        {% endif %}
+
+        <details class="mt-16">
+            <summary>Technical details</summary>
+            <dl class="row small mt-8 mb-0">
+                {% if plan %}
+                    <dt class="col-sm-3">Review plan</dt>
+                    <dd class="col-sm-9"><a href="{{ plan.get_absolute_url }}"><code>{{ plan.pk }}</code></a></dd>
+                    <dt class="col-sm-3">Digest (SHA-256)</dt>
+                    <dd class="col-sm-9"><code class="text-break">{{ plan.digest }}</code></dd>
+                {% endif %}
+                <dt class="col-sm-3">Same request for the API</dt>
+                <dd class="col-sm-9">
+                    <div class="mb-4"><code>POST {% url 'plugins-api:nautobot_aci_models-api:plan-preview' %}</code></div>
+                    <pre class="mb-0"><code>{{ api_request }}</code></pre>
+                </dd>
+            </dl>
+        </details>
+    </div>
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-8">
+        <button type="button" class="btn btn-secondary" data-wizard-edit>
+            <span class="mdi mdi-arrow-left" aria-hidden="true"></span> Change the design
+        </button>
+        {% if is_saveable %}
+            <div class="d-flex flex-wrap align-items-center gap-12">
+                <span class="small text-secondary">Save before {{ plan.expires_at|localtime|date:"H:i T" }}</span>
+                <form method="post" action="{% url 'plugins:nautobot_aci_models:wizard' %}" data-submit-once>
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="commit">
+                    <input type="hidden" name="plan_id" value="{{ plan.pk }}">
+                    <input type="hidden" name="digest" value="{{ plan.digest }}">
+                    {% for name, value in submitted %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+                    <button type="submit" class="btn btn-primary">
+                        <span class="mdi mdi-check" aria-hidden="true"></span> Save to Nautobot
+                    </button>
+                </form>
+            </div>
+        {% endif %}
+    </div>
+</section>
