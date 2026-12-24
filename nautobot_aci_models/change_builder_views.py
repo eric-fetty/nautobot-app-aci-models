@@ -174,21 +174,23 @@ class RetireView(LoginRequiredMixin, View):
         if not form.is_valid():
             return render(request, self.template_name, {"form": form})
         target = form.cleaned_data["epg"] or form.cleaned_data["application"]
-        problem = ""
+        problems = []
         if request.POST.get("name", "").strip() != target.name:
-            problem = f"Type {target.name} exactly to confirm."
+            problems.append(f"Type {target.name} exactly to confirm.")
         try:
             result = plan_retirement(request.user, target)
             add_live_endpoints(result)
             if result.endpoints and not request.POST.get("accept_active"):
-                problem = "Confirm that the active devices may lose their connection."
-            if not problem and not result.obstacles:
+                problems.append("Confirm that the active devices may lose their connection.")
+            if not problems and not result.obstacles:
                 return _open_draft(request, draft_retirement(request.user, result))
         except WORKFLOW_ERRORS as exc:
             messages.error(request, error_text(exc))
             return render(request, self.template_name, {"form": form})
         return render(
-            request, self.template_name, {"form": form, "target": target, "result": result, "problem": problem}
+            request,
+            self.template_name,
+            {"form": form, "target": target, "result": result, "problem": " ".join(problems)},
         )
 
     def _review(self, request: HttpRequest, form: RetireForm) -> HttpResponse:

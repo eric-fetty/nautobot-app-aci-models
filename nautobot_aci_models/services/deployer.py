@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from ipaddress import ip_interface
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -17,6 +18,7 @@ from nautobot_aci_models.adapters.apic_deploy import (
     class_of,
     confirm,
     extra_children,
+    has_secret,
     moved_since,
     needed_dns,
     prepare,
@@ -26,12 +28,12 @@ from nautobot_aci_models.adapters.apic_deploy import (
     watched_attributes,
     why_unwritable,
 )
-from nautobot_aci_models.adapters.base import redact_structure, redact_text
+from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
-from nautobot_aci_models.models import AciTenant, Change, Fabric, Realization, Source
+from nautobot_aci_models.models import AciTenant, Change, Fabric, GatewaySubnet, Realization, Source
 from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
 from nautobot_aci_models.services.planner import (
     ChangeConflictError,
@@ -52,8 +54,9 @@ from nautobot_aci_models.services.transport import (
     build_source_transport,
 )
 
-# APIC needs a moment to raise faults for new configuration.
+# New configuration can raise faults for a few seconds while the fabric allocates IDs. Only lasting ones matter.
 FAULT_WAIT_SECONDS = 5
+FAULT_CHECKS = 4
 _DEPLOYABLE = (
     ChangeStatusChoices.DRAFT,
     ChangeStatusChoices.AWAITING_APPROVAL,
@@ -148,7 +151,7 @@ def prepare_change(change: Change, *, transport: ApicHttpsTransport | None = Non
             if live.get(dn) is None:
                 plan.warnings.append(f"{sentence(label)} isn't on the fabric right now.")
         _capture_removed(client, change, plan)
-        plan.blockers.extend(_orchestrated(change))
+        plan.blockers.extend([*_orchestrated(change), *_gateway_overlaps(change)])
     finally:
         client.close()
     touched = {item["dn"] for item in plan.operations}
@@ -175,6 +178,46 @@ def _orchestrated(change: Change) -> list[str]:
     ]
 
 
+def _gateway_overlaps(change: Change) -> list[str]:
+    """Find new gateways that APIC would refuse because another bridge domain in the VRF covers the addresses."""
+    contexts = {
+        canonical_json_str(op["after"]["key"]): op["after"]["refs"].get("context")
+        for op in change.operations
+        if op["after"] and op["key"][0] == "BridgeDomain"
+    }
+    problems = []
+    planned: list[tuple[Any, list[Any], list[Any] | None]] = []
+    for op in change.operations:
+        if op["op"] != "create" or op["key"][0] != "GatewaySubnet" or op["key"][1][0] != "BridgeDomain":
+            continue
+        owner, network = op["key"][1], ip_interface(op["key"][2]).network
+        context = contexts.get(canonical_json_str(owner))
+        existing = GatewaySubnet.objects.filter(fabric_id=change.fabric_id, bridge_domain__isnull=False)
+        if context:
+            existing = existing.filter(bridge_domain__context__key_digest=compute_key_digest(context))
+        others = (
+            [
+                (ip_interface(row.address_with_mask).network, row.bridge_domain.get_intent_key(), context)
+                for row in existing.select_related("bridge_domain__tenant__fabric")
+            ]
+            if context
+            else []
+        )
+        for other, other_owner, other_context in [*others, *planned]:
+            if (
+                other_owner != owner
+                and other_context == context
+                and other.version == network.version
+                and other.overlaps(network)
+            ):
+                problems.append(
+                    f"Gateway {op['key'][2]} overlaps {other} on {record_label(other_owner)} in the same VRF. "
+                    "The APIC refuses that."
+                )
+        planned.append((network, owner, context))
+    return problems
+
+
 def _port_dns(operations: list[dict[str, Any]]) -> dict[str, str]:
     """Return the DN and description of each port that gets a new assignment."""
     return {
@@ -198,7 +241,7 @@ def _capture_removed(client: ApicHttpsTransport, change: Change, plan: Any) -> N
         if node is None:
             continue
         item["raw"] = restorable_tree(node, item["dn"])
-        if redact_structure(item["raw"]) != item["raw"]:
+        if has_secret(node):
             plan.blockers.append(
                 f"{sentence(record_label(item['key']))} contains a password or key, which APIC never reveals. "
                 "It can't be deleted here, because it couldn't be restored."
@@ -446,10 +489,14 @@ def _faults(client: ApicHttpsTransport, change: Change) -> set[tuple[str, str]]:
 
 def _new_faults(client: ApicHttpsTransport, change: Change, before: set[tuple[str, str]]) -> list[dict[str, str]]:
     """Return faults the APIC raised after the change."""
-    time.sleep(FAULT_WAIT_SECONDS)
-    return [{"code": code, "message": redact_text(text)} for code, text in sorted(_faults(client, change) - before)][
-        :50
-    ]
+    lasting: set[tuple[str, str]] | None = None
+    for _attempt in range(FAULT_CHECKS):
+        time.sleep(FAULT_WAIT_SECONDS)
+        current = _faults(client, change) - before
+        lasting = current if lasting is None else lasting & current
+        if not lasting:
+            break
+    return [{"code": code, "message": redact_text(text)} for code, text in sorted(lasting or ())][:50]
 
 
 def check_outcome(user: Any, change: Change, *, transport: ApicHttpsTransport | None = None) -> Change:

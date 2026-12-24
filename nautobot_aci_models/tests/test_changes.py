@@ -218,6 +218,12 @@ class DeployTests(ChangeTestCase):
         self.assertIn("eth1/5 has more than 1 untagged encap", change.result["error"])
         self.assertFalse(EndpointGroup.objects.filter(name="epg-db").exists())
 
+    def test_overlapping_gateway_is_caught_before_anything_is_sent(self) -> None:
+        self._save(GatewaySubnet(bridge_domain=self.bd, address_with_mask="192.0.2.1/24"))
+        change = self.draft(gateway_mode="aci", gateways=["192.0.2.129/25"])
+        prepare_change(change, transport=self.apic)
+        self.assertIn("overlaps 192.0.2.0/24 on bridge domain bd-web", change.deploy_notes["blockers"][0])
+
     def test_lost_contact_is_resolved_by_reading_back(self) -> None:
         for lost, expected in (("after", "deployed"), ("before", "failed")):
             with self.subTest(lost=lost):

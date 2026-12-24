@@ -68,6 +68,7 @@ _RN_PREFIXES = {
 _GENERATED_ATTRIBUTES = frozenset(
     {"dn", "rn", "userdom", "childAction", "status", "modTs", "uid", "lcOwn", "vrfIndex", "extMngdBy"}
 )
+_SECRET_ATTRIBUTES = frozenset({"password", "pwd", "key", "authKey", "secret", "privateKey", "passphrase", "sharedSec"})
 
 
 @dataclass(frozen=True)
@@ -725,6 +726,21 @@ def restorable_tree(node: dict[str, Any], dn: str = "") -> dict[str, Any]:
     attributes = {"dn": dn} if dn else {}
     attributes.update((k, v) for k, v in body.get("attributes", {}).items() if k not in _GENERATED_ATTRIBUTES)
     return {cls: {"attributes": attributes, "children": [restorable_tree(child) for child in body.get("children", [])]}}
+
+
+def has_secret(node: dict[str, Any]) -> bool:
+    """Return True when an object holds a password, which APIC always reports as blank.
+
+    Args:
+        node: Configuration-only read of an object, with its children.
+
+    Returns:
+        True when a copy could not be restored completely.
+    """
+    body = next(iter(node.values()))
+    return bool(_SECRET_ATTRIBUTES.intersection(body.get("attributes", {}))) or any(
+        has_secret(child) for child in body.get("children", [])
+    )
 
 
 def extra_children(node: dict[str, Any], dn: str, known: set[str]) -> list[str]:

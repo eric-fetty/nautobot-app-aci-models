@@ -37,6 +37,7 @@ EVENT_RETENTION_DAYS = 365
 # The audit log and the clock on this server may disagree a little.
 OVERLAP = timedelta(minutes=2)
 _BATCH = 1000
+_DEVICE_ACTIONS = {"create": CREATED, "restore": CREATED, "update": MODIFIED, "delete": DELETED}
 # These report status, not configuration, so they differ without anybody changing anything.
 _STATUS_CLASSES = frozenset(APIC_DATASET_CLASSES["inventory"]) | {
     "faultInst",
@@ -153,13 +154,26 @@ class _EventBuilder:
         self.source = source
         self.root = source.fabric.get_intent_key()
         self.contracts: dict[tuple[str, str], list[Any] | None] = {}
-        self.deployed: list[tuple[datetime, datetime, Change, set[str]]] = []
+        self.deployed: list[tuple[datetime, datetime, Change, dict[str, str]]] = []
         recent = Change.objects.filter(fabric=source.fabric, completed_at__isnull=False).exclude(device_operations=[])
         for change in recent.order_by("-completed_at")[:200]:
             started = parse_datetime(str((change.result or {}).get("started_at", "")))
             if started is not None:
-                touched = {item["dn"] for item in change.device_operations}
-                self.deployed.append((started - OVERLAP, change.completed_at + OVERLAP, change, touched))
+                actions = {item["dn"]: _DEVICE_ACTIONS[item["action"]] for item in change.device_operations}
+                self.deployed.append((started, change.completed_at, change, actions))
+
+    def _made_by(self, dn: str, action: str, occurred_at: datetime) -> Change | None:
+        """Return the change that did this from Nautobot, allowing for clocks that differ a little."""
+        best, best_gap = None, OVERLAP
+        for start, end, change, actions in self.deployed:
+            gap = max(start - occurred_at, occurred_at - end, timedelta(0))
+            # Creating or removing an object also creates or removes what is under it.
+            is_match = actions.get(dn) == action or any(
+                actions.get(parent) == action for parent in ancestors(dn) if action != MODIFIED
+            )
+            if is_match and gap < best_gap:
+                best, best_gap = change, gap
+        return best
 
     def build(
         self, dn: str, action: str, rows: list[dict[str, str]], *, fallback: str = "", **values: Any
@@ -182,14 +196,7 @@ class _EventBuilder:
             record_key=record_key,
             record_digest=_digest(record_key),
             differences=readable,
-            change=next(
-                (
-                    change
-                    for start, end, change, touched in self.deployed
-                    if start <= occurred_at <= end and (dn in touched or touched.intersection(ancestors(dn)))
-                ),
-                None,
-            ),
+            change=self._made_by(dn, action, occurred_at),
             **values,
         )
 

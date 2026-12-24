@@ -8,6 +8,7 @@ from nautobot_aci_models.adapters.apic_deploy import (
     build_requests,
     confirm,
     extra_children,
+    has_secret,
     moved_since,
     needed_dns,
     prepare,
@@ -184,6 +185,10 @@ class CheckTests(TestCase):
             extra_children(node, EPG_DN, {EPG_DN, BINDING_DN}), ["fvRsSecInherited uni/tn-shop/ap-a/epg-b"]
         )
         self.assertEqual(len(extra_children(node, EPG_DN, {EPG_DN})), 2)
+        node["fvAEPg"]["attributes"]["ownerKey"] = ""
+        self.assertFalse(has_secret(node))
+        node["fvAEPg"]["children"].append({"bgpPeerP": {"attributes": {"password": ""}}})
+        self.assertTrue(has_secret(node))
 
 
 class EventTests(TestCase):

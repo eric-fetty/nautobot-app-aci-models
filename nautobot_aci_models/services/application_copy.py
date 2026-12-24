@@ -118,6 +118,9 @@ def _suggest(user: Any, plan: CopyPlan, target: Fabric) -> None:
         if key[0] == "StaticBinding":
             seen_ports[key[2][2]] = None
             vlans.add(record["fields"]["encap_vid"])
+            domain = record["refs"].get("domain")
+            if domain and domain[2] == DomainKindChoices.PHYSICAL:
+                seen_domains[domain[4]] = None
         elif key[0] == "EpgDomain":
             seen_domains[key[2][4]] = None
         elif key[0] == "GatewaySubnet":
