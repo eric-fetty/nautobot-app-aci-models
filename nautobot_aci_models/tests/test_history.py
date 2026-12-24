@@ -14,6 +14,7 @@ from nautobot_aci_models.models import EndpointGroup, FabricEvent, Finding, Obse
 from nautobot_aci_models.services import deployer
 from nautobot_aci_models.services.history import group_events, record_snapshot_events, refresh_events
 from nautobot_aci_models.services.impact import impact_of_change
+from nautobot_aci_models.services.planner import save_design
 from nautobot_aci_models.services.reconciliation import purge_expired_data
 from nautobot_aci_models.services.reversal import draft_accept, draft_enforce, draft_put_back, set_control
 from nautobot_aci_models.tests.test_changes import PORT, ChangeTestCase
@@ -108,10 +109,15 @@ class EventTests(HistoryTestCase):
         )
         self.audit(epg, "modification", "descr (Old: , New: hi)")
         refresh_events(self.source, transport=self.apic)
+        new = "uni/tn-shop/ap-store/epg-new"
+        self.audit(new, "creation", "name:new")
+        refresh_events(self.source, transport=self.apic)
         FabricEvent.objects.update(occurred_at=timezone.now())
         run = self.snapshot(
             {
                 bd: ("fvBD", {"arpFlood": "yes"}),
+                new: ("fvAEPg", {"name": "new"}),
+                f"{new}/rsbd": ("fvRsBd", {"tnFvBDName": "bd-web"}),
                 epg: ("fvAEPg", {"descr": "hi"}),
                 "topology/x": ("topSystem", {"up": "2"}),
             }
@@ -194,6 +200,14 @@ class PutBackTests(HistoryTestCase):
         self.assertEqual(accept.operations[0]["after"]["fields"]["arp_flooding"], True)
         self.deploy(draft_enforce(self.admin, finding))
         self.assertEqual(self.apic.objects["uni/tn-shop/BD-bd-web"]["arpFlood"], "no")
+        finding.refresh_from_db()
+        self.assertTrue(finding.resolved)
+
+        Finding.objects.update(resolved=False)
+        save_design(self.admin, accept, digest=accept.digest)
+        self.bd.refresh_from_db()
+        finding.refresh_from_db()
+        self.assertEqual((self.bd.arp_flooding, finding.resolved), (True, True))
 
 
 class PageTests(HistoryTestCase):

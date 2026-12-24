@@ -60,6 +60,7 @@ from nautobot_aci_models.permissions import (
     user_can_access_root_and_object,
 )
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
+from nautobot_aci_models.services.approvals import approval_summary
 from nautobot_aci_models.services.csv_export import render_safe_csv
 from nautobot_aci_models.services.dashboard import get_dashboard_metrics
 from nautobot_aci_models.services.deployer import apic_source, prepare_change
@@ -217,12 +218,13 @@ class SettingsView(LoginRequiredMixin, View):
         if not can_edit:
             for field in form.fields.values():
                 field.disabled = True
-        sources = list(restrict_queryset(Source.objects.all(), request.user, "view"))
+        sources = list(restrict_queryset(Source.objects.select_related("deploy_integration"), request.user, "view"))
         return {
             "form": form,
             "can_edit": can_edit,
             "pinned_keys": get_pinned_plugins_config_keys(),
             "sources": sources,
+            "approval": approval_summary() if get_setting("require_approval") else None,
         }
 
     def get(self, request: HttpRequest) -> HttpResponse:

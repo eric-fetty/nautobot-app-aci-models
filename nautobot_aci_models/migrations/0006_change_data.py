@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.db import migrations
+from django.db.models import Q
 from django.utils import timezone
 
 APP_LABEL = "nautobot_aci_models"
@@ -49,7 +50,9 @@ def backward(apps, schema_editor):
     changes.filter(status="design_saved").update(status="committed")
     changes.exclude(status__in=("preview", "committed")).update(status="failed")
     changes.filter(purge_at=None).update(purge_at=timezone.now() + timedelta(days=1))
-    apps.get_model("users", "ObjectPermission").objects.using(alias).filter(name=_DEPLOYER).delete()
+    apps.get_model("users", "ObjectPermission").objects.using(alias).filter(
+        Q(name=_DEPLOYER) | Q(name__startswith="ACI Models - Approver (")
+    ).delete()
 
 
 class Migration(migrations.Migration):

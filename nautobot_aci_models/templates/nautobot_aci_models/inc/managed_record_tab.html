@@ -5,7 +5,7 @@
         {{ block.super }}
     {% else %}
         <span class="badge bg-secondary"
-              title="This record is read-only until it is adopted through a reviewed change.">Read-only: {{ object.get_authority_display }}</span>
+              title="Nautobot follows the controller here. To change this record, use New Change, or put Nautobot in charge of its tenant.">Read-only: {{ object.get_authority_display }}</span>
         {% plugin_buttons object %}
         {% render_detail_view_extra_buttons tab_id=tab_id %}
     {% endif %}

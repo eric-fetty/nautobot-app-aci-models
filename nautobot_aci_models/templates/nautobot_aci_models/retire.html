@@ -23,7 +23,7 @@
             <div class="row">
                 <div class="col-lg-6">
                     <div class="card mb-16"><div class="card-header"><strong>Will be removed ({{ result.removed|length }})</strong></div>
-                        <ul class="list-group list-group-flush">{% for name in result.removed %}<li class="list-group-item"><span class="mdi mdi-minus-circle text-danger" aria-hidden="true"></span> {{ name }}</li>{% endfor %}</ul></div>
+                        <ul class="list-group list-group-flush">{% for item in result.removed %}<li class="list-group-item"><span class="mdi mdi-minus-circle text-danger" aria-hidden="true"></span> {{ item.name }}{% if item.scope %} <span class="small text-secondary">in {{ item.scope }}</span>{% endif %}</li>{% endfor %}</ul></div>
                 </div>
                 <div class="col-lg-6">
                     <div class="card mb-16"><div class="card-header"><strong>Will stay ({{ result.kept|length }})</strong></div>

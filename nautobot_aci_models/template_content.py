@@ -8,6 +8,7 @@ from nautobot.apps.ui import Button, Panel, SectionChoices, TemplateExtension
 
 from nautobot_aci_models.models import (
     AciTenant,
+    Change,
     Context,
     ControllerMember,
     Fabric,
@@ -227,7 +228,44 @@ class ContractTraceExtension(TemplateExtension):  # pylint: disable=abstract-met
     )
 
 
+class _ReviewChangeButton(Button):
+    """Button from an approval request to the change it is about."""
+
+    def _change(self, context: dict[str, Any]) -> Change | None:
+        record = _extract_object(context)
+        workflow = getattr(record, "approval_workflow", record)
+        found = Change.objects.filter(scheduled_job_id=workflow.object_under_review_object_id)
+        return restrict_queryset(found, context["request"].user, "view").first()
+
+    def should_render(self, context: dict[str, Any]) -> bool:
+        """Show the button only on requests that deploy a change."""
+        return self._change(context) is not None
+
+    def get_link(self, context: dict[str, Any]) -> str:
+        """Return the page of the change."""
+        return self._change(context).get_absolute_url()
+
+
+_REVIEW_CHANGE_BUTTONS = (_ReviewChangeButton(weight=100, label="Review the ACI change", icon="mdi-text-search"),)
+
+
+class ApprovalWorkflowExtension(TemplateExtension):  # pylint: disable=abstract-method
+    """Link from an approval request to the change."""
+
+    model = "extras.approvalworkflow"
+    object_detail_buttons = _REVIEW_CHANGE_BUTTONS
+
+
+class ApprovalWorkflowStageExtension(TemplateExtension):  # pylint: disable=abstract-method
+    """Link from one stage of an approval request to the change."""
+
+    model = "extras.approvalworkflowstage"
+    object_detail_buttons = _REVIEW_CHANGE_BUTTONS
+
+
 template_extensions = [
+    ApprovalWorkflowExtension,
+    ApprovalWorkflowStageExtension,
     StaticBindingTraceExtension,
     ContractTraceExtension,
     ControllerAciExtension,

@@ -21,6 +21,7 @@ from nautobot.apps.forms import BootstrapMixin
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AuthorityChoices, EventActionChoices
 from nautobot_aci_models.intent.canonical import CanonicalCodecError
+from nautobot_aci_models.intent.describe import record_label, record_scope, sentence
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
     AciTenant,
@@ -37,6 +38,7 @@ from nautobot_aci_models.permissions import (
 )
 from nautobot_aci_models.services.approvals import request_deployment, withdraw_request
 from nautobot_aci_models.services.deployer import apic_source, check_outcome, draft_undo, prepare_change
+from nautobot_aci_models.services.describe_change import field_label, format_value
 from nautobot_aci_models.services.history import group_events, refresh_events
 from nautobot_aci_models.services.impact import impact_of_record
 from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError, save_design
@@ -341,7 +343,7 @@ class WhatChangedView(LoginRequiredMixin, View):
             "page": page,
             "total": len(groups),
             "is_truncated": events.count() > MAX_EVENTS,
-            "drift": drift.order_by("-last_updated")[:EVENTS_PER_PAGE],
+            "drift": [_describe_drift(item) for item in drift.order_by("-last_updated")[:EVENTS_PER_PAGE]],
             "drift_total": drift.count(),
             "source": source,
             "last_run": source.runs.order_by("-created").first() if source else None,
@@ -366,6 +368,19 @@ class WhatChangedView(LoginRequiredMixin, View):
         else:
             messages.success(request, f"Read the APIC audit log: {count} new event{'' if count == 1 else 's'}.")
         return redirect(f"{reverse('plugins:nautobot_aci_models:what_changed')}?{request.POST.get('query', '')}")
+
+
+def _describe_drift(finding: Finding) -> dict[str, Any]:
+    """Describe one difference between the design and the fabric in plain language."""
+    key = finding.record_key
+    return {
+        "pk": finding.pk,
+        "name": sentence(record_label(key)),
+        "scope": record_scope(key),
+        "field": field_label(key[0], finding.field_name),
+        "design": format_value(finding.desired_value),
+        "fabric": format_value(finding.observed_value),
+    }
 
 
 class DraftFromEventView(LoginRequiredMixin, View):

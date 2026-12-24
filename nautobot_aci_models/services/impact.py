@@ -53,18 +53,21 @@ class Impact:
     hidden_epgs: int = 0
     new_epgs: list[str] = field(default_factory=list)
     risks: list[str] = field(default_factory=list)
+    is_change: bool = True
 
     @property
     def headline(self) -> str:
         """Return one sentence that sums up the reach."""
         if not self.epg_total and not self.port_total:
+            if not self.is_change:
+                return "No EPGs or ports use this."
             if self.new_epgs:
                 return "Only adds new configuration. Nothing that exists today is affected."
             return "No existing EPGs or ports are affected."
         parts = [_count(self.epg_total, "EPG"), _count(self.port_total, "port")]
         if self.device_total:
             parts.append(_count(self.device_total, "connected device"))
-        return f"Affects {', '.join(parts[:-1])} and {parts[-1]}."
+        return f"{'Affects' if self.is_change else 'Used by'} {', '.join(parts[:-1])} and {parts[-1]}."
 
 
 def _count(number: int, noun: str) -> str:
@@ -89,7 +92,9 @@ def impact_of_record(user: Any, record: Any) -> Impact:
     Returns:
         Impact.
     """
-    return _measure(user, _epg_filter(record.intent_type, [record.pk]), [])
+    impact = _measure(user, _epg_filter(record.intent_type, [record.pk]), [])
+    impact.is_change = False
+    return impact
 
 
 def impact_of_change(user: Any, change: Change) -> Impact:
@@ -235,7 +240,10 @@ def other_users(record: Any, excluded_epgs: set[Any]) -> list[str]:
         Names of other users; empty when nothing else needs it.
     """
     others = EndpointGroup.objects.filter(_epg_filter(record.intent_type, [record.pk])).exclude(pk__in=excluded_epgs)
-    users = [f"EPG {epg.name}" for epg in others.distinct()[:10]]
+    users = [
+        f"EPG {epg.name} in application {epg.application.name}"
+        for epg in others.select_related("application").distinct()[:10]
+    ]
     if record.intent_type == "Context" and not users:
         idle = BridgeDomain.objects.filter(context=record).exclude(epgs__in=excluded_epgs)
         users = [f"bridge domain {name}" for name in idle.values_list("name", flat=True)[:10]]

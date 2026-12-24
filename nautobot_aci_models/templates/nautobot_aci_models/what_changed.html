@@ -57,7 +57,7 @@
                             <tbody>
                                 {% for item in drift %}
                                     <tr>
-                                        <td>{{ item.message }}</td><td><code>{{ item.desired_value|default_if_none:"blank" }}</code></td><td><code>{{ item.observed_value|default_if_none:"blank" }}</code></td>
+                                        <td>{{ item.name }}: {{ item.field }}<div class="small text-secondary">in {{ item.scope }}</div></td><td>{{ item.design }}</td><td>{{ item.fabric }}</td>
                                         <td class="text-end text-nowrap">
                                             <form method="post" class="d-inline" action="{% url 'plugins:nautobot_aci_models:draft_from_event' kind='accept' pk=item.pk %}">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button class="btn btn-secondary btn-sm" type="submit">Accept it</button></form>
                                             <form method="post" class="d-inline" action="{% url 'plugins:nautobot_aci_models:draft_from_event' kind='enforce' pk=item.pk %}">{% csrf_token %}<input type="hidden" name="query" value="{{ query }}"><button class="btn btn-secondary btn-sm" type="submit">Put it back</button></form>

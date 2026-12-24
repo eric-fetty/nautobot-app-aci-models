@@ -18,6 +18,7 @@ from nautobot.extras.models import (
     ExternalIntegration,
     Job,
     JobResult,
+    ScheduledJob,
     Status,
 )
 from nautobot.extras.utils import refresh_job_model_from_job_class
@@ -383,6 +384,9 @@ class ApprovalTests(ChangeTestCase):
     def test_setting_builds_a_definition_and_never_overwrites_edits(self) -> None:
         stage = self.definition.approval_workflow_stage_definitions.get()
         self.assertEqual((stage.approver_group.name, stage.min_approvers), (APPROVER_GROUP, 1))
+        page = self.client.get(reverse("plugins:nautobot_aci_models:settings"))
+        self.assertContains(page, "Nobody can approve changes yet.")
+        self.assertContains(page, self.definition.get_absolute_url())
         stage.min_approvers = 2
         stage.approver_group = Group.objects.create(name="Network leads")
         stage.validated_save()
@@ -406,6 +410,24 @@ class ApprovalTests(ChangeTestCase):
         self._answer(change, approver, ApprovalWorkflowStateChoices.APPROVED)
         self.assertEqual(change.status, "scheduled")
         self.assertEqual(approval_obstacle(change, JobResult(scheduled_job=change.scheduled_job)), "")
+
+    def test_chosen_group_can_answer_in_the_ui_but_sees_no_other_approvals(self) -> None:
+        group = Group.objects.create(name="Network leads")
+        stage = self.definition.approval_workflow_stage_definitions.get()
+        stage.approver_group = group
+        stage.validated_save()
+        change = self._request()
+        approver = User.objects.create_user(username="aci_lead", password="pass")
+        approver.groups.add(group)
+        self.client.force_login(approver)
+        workflow = change.scheduled_job.associated_approval_workflows.get()
+        self.assertContains(self.client.get(change.get_absolute_url()), workflow.get_absolute_url())
+        self.assertContains(self.client.get(workflow.get_absolute_url()), change.get_absolute_url())
+        url = reverse("extras:approvalworkflowstage_approve", args=(workflow.approval_workflow_stages.get().pk,))
+        self.client.post(url, {"comments": "Looks right"})
+        change.refresh_from_db()
+        self.assertEqual(change.status, "scheduled")
+        self.assertFalse(ScheduledJob.objects.restrict(approver, "view").exclude(pk=change.scheduled_job_id).exists())
 
     def test_own_approval_does_not_count(self) -> None:
         change = self._request()

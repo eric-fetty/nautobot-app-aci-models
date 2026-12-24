@@ -196,7 +196,7 @@ class RetireTests(ApplicationTestCase):
         self.apic.objects["uni/tn-shop/ap-legacy/epg-front"]["floodOnEncap"] = "enabled"
         before = {dn: dict(values) for dn, values in self.apic.objects.items()}
         result = plan_retirement(self.admin, self.old_app)
-        removed = " / ".join(result.removed)
+        removed = " / ".join(item["name"] for item in result.removed)
         for name in ("Application legacy", "Bridge domain bd-own", "Contract own", "Filter own-ports"):
             self.assertIn(name, removed)
         kept = {item["name"]: item["reason"] for item in result.kept}

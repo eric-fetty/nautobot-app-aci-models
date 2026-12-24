@@ -71,7 +71,14 @@ class BulkForm(_RestrictedForm):
     table = forms.CharField(
         required=False,
         label="Rows",
-        widget=forms.Textarea(attrs={"rows": 12, "class": "form-control font-monospace", "spellcheck": "false"}),
+        widget=forms.Textarea(
+            attrs={
+                "rows": 12,
+                "class": "form-control font-monospace",
+                "spellcheck": "false",
+                "placeholder": "port\tnetwork\tvlan\tgateway\n101 1/8\tweb\n101 1/9\tdb\t140\t192.0.2.1/24",
+            }
+        ),
         help_text="Copy the cells in Excel and paste them here, or choose a CSV file below.",
         strip=False,
     )

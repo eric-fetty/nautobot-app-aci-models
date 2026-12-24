@@ -101,12 +101,12 @@ def plan_copy(user: Any, source: ApplicationProfile, target: Fabric) -> CopyPlan
         else:
             supported.append(record)
     plan.records, _findings = sort_records_topologically(supported, allow_missing_external=True)
-    _suggest(user, plan, target)
+    _suggest(user, plan, source.fabric, target)
     plan.contexts = sorted(context.name for context in contexts.values())
     return plan
 
 
-def _suggest(user: Any, plan: CopyPlan, target: Fabric) -> None:
+def _suggest(user: Any, plan: CopyPlan, origin: Fabric, target: Fabric) -> None:
     """Fill in choices that are obvious because the names match."""
     ports = PortResolver(user, target)
     domains = set(Domain.objects.filter(fabric=target, kind=DomainKindChoices.PHYSICAL).values_list("name", flat=True))
@@ -125,8 +125,14 @@ def _suggest(user: Any, plan: CopyPlan, target: Fabric) -> None:
             seen_domains[key[2][4]] = None
         elif key[0] == "GatewaySubnet":
             gateways.add(key[2])
+    # On the same fabric the original already uses these ports, usually with the same VLAN.
+    is_elsewhere = origin.pk != target.pk
     plan.ports = [
-        {"old": dn, "label": sentence(describe_port(dn)), "suggested": describe_port(dn) if dn in ports.by_path else ""}
+        {
+            "old": dn,
+            "label": sentence(describe_port(dn)),
+            "suggested": describe_port(dn) if is_elsewhere and dn in ports.by_path else "",
+        }
         for dn in seen_ports
     ]
     plan.domains = [{"old": name, "suggested": name if name in domains else ""} for name in seen_domains]

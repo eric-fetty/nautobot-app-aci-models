@@ -270,6 +270,11 @@ def record_snapshot_events(run: SyncRun) -> int:
         ]
         if not rows or is_automatic(dn, action, rows):
             continue
+        if action != MODIFIED and relation_field(dn.rsplit("/", 1)[-1]):
+            # As with audit records, an EPG that is new or gone says enough about its bridge domain.
+            other = before if action == CREATED else after
+            if ancestors(dn)[-1] not in other:
+                continue
         events.append(
             builder.build(
                 dn,

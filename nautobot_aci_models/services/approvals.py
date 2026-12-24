@@ -12,12 +12,15 @@ from django.db.models import Max
 from django.utils import timezone
 from nautobot.extras.choices import ApprovalWorkflowStateChoices, JobExecutionType
 from nautobot.extras.models import (
+    ApprovalWorkflow,
     ApprovalWorkflowDefinition,
+    ApprovalWorkflowStage,
     ApprovalWorkflowStageDefinition,
     Job,
     JobResult,
     ScheduledJob,
 )
+from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices
@@ -33,6 +36,24 @@ APPROVER_GROUP = "ACI Change Approvers"
 _ACTIVE_CONSTRAINTS = {"job_model__module_name": JOB_MODULE, "job_model__job_class_name": DEPLOY_JOB}
 # Matches no job, so the administrator's approvers and stages survive while approval is turned off.
 _PARKED_CONSTRAINTS = {"job_model__module_name": JOB_MODULE, "job_model__job_class_name": f"{DEPLOY_JOB} (turned off)"}
+
+# What Nautobot asks of an approver, limited to the approvals of this app: name, model, actions, constraints.
+_APPROVER_PERMISSIONS = (
+    ("ACI Models - Approver (Changes)", Change, ["view"], {}),
+    (
+        "ACI Models - Approver (Requests)",
+        ApprovalWorkflow,
+        ["view"],
+        {"approval_workflow_definition__name": DEFINITION_NAME},
+    ),
+    (
+        "ACI Models - Approver (Request Stages)",
+        ApprovalWorkflowStage,
+        ["view", "change"],
+        {"approval_workflow__approval_workflow_definition__name": DEFINITION_NAME},
+    ),
+    ("ACI Models - Approver (Scheduled Deployments)", ScheduledJob, ["view", "change"], _ACTIVE_CONSTRAINTS),
+)
 
 
 def deploy_job() -> Job | None:
@@ -59,6 +80,41 @@ def approval_definition() -> ApprovalWorkflowDefinition | None:
         Definition, or ``None`` when approval was never turned on.
     """
     return ApprovalWorkflowDefinition.objects.filter(name=DEFINITION_NAME).first()
+
+
+def grant_approver_access(group: Group) -> None:
+    """Let a group open and answer the approval requests of this app, and nothing else.
+
+    Args:
+        group: Approver group of a stage.
+    """
+    for name, model, actions, constraints in _APPROVER_PERMISSIONS:
+        permission, is_new = ObjectPermission.objects.get_or_create(
+            name=name,
+            defaults={
+                "description": "Given to the approver groups of ACI change deployments.",
+                "actions": actions,
+                "constraints": constraints or None,
+            },
+        )
+        if is_new:
+            permission.object_types.set([ContentType.objects.get_for_model(model)])
+        permission.groups.add(group)
+
+
+def approval_summary() -> dict[str, Any] | None:
+    """Describe who approves deployments.
+
+    Returns:
+        The definition and its approver groups without members, or ``None`` when there is no definition.
+    """
+    definition = approval_definition()
+    if definition is None:
+        return None
+    groups = Group.objects.filter(
+        pk__in=definition.approval_workflow_stage_definitions.values("approver_group"), user__isnull=True
+    )
+    return {"definition": definition, "empty_groups": list(groups.values_list("name", flat=True))}
 
 
 @transaction.atomic

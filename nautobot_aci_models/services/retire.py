@@ -5,12 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from django.db.models import Q
-
 from nautobot_aci_models.adapters.apic_deploy import SYSTEM_TENANTS, record_dn, why_unwritable
 from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.intent.canonical import canonical_json_bytes
-from nautobot_aci_models.intent.describe import record_label, sentence
+from nautobot_aci_models.intent.describe import record_label, record_scope, sentence
 from nautobot_aci_models.intent.graph import sort_records_topologically
 from nautobot_aci_models.models import (
     ApplicationProfile,
@@ -23,7 +21,6 @@ from nautobot_aci_models.models import (
     Filter,
     SubjectFilter,
 )
-from nautobot_aci_models.permissions import restrict_queryset
 from nautobot_aci_models.services.deployer import apic_source, store_change_for
 from nautobot_aci_models.services.impact import other_users
 from nautobot_aci_models.services.reversal import operation, records_under
@@ -44,9 +41,12 @@ class Retirement:
     endpoint_error: str = ""
 
     @property
-    def removed(self) -> list[str]:
+    def removed(self) -> list[dict[str, str]]:
         """Return what is removed, in plain words."""
-        return [sentence(record_label(record["key"])) for record in self.records]
+        return [
+            {"name": sentence(record_label(record["key"])), "scope": record_scope(record["key"])}
+            for record in self.records
+        ]
 
 
 def plan_retirement(user: Any, target: ApplicationProfile | EndpointGroup) -> Retirement:
@@ -167,21 +167,4 @@ def draft_retirement(user: Any, result: Retirement) -> Change:
         kind="retire",
         title=f"Retire {label}",
         reason=reason,
-    )
-
-
-def retirable(user: Any, fabric: Any = None) -> tuple[Any, Any]:
-    """Return the applications and EPGs a user can choose from.
-
-    Args:
-        user: Requesting user.
-        fabric: Limit to one fabric.
-
-    Returns:
-        Querysets of applications and EPGs.
-    """
-    condition = Q(fabric=fabric) if fabric else Q()
-    return (
-        restrict_queryset(ApplicationProfile.objects.filter(condition), user),
-        restrict_queryset(EndpointGroup.objects.filter(condition), user),
     )

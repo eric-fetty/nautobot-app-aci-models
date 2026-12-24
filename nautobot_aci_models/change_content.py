@@ -84,7 +84,8 @@ def available_actions(change: Change, user: Any) -> dict[str, Any]:
     """
     is_author = change.created_by_id == user.pk
     is_blocked = bool((change.counts or {}).get("blocked"))
-    source = apic_source(change.fabric)
+    # Accepting what is on the fabric only changes Nautobot.
+    source = apic_source(change.fabric) if change.kind != "accept" else None
     obstacle = deploy_obstacle(user, change) if source else ""
     notes = change.deploy_notes or {}
     is_open = change.is_editable and not is_blocked

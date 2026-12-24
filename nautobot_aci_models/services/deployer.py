@@ -18,6 +18,7 @@ from nautobot_aci_models.adapters.apic_deploy import (
     build_requests,
     class_of,
     confirm,
+    design_attributes,
     extra_children,
     has_secret,
     moved_since,
@@ -26,6 +27,7 @@ from nautobot_aci_models.adapters.apic_deploy import (
     record_dn,
     record_objects,
     restorable_tree,
+    same_value,
     watched_attributes,
     why_unwritable,
 )
@@ -34,7 +36,16 @@ from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
-from nautobot_aci_models.models import AciTenant, Change, Fabric, GatewaySubnet, Realization, Source, StaticBinding
+from nautobot_aci_models.models import (
+    AciTenant,
+    Change,
+    Fabric,
+    Finding,
+    GatewaySubnet,
+    Realization,
+    Source,
+    StaticBinding,
+)
 from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
 from nautobot_aci_models.services.planner import (
     DRAFT_RETENTION_HOURS,
@@ -43,6 +54,7 @@ from nautobot_aci_models.services.planner import (
     apply_operations,
     check_permissions,
     check_unaltered,
+    close_drift,
     compute_base_revision,
     store_change,
 )
@@ -450,7 +462,8 @@ def _conclude(
     """Read the fabric back and record what really happened."""
     operations = change.device_operations
     try:
-        outcome = confirm(operations, client.read_objects([item["dn"] for item in operations]))
+        live = client.read_objects([item["dn"] for item in operations])
+        outcome = confirm(operations, live)
     except TransportError as exc:
         return _finish(change, ChangeStatusChoices.UNKNOWN, error=f"The fabric could not be read back: {exc.message}")
     for dn, message in outcome.items():
@@ -470,11 +483,26 @@ def _conclude(
             reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
             result["nautobot_error"] = reason
             say(f"The fabric was changed, but Nautobot could not be updated: {reason}")
+        _close_drift(change, live)
         result["faults"] = _new_faults(client, change, faults_before or set())
     if status != ChangeStatusChoices.DEPLOYED:
         # The APIC's own explanation is the same for every object in a refused request.
         result["error"] = next((outcome[dn] for dn in outcome if outcome[dn] != CONFIRMED), "")
     return _finish(change, status, **result)
+
+
+def _close_drift(change: Change, live: dict[str, Any]) -> None:
+    """Close differences between the design and the fabric that this deployment removed."""
+
+    def _matches(finding: Finding, record: dict[str, Any]) -> bool:
+        wanted = design_attributes(record, finding.field_name)
+        return bool(wanted) and all(
+            same_value(class_of(dn), name, value, (live.get(dn) or {}).get(name))
+            for dn, attributes in wanted.items()
+            for name, value in attributes.items()
+        )
+
+    close_drift(change, _matches)
 
 
 def _finish(change: Change, status: str, **result: Any) -> Change:

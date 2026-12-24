@@ -8,11 +8,16 @@ from constance.signals import config_updated
 from django.db.models import ProtectedError
 from django.db.models.signals import post_delete, post_save, pre_delete
 from nautobot.extras.choices import ApprovalWorkflowStateChoices
-from nautobot.extras.models import ApprovalWorkflow, ScheduledJob
+from nautobot.extras.models import ApprovalWorkflow, ApprovalWorkflowStageDefinition, ScheduledJob
 
 from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Change, Source
-from nautobot_aci_models.services.approvals import enable_deploy_job, sync_approval_definition
+from nautobot_aci_models.services.approvals import (
+    DEFINITION_NAME,
+    enable_deploy_job,
+    grant_approver_access,
+    sync_approval_definition,
+)
 from nautobot_aci_models.services.schedules import source_schedules
 
 
@@ -48,6 +53,13 @@ def apply_deploy_settings(sender: Any, key: str, new_value: Any = None, **kwargs
         sync_approval_definition(bool(new_value))
 
 
+def welcome_approvers(sender: type, instance: ApprovalWorkflowStageDefinition, **kwargs: Any) -> None:
+    """Give a newly chosen approver group the access it needs to approve deployments."""
+    del sender, kwargs
+    if instance.approval_workflow_definition.name == DEFINITION_NAME:
+        grant_approver_access(instance.approver_group)
+
+
 def follow_approval(sender: type, instance: ApprovalWorkflow, **kwargs: Any) -> None:
     """Show on a change what happened to its approval."""
     del sender, kwargs
@@ -79,5 +91,6 @@ def connect_signals() -> None:
         pre_delete.connect(protect_managed_record, sender=model_cls, dispatch_uid=f"aci_protect_{model_cls.__name__}")
     post_delete.connect(remove_source_schedule, sender=Source, dispatch_uid="aci_remove_source_schedule")
     config_updated.connect(apply_deploy_settings, dispatch_uid="aci_apply_deploy_settings")
+    post_save.connect(welcome_approvers, sender=ApprovalWorkflowStageDefinition, dispatch_uid="aci_welcome_approvers")
     post_save.connect(follow_approval, sender=ApprovalWorkflow, dispatch_uid="aci_follow_approval")
     pre_delete.connect(release_change, sender=ScheduledJob, dispatch_uid="aci_release_change")
