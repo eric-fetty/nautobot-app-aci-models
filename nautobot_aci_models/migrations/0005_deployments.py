@@ -8,6 +8,7 @@ import nautobot.core.models.fields
 import nautobot.extras.models.mixins
 from django.conf import settings
 from django.db import migrations, models
+from django.utils import timezone
 
 
 class Migration(migrations.Migration):
@@ -21,6 +22,12 @@ class Migration(migrations.Migration):
         migrations.AlterModelOptions(
             name="change",
             options={"ordering": ["-created"], "verbose_name": "Change", "verbose_name_plural": "Changes"},
+        ),
+        # A default before it goes, so that going back can add the column to a table with rows.
+        migrations.AlterField(
+            model_name="change",
+            name="expires_at",
+            field=models.DateTimeField(db_index=True, default=timezone.now),
         ),
         migrations.RemoveField(
             model_name="change",
