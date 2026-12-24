@@ -50,6 +50,8 @@ class FakeApic:
         """Return learned endpoints, or prepared faults."""
         if "faults" in query:
             return self.faults.get(dn, [])
+        if "rsp-subtree=full" in query:
+            return [self.read_tree(dn)] if dn in self.objects else []
         return [{"fvCEp": {"attributes": item}} for item in self.endpoints.get(dn, [])]
 
     def read_audit_log(self, since: str, until: str = "") -> list[dict[str, str]]:

@@ -15,7 +15,7 @@ from django.db.models import NOT_PROVIDED, ProtectedError
 from django.utils import timezone
 from nautobot.extras.models import Status
 
-from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
+from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     canonical_json_bytes,
@@ -671,6 +671,14 @@ def apply_record_operation(
         elif base.startswith("ref_set:"):
             m2m_pending[rname] = [_get_ref(item) for item in (rval or [])]
 
+    for rname, pks in op.get("core_links", {}).items():
+        model_field = model_cls._meta.get_field(rname)
+        targets = list(restrict_queryset(model_field.related_model.objects.filter(pk__in=pks), user, "view"))
+        if model_field.many_to_many:
+            m2m_pending[rname] = targets
+        else:
+            setattr(obj, rname, targets[0] if targets else None)
+
     if existing is None and rtype in ("Fabric", "Orchestrator") and default_status is not None and not obj.status_id:
         obj.status = default_status
 
@@ -993,6 +1001,31 @@ def apply_operations(
     return counts
 
 
+def remember_core_links(operations: list[dict[str, Any]]) -> None:
+    """Note which Nautobot records a deleted record is linked to, so that an undo can link them again.
+
+    Documents name such links by an alias, which only works when somebody has mapped it.
+
+    Args:
+        operations: Record operations; deletions are completed in place.
+    """
+    records = _load_by_keys([op["key"] for op in operations if op["op"] == "delete"])
+    for op in operations:
+        record = records.get(canonical_json_bytes(op["key"])) if op["op"] == "delete" else None
+        if record is None:
+            continue
+        links = {}
+        for name in [name for name, spec in RECORD_SCHEMAS[op["key"][0]].refs.items() if _is_core_ref(spec)]:
+            if record._meta.get_field(name).many_to_many:
+                pks = [str(pk) for pk in getattr(record, name).values_list("pk", flat=True)]
+            else:
+                pks = [str(getattr(record, f"{name}_id"))] if getattr(record, f"{name}_id") else []
+            if pks:
+                links[name] = pks
+        if links:
+            op["core_links"] = links
+
+
 def _delete_record(user: Any, key: list[Any], action: str) -> int:
     """Delete one record and the tracking data that belongs to it."""
     obj = _lookup_existing_by_key(key)
@@ -1115,6 +1148,7 @@ def save_design(
             "DEPLOY_REQUIRED",
             "This change edits records that follow the APIC, so it can only be made by deploying it.",
         )
+    _check_savable(change)
     check_permissions(user, change)
     adoption_source = _adoption_source(user, change)
 
@@ -1134,6 +1168,8 @@ def save_design(
                 )
             if locked.digest != change.digest or locked.operations != change.operations:
                 raise ChangeConflictError("CHANGE_ALTERED", "The change was altered after review. Start a new one.")
+
+            _check_savable(locked)
 
             def _after_write(op: dict[str, Any], obj: Any) -> None:
                 if adoption_source is not None:
@@ -1176,6 +1212,36 @@ def save_design(
             last_updated=timezone.now(),
         )
         raise ValidationError(f"Nothing was saved: {reason}") from exc
+
+
+def apic_source(fabric: Fabric | None) -> Source | None:
+    """Return the active APIC source of a fabric.
+
+    Args:
+        fabric: Target fabric.
+
+    Returns:
+        Source, or ``None`` when the fabric is not connected to an APIC.
+    """
+    if fabric is None:
+        return None
+    return Source.objects.filter(
+        fabric=fabric, active=True, adapter_profile__in=AdapterProfileChoices.APIC_PROFILES
+    ).first()
+
+
+def _check_savable(change: Change) -> None:
+    """Refuse to save something that only makes sense on the fabric, or that would hide what is still there."""
+    error = ChangeConflictError(
+        "DEPLOY_REQUIRED", "This change affects what is on the fabric, so it can only be made by deploying it."
+    )
+    if change.kind in ("undo", "put_back") or any(op["op"] == "withdraw" for op in change.operations):
+        raise error
+    removed = [op["key"] for op in change.operations if op["op"] == "delete"]
+    if removed:
+        is_mirrored = any(row.authority != AuthorityChoices.LOCAL for row in _load_by_keys(removed).values())
+        if is_mirrored or apic_source(change.fabric) is not None:
+            raise error
 
 
 def _is_accepted(finding: Finding, record: dict[str, Any]) -> bool:

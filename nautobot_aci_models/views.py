@@ -24,6 +24,7 @@ from nautobot.apps.views import (
     ObjectListViewMixin,
     ObjectNotesViewMixin,
 )
+from rest_framework.permissions import IsAuthenticated
 
 from nautobot_aci_models.api.serializers import SERIALIZERS_BY_MODEL
 from nautobot_aci_models.app_settings import (
@@ -58,6 +59,7 @@ from nautobot_aci_models.permissions import (
     has_model_perm,
     restrict_queryset,
     user_can_access_root_and_object,
+    visible_workflow_records,
 )
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 from nautobot_aci_models.services.approvals import approval_summary
@@ -105,6 +107,23 @@ class FindingBaseUIViewSet(ObjectEditViewMixin, OperationalUIViewSet):  # pylint
     create = _RemovedAction()
 
 
+class ChangeBaseUIViewSet(OperationalUIViewSet):  # pylint: disable=abstract-method,nb-no-model-found
+    """Changes: the user's own, plus others that a permission grants, on fabrics the user may see."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get_required_permission(self) -> list[str]:
+        """Let people without the view permission in, because they can always see their own changes."""
+        required = super().get_required_permission()
+        return [name for name in required if name != "nautobot_aci_models.view_change"]
+
+    def get_queryset(self) -> Any:
+        """Apply the same rule as the REST API."""
+        if self.get_action() != "view":
+            return super().get_queryset()
+        return visible_workflow_records(self.queryset.all(), self.request.user)
+
+
 class SourceBaseUIViewSet(NautobotUIViewSet):  # pylint: disable=nb-no-model-found
     """Source UI that keeps the collection schedule in step with the form."""
 
@@ -119,6 +138,8 @@ def _ui_base_class(spec: ModelRouteSpec) -> type:
     """Return the base viewset for a model."""
     if spec.model is Finding:
         return FindingBaseUIViewSet
+    if spec.model is Change:
+        return ChangeBaseUIViewSet
     if spec.model is Source:
         return SourceBaseUIViewSet
     return OperationalUIViewSet if spec.read_only_api else NautobotUIViewSet

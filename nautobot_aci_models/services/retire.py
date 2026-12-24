@@ -22,7 +22,7 @@ from nautobot_aci_models.models import (
     SubjectFilter,
 )
 from nautobot_aci_models.services.deployer import apic_source, store_change_for
-from nautobot_aci_models.services.impact import other_users
+from nautobot_aci_models.services.impact import name_users, other_users
 from nautobot_aci_models.services.reversal import operation, records_under
 from nautobot_aci_models.services.transport import TransportError, build_source_transport
 
@@ -80,11 +80,9 @@ def plan_retirement(user: Any, target: ApplicationProfile | EndpointGroup) -> Re
         return True
 
     for bridge_domain in BridgeDomain.objects.filter(epgs__in=epgs).distinct().select_related("tenant", "context"):
-        users = other_users(bridge_domain, epg_ids)
-        users += [
-            f"L3Out {name}"
-            for name in BdOutside.objects.filter(bridge_domain=bridge_domain).values_list("l3out__name", flat=True)
-        ]
+        users = other_users(user, bridge_domain, epg_ids)
+        outside = BdOutside.objects.filter(bridge_domain=bridge_domain).select_related("l3out")
+        users += name_users(user, outside, lambda row: f"L3Out {row.l3out.name}")
         _take(bridge_domain, users)
         note = {
             "name": sentence(record_label(bridge_domain.context.get_intent_key())),
@@ -93,16 +91,12 @@ def plan_retirement(user: Any, target: ApplicationProfile | EndpointGroup) -> Re
         if note not in result.kept:
             result.kept.append(note)
     contracts = Contract.objects.filter(bindings__epg__in=epgs).distinct().select_related("tenant")
-    removed_contracts = [item for item in contracts if _take(item, _contract_users(item, epg_ids))]
+    removed_contracts = [item for item in contracts if _take(item, _contract_users(user, item, epg_ids))]
     filters = Filter.objects.filter(subject_attachments__subject__contract__in=removed_contracts).distinct()
     for item in filters.select_related("tenant"):
         elsewhere = SubjectFilter.objects.filter(aci_filter=item).exclude(subject__contract__in=removed_contracts)
-        _take(
-            item,
-            sorted(
-                {f"contract {row.subject.contract.name}" for row in elsewhere.select_related("subject__contract")[:10]}
-            ),
-        )
+        users = Contract.objects.filter(subjects__subject_filters__in=elsewhere)
+        _take(item, name_users(user, users, lambda row: f"contract {row.name}"))
 
     ordered, _findings = sort_records_topologically(list(found.values()), allow_missing_external=True)
     result.records = ordered
@@ -112,12 +106,13 @@ def plan_retirement(user: Any, target: ApplicationProfile | EndpointGroup) -> Re
     return result
 
 
-def _contract_users(contract: Contract, excluded_epgs: set[Any]) -> list[str]:
+def _contract_users(user: Any, contract: Contract, excluded_epgs: set[Any]) -> list[str]:
     """Return what else provides or consumes a contract."""
     others = ContractBinding.objects.filter(contract=contract).exclude(epg__in=excluded_epgs)
-    users = [str(item.target) for item in others[:10]]
-    exported = contract.exported_interfaces.values_list("name", flat=True)[:5]
-    return users + [f"contract interface {name}" for name in exported]
+    return [
+        *name_users(user, others, lambda row: str(row.target)),
+        *name_users(user, contract.exported_interfaces.all(), lambda row: f"contract interface {row.name}"),
+    ]
 
 
 def add_live_endpoints(result: Retirement) -> None:

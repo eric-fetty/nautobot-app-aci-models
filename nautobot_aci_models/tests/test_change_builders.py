@@ -8,6 +8,7 @@ from unittest import mock
 from django.urls import reverse
 from nautobot.dcim.models import Cable, Device, DeviceType, Interface, Location, LocationType, Manufacturer
 from nautobot.extras.models import Role, Status
+from nautobot.ipam.models import VLAN, VLANGroup
 
 from nautobot_aci_models.models import (
     AccessPath,
@@ -31,7 +32,8 @@ from nautobot_aci_models.models import (
 from nautobot_aci_models.services import deployer, retire
 from nautobot_aci_models.services.application_copy import Destination, draft_copy, plan_copy
 from nautobot_aci_models.services.bulk import BulkPlanner, parse_table
-from nautobot_aci_models.services.deployer import draft_undo
+from nautobot_aci_models.services.deployer import deploy_change, draft_undo, prepare_change
+from nautobot_aci_models.services.planner import ChangeConflictError, save_design
 from nautobot_aci_models.services.ports import PortResolver
 from nautobot_aci_models.services.retire import add_live_endpoints, draft_retirement, plan_retirement
 from nautobot_aci_models.tests.test_changes import PORT, ChangeTestCase
@@ -217,6 +219,43 @@ class RetireTests(ApplicationTestCase):
         # This includes a setting that the app does not model.
         self.assertEqual(self.apic.objects, before)
         self.assertEqual(EndpointGroup.objects.filter(application__name="legacy").count(), 2)
+
+    def test_nothing_unreviewed_or_orchestrated_is_deleted(self) -> None:
+        change = draft_retirement(self.admin, plan_retirement(self.admin, self.old_app))
+        prepare_change(change, transport=self.apic)
+        added = "uni/tn-shop/ap-legacy/epg-new"
+        self.apic.objects[added] = {"name": "new"}
+        change = deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
+        self.assertEqual((change.status, self.apic.sent), ("failed", []))
+        self.assertIn("Something inside application legacy was added", change.result["error"])
+        self.apic.objects[added]["annotation"] = "orchestrator:msc-shadow:no"
+        prepare_change(change, transport=self.apic)
+        self.assertIn("Nexus Dashboard Orchestrator manages", " ".join(change.deploy_notes["blockers"]))
+
+    def test_takeover_by_an_orchestrator_stops_a_waiting_change(self) -> None:
+        change = draft_retirement(self.admin, plan_retirement(self.admin, self.old_app))
+        prepare_change(change, transport=self.apic)
+        self.apic.objects["uni/tn-shop"]["annotation"] = "orchestrator:msc-shadow:no"
+        change = deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
+        self.assertEqual((change.status, self.apic.sent), ("failed", []))
+
+    def test_links_to_nautobot_survive_and_mirrored_records_cannot_be_deleted_by_saving(self) -> None:
+        vlan = VLAN.objects.create(
+            vid=150,
+            name="legacy",
+            vlan_group=VLANGroup.objects.create(name="shop"),
+            status=Status.objects.get_for_model(VLAN).first(),
+        )
+        binding = StaticBinding.objects.get(epg__application=self.old_app)
+        StaticBinding.objects.filter(pk=binding.pk).update(vlan=vlan)
+        change = draft_retirement(self.admin, plan_retirement(self.admin, self.old_app))
+        with self.assertRaises(ChangeConflictError) as caught:
+            save_design(self.admin, change, digest=change.digest)
+        self.assertEqual(caught.exception.code, "DEPLOY_REQUIRED")
+        change = self.deploy(change)
+        undo = self.deploy(draft_undo(self.admin, change))
+        self.assertIsNone(undo.result.get("nautobot_error"))
+        self.assertEqual(StaticBinding.objects.get(epg__application__name="legacy").vlan, vlan)
 
     def test_active_devices_and_the_name_must_be_confirmed(self) -> None:
         self.apic.endpoints["uni/tn-shop/ap-legacy/epg-front"] = [{"mac": "00:00:5E:00:53:01", "ip": "198.51.100.9"}]

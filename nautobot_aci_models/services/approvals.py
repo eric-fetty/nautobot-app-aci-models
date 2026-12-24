@@ -24,7 +24,7 @@ from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices
-from nautobot_aci_models.models import Change
+from nautobot_aci_models.models import Change, Fabric
 from nautobot_aci_models.services.deployer import compute_deploy_digest, deploy_obstacle
 from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError
 from nautobot_aci_models.services.schedules import job_arguments
@@ -39,7 +39,8 @@ _PARKED_CONSTRAINTS = {"job_model__module_name": JOB_MODULE, "job_model__job_cla
 
 # What Nautobot asks of an approver, limited to the approvals of this app: name, model, actions, constraints.
 _APPROVER_PERMISSIONS = (
-    ("ACI Models - Approver (Changes)", Change, ["view"], {}),
+    ("ACI Models - Approver (Fabrics)", Fabric, ["view"], {}),
+    ("ACI Models - Approver (Changes)", Change, ["view"], {"scheduled_job__isnull": False}),
     (
         "ACI Models - Approver (Requests)",
         ApprovalWorkflow,
@@ -288,6 +289,9 @@ def approval_obstacle(change: Change, job_result: Any) -> str:
         others = stage.approval_workflow_stage_responses.filter(state=ApprovalWorkflowStateChoices.APPROVED).exclude(
             user_id__in=[schedule.user_id, change.created_by_id]
         )
-        if not others.exists():
-            return "Somebody other than the person who created and requested this change must approve it."
+        needed = max(stage.approval_workflow_stage_definition.min_approvers, 1)
+        if others.values("user_id").distinct().count() < needed:
+            if needed == 1:
+                return "Somebody other than the person who created and requested this change must approve it."
+            return f"This needs {needed} approvals from people who didn't create or request the change."
     return ""

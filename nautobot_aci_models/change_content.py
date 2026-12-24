@@ -12,7 +12,7 @@ from nautobot_aci_models.choices import ChangeStatusChoices
 from nautobot_aci_models.intent.describe import record_label, record_scope, sentence
 from nautobot_aci_models.models import Change
 from nautobot_aci_models.permissions import restrict_queryset
-from nautobot_aci_models.services.deployer import apic_source, deploy_obstacle
+from nautobot_aci_models.services.deployer import apic_source, can_check_outcome, can_work_on, deploy_obstacle
 from nautobot_aci_models.services.describe_change import (
     change_operation_rows,
     change_outcome,
@@ -92,15 +92,14 @@ def available_actions(change: Change, user: Any) -> dict[str, Any]:
     is_prepared = change.prepared_at is not None
     waiting = change.status in (ChangeStatusChoices.AWAITING_APPROVAL, ChangeStatusChoices.SCHEDULED)
     workflow = change.scheduled_job.associated_approval_workflows.first() if change.scheduled_job else None
-    job_done = change.job_result is None or change.job_result.date_done is not None
     return {
         "can_edit": change.is_editable and is_author,
         "can_save_design": is_open
         and is_author
         and change.kind not in ("put_back", "undo")
-        and not any(op.get("mirrored") or op["op"] == "delete" for op in change.operations)
-        and any((change.counts or {}).get(name) for name in ("create", "update")),
-        "can_prepare": is_open and source is not None,
+        and not any(op.get("mirrored") or (op["op"] == "delete" and source) for op in change.operations)
+        and any((change.counts or {}).get(name) for name in ("create", "update", "delete")),
+        "can_prepare": is_open and source is not None and can_work_on(user, change),
         "can_deploy": is_open
         and is_prepared
         and change.device_operations
@@ -113,8 +112,7 @@ def available_actions(change: Change, user: Any) -> dict[str, Any]:
         "needs_approval": get_setting("require_approval"),
         "can_withdraw": waiting and (is_author or not obstacle),
         "approval": workflow,
-        "can_check": change.status == ChangeStatusChoices.UNKNOWN
-        or (change.status == ChangeStatusChoices.DEPLOYING and job_done),
+        "can_check": can_check_outcome(change),
         "can_undo": change.status in (ChangeStatusChoices.DEPLOYED, ChangeStatusChoices.PARTLY_DEPLOYED)
         and not deploy_obstacle(user, change),
     }

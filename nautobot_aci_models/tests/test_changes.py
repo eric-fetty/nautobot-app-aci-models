@@ -85,7 +85,7 @@ class ChangeTestCase(TestCase):
             set_setting(name, False)
             self.addCleanup(set_setting, name, False)
         set_setting("deploy_enabled", True)
-        for name in ("FAULT_WAIT_SECONDS", "TURN_WAIT_SECONDS"):
+        for name in ("FAULT_WAIT_SECONDS", "TURN_WAIT_SECONDS", "SETTLE_WAIT_SECONDS"):
             patcher = mock.patch.object(deployer, name, 0)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -227,6 +227,56 @@ class DeployTests(ChangeTestCase):
         self.assertEqual(change.status, "deployed", change.result)
         self.assertEqual(change.result["faults"], [{"code": "F0467", "message": "eth1/9 due to Invalid Path"}])
 
+    def test_a_late_result_is_not_mistaken_for_a_failure(self) -> None:
+        self.apic.lose_contact = "before"
+        change = self.deploy(self.draft())
+        self.assertEqual(change.status, "unknown")
+        self.apic.lose_contact = ""
+        # Checked too early, the answer is still open. Later, what the fabric shows is final.
+        self.assertEqual(check_outcome(self.admin, change, transport=self.apic).status, "unknown")
+        change.result["started_at"] = (timezone.now() - timedelta(minutes=10)).isoformat()
+        change.save()
+        self.assertEqual(check_outcome(self.admin, change, transport=self.apic).status, "failed")
+
+    def test_a_worker_that_was_killed_does_not_block_the_fabric_for_good(self) -> None:
+        change = self.draft()
+        prepare_change(change, transport=self.apic)
+        job = Job.objects.filter(module_name="nautobot_aci_models.jobs").first()
+        result = JobResult.objects.create(name="deploy", job_model=job, user=self.admin)
+        started = timezone.now().isoformat()
+        Change.objects.filter(pk=change.pk).update(
+            status="deploying", job_result=result, result={"started_at": started}
+        )
+        change.refresh_from_db()
+        with self.assertRaises(ChangeConflictError):
+            check_outcome(self.admin, change, transport=self.apic)
+        change.result["started_at"] = (timezone.now() - timedelta(hours=1)).isoformat()
+        change.save()
+        self.assertEqual(check_outcome(self.admin, change, transport=self.apic).status, "failed")
+
+    def test_later_edits_in_nautobot_survive_a_deployment_and_its_undo(self) -> None:
+        change = self.edit(self.bd, arp_flooding=True, description="Web servers")
+        BridgeDomain.objects.filter(pk=self.bd.pk).update(ip_learning=False)
+        change = self.deploy(change)
+        self.bd.refresh_from_db()
+        self.assertEqual((self.bd.arp_flooding, self.bd.description, self.bd.ip_learning), (True, "Web servers", False))
+        self.deploy(draft_undo(self.admin, change))
+        self.bd.refresh_from_db()
+        self.assertEqual((self.bd.arp_flooding, self.bd.description), (False, ""))
+        self.assertEqual(self.bd.ip_learning, False)
+
+    def test_comparing_never_overwrites_a_deployment_that_started_meanwhile(self) -> None:
+        change = self.draft()
+
+        def _deployed_elsewhere(dns: list) -> dict:
+            Change.objects.filter(pk=change.pk).update(status="deploying")
+            return FakeApic.read_objects(self.apic, dns)
+
+        with mock.patch.object(self.apic, "read_objects", _deployed_elsewhere):
+            with self.assertRaises(ChangeConflictError):
+                prepare_change(change, transport=self.apic)
+        self.assertEqual(Change.objects.get(pk=change.pk).status, "deploying")
+
     def test_edit_of_a_mirrored_record_must_be_deployed_and_touches_nothing_else(self) -> None:
         change = self.edit(self.bd, arp_flooding=True)
         with self.assertRaises(ChangeConflictError) as caught:
@@ -277,7 +327,7 @@ class DeployTests(ChangeTestCase):
         self.assertEqual(self.deploy(change).status, "deployed")
 
     def test_lost_contact_is_resolved_by_reading_back(self) -> None:
-        for lost, expected, vid in (("after", "deployed", 140), ("before", "failed", 141)):
+        for lost, expected, vid in (("after", "deployed", 140), ("before", "unknown", 141)):
             with self.subTest(lost=lost):
                 self.apic.lose_contact = lost
                 change = self.deploy(self.draft(segment=f"db-{lost}", vid=vid))
@@ -367,6 +417,11 @@ class DeployTests(ChangeTestCase):
             ObjectPermission.objects.get(name=name).users.add(user)
         change = self.draft(user)
         prepare_change(change, transport=self.apic)
+        # Seeing your own changes takes no extra permission, in the list or on their page.
+        self.client.force_login(user)
+        self.assertContains(self.client.get(change.get_absolute_url()), "Deploy now")
+        listed = self.client.get(reverse("plugins:nautobot_aci_models:change_list"), headers={"HX-Request": "true"})
+        self.assertContains(listed, change.get_absolute_url())
         change = deploy_change(user, change, digest=change.deploy_digest, transport=self.apic)
         self.assertEqual(change.status, "deployed", change.result)
         undo = draft_undo(user, change)
@@ -452,6 +507,17 @@ class ApprovalTests(ChangeTestCase):
         self._answer(change, self.admin, ApprovalWorkflowStateChoices.APPROVED)
         self.assertIn("Somebody other than", approval_obstacle(change, JobResult(scheduled_job=change.scheduled_job)))
 
+    def test_own_approval_does_not_fill_one_of_two_places(self) -> None:
+        stage = self.definition.approval_workflow_stage_definitions.get()
+        stage.min_approvers = 2
+        stage.validated_save()
+        change = self._request()
+        self._answer(change, self.admin, ApprovalWorkflowStateChoices.APPROVED)
+        colleague = User.objects.create_user(username="aci_colleague", password="pass")
+        self._answer(change, colleague, ApprovalWorkflowStateChoices.APPROVED)
+        self.assertEqual(change.status, "scheduled")
+        self.assertIn("2 approvals", approval_obstacle(change, JobResult(scheduled_job=change.scheduled_job)))
+
     def test_denied_and_withdrawn_changes_can_be_used_again(self) -> None:
         change = self._request()
         approver = User.objects.create_user(username="aci_denier", password="pass")
@@ -521,6 +587,15 @@ class JobAndApiTests(ChangeTestCase):
             change = request_deployment(self.admin, change, digest=change.deploy_digest)
         self.assertEqual(withdraw_request(self.admin, change).status, "canceled")
         arguments = {"change": change.pk, "digest": change.deploy_digest}
+        # Canceled while the job was already waiting for its turn.
+        with self.assertRaises(ChangeConflictError):
+            deploy_change(
+                self.admin,
+                change,
+                digest=change.deploy_digest,
+                transport=self.apic,
+                job_result=JobResult(user=self.admin),
+            )
         self.assertEqual(self.run_job(job, arguments).status, "FAILURE")
         change.refresh_from_db()
         self.assertEqual(change.status, "canceled")
@@ -610,6 +685,14 @@ class ImpactAndPageTests(ChangeTestCase):
             self.assertEqual(self.client.get(url).status_code, 404)
         step = reverse("plugins:nautobot_aci_models:change_step", kwargs={"pk": change.pk, "step": "prepare"})
         self.assertEqual(self.client.post(step).status_code, 404)
+
+    def test_changes_of_hidden_fabrics_stay_hidden_whatever_the_permission(self) -> None:
+        user = User.objects.create_user(username="aci_blind", password="pass")
+        ObjectPermission.objects.get(name="ACI Models - Deployer").users.add(user)
+        change = self.draft()
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(change.get_absolute_url()).status_code, 404)
+        self.assertEqual(self.client.get("/api/plugins/nautobot-aci-models/changes/").json()["count"], 0)
 
     def test_control_moves_the_whole_tenant(self) -> None:
         url = reverse("plugins:nautobot_aci_models:tenant_control", kwargs={"pk": self.tenant.pk})

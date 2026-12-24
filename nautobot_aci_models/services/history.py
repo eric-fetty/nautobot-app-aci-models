@@ -18,6 +18,7 @@ from nautobot_aci_models.adapters.apic_events import (
     DELETED,
     MODIFIED,
     contract_role,
+    hide_secrets,
     is_automatic,
     is_configuration,
     locate_record,
@@ -179,6 +180,7 @@ class _EventBuilder:
         self, dn: str, action: str, rows: list[dict[str, str]], *, fallback: str = "", **values: Any
     ) -> FabricEvent:
         """Build one unsaved event."""
+        dn, fallback, rows = hide_secrets(dn, fallback, rows)
         vendor_class = class_of(dn) if dn.startswith("uni/tn-") else ""
         readable = readable_values(vendor_class, rows)
         key, part = locate_record(self.root, dn)
@@ -201,10 +203,16 @@ class _EventBuilder:
         )
 
     def _relation_key(self, owner: list[Any] | None, part: str) -> list[Any] | None:
-        """Return the record behind a relation, such as an EPG that provides a contract."""
+        """Return the record behind a relation, such as an EPG that provides a contract.
+
+        Anything else below a record isn't modeled. It must never pass for its owner, because reversing the event
+        would then change or remove the owner.
+        """
+        if owner is not None and relation_field(part):
+            return owner
         role = contract_role(part)
         if role is None or owner is None or owner[0] != "EndpointGroup":
-            return owner
+            return None
         tenant = owner[1][1][2]
         lookup = (tenant, role[1])
         if lookup not in self.contracts:
@@ -216,7 +224,7 @@ class _EventBuilder:
             match = next((item for item in found if item.tenant.name == tenant), None) or found.first()
             self.contracts[lookup] = match.get_intent_key() if match else None
         contract = self.contracts[lookup]
-        return ["ContractBinding", owner, role[0], contract] if contract else owner
+        return ["ContractBinding", owner, role[0], contract] if contract else None
 
 
 def _digest(key: list[Any] | None) -> str:

@@ -565,17 +565,65 @@ def _check_containers(result: Preparation, live: LiveState, planned: set[str]) -
 
 def _check_owners(result: Preparation, live: LiveState) -> None:
     """Refuse objects managed by Nexus Dashboard Orchestrator, and mention other tools."""
+    result.blockers.extend(orchestrated(result.operations, live))
     for item in result.operations:
-        for dn in (item["dn"], *reversed(ancestors(item["dn"]))):
-            owner = managing_tool(live.get(dn) or {})
-            if owner == "msc":
-                result.blockers.append(
-                    f"{sentence(describe_dn(dn))} is managed by Nexus Dashboard Orchestrator. Change it there."
-                )
-            elif owner and dn == item["dn"]:
-                result.warnings.append(f"{sentence(describe_dn(dn))} is managed by {owner}, which may change it back.")
-            if owner:
-                break
+        owner = managing_tool(live.get(item["dn"]) or {})
+        if owner and owner != "msc":
+            result.warnings.append(
+                f"{sentence(describe_dn(item['dn']))} is managed by {owner}, which may change it back."
+            )
+
+
+def orchestrated(operations: list[dict[str, Any]], live: LiveState) -> list[str]:
+    """Find objects that Nexus Dashboard Orchestrator manages, among those a change touches and their parents.
+
+    Args:
+        operations: Device operations.
+        live: Current values.
+
+    Returns:
+        One sentence per object.
+    """
+    found = {}
+    for item in operations:
+        for dn in (item["dn"], *ancestors(item["dn"])):
+            if managing_tool(live.get(dn) or {}) == "msc":
+                found[dn] = f"{sentence(describe_dn(dn))} is managed by Nexus Dashboard Orchestrator. Change it there."
+    return list(found.values())
+
+
+def orchestrated_inside(node: dict[str, Any]) -> bool:
+    """Return True when an object, or anything below it, belongs to Nexus Dashboard Orchestrator.
+
+    Args:
+        node: Full subtree from APIC.
+
+    Returns:
+        True when an orchestrator would lose something.
+    """
+    body = next(iter(node.values()))
+    return managing_tool(body.get("attributes", {})) == "msc" or any(
+        orchestrated_inside(child) for child in body.get("children", [])
+    )
+
+
+def same_tree(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Compare two documents from :func:`restorable_tree`, ignoring the order of children.
+
+    Args:
+        left: Document.
+        right: Document.
+
+    Returns:
+        True when they describe the same configuration.
+    """
+    return _sorted_tree(left) == _sorted_tree(right)
+
+
+def _sorted_tree(node: dict[str, Any]) -> bytes:
+    cls, body = next(iter(node.items()))
+    children = sorted(_sorted_tree(child).decode() for child in body.get("children", []))
+    return canonical_json_bytes([cls, body.get("attributes", {}), children])
 
 
 def managing_tool(attributes: Attrs) -> str:

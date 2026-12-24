@@ -49,13 +49,13 @@ While deploying, Nautobot:
 | **Deployed** | Yes, and confirmed | Undo it |
 | **Failed** | No. Nothing was changed | Read the reason, fix it, and compare again |
 | **Partly Deployed** | Some of it. The page marks each object | Undo the part that worked |
-| **Outcome Unknown** | Contact was lost while sending | Select **Check outcome**. Nautobot reads the fabric to find out |
+| **Outcome Unknown** | Contact was lost while sending | Wait a few minutes, then select **Check outcome**. Nautobot reads the fabric to find out |
 | **Denied** | No | Request approval again |
 | **Canceled** | No | Deploy it again |
 | **Saved In Nautobot Only** | No | Nothing more |
 | **Undone** | No longer | Nothing more |
 
-Find all of them under **Cisco ACI > Changes**. You always see your own. To see other people's, you need the Viewer profile.
+Find all of them under **Cisco ACI > Changes**. You always see your own. To see other people's, you need the Viewer profile, and access to the fabric.
 
 ### Undo a change
 

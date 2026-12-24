@@ -28,7 +28,7 @@ Select **Put it back** next to a change. The app drafts the reverse of just that
 The button is missing when:
 
 - the change was deployed from Nautobot. Open it and use [Undo](changes.md#undo-a-change) instead.
-- the app [cannot deploy](changes.md#what-can-be-deployed) that kind of object.
+- the app [cannot deploy](changes.md#what-can-be-deployed) that kind of object, or does not model that setting.
 
 A removed object can be restored only if Nautobot had read it before it was removed.
 

@@ -37,7 +37,7 @@ from nautobot_aci_models.permissions import (
     visible_workflow_records,
 )
 from nautobot_aci_models.services.approvals import request_deployment, withdraw_request
-from nautobot_aci_models.services.deployer import apic_source, check_outcome, draft_undo, prepare_change
+from nautobot_aci_models.services.deployer import apic_source, can_work_on, check_outcome, draft_undo, prepare_change
 from nautobot_aci_models.services.describe_change import field_label, format_value
 from nautobot_aci_models.services.history import group_events, refresh_events
 from nautobot_aci_models.services.impact import impact_of_record
@@ -120,6 +120,8 @@ class ChangeActionView(LoginRequiredMixin, View):
         return redirect(change.get_absolute_url())
 
     def _prepare(self, request: HttpRequest, change: Change) -> None:
+        if not can_work_on(request.user, change):
+            raise ChangePermissionError("Only the author or somebody who can deploy this change can compare it.")
         change = prepare_change(change)
         if change.deploy_notes["blockers"]:
             messages.warning(request, "This change can't be deployed yet. The reasons are listed below.")
@@ -186,7 +188,8 @@ class ChangeEditView(LoginRequiredMixin, View):
         form = ChangeDetailsForm(request.POST, instance=change)
         if not form.is_valid():
             return render(request, self.template_name, {"change": change, "form": form})
-        form.save()
+        # The change may be deployed at this moment, so nothing but the form's own fields is written.
+        change.save(update_fields=[*form.cleaned_data, "last_updated"])
         return redirect(change.get_absolute_url())
 
 

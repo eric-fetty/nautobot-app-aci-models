@@ -14,9 +14,9 @@ from nautobot_aci_models.models import EndpointGroup, FabricEvent, Finding, Obse
 from nautobot_aci_models.services import deployer
 from nautobot_aci_models.services.history import group_events, record_snapshot_events, refresh_events
 from nautobot_aci_models.services.impact import impact_of_change
-from nautobot_aci_models.services.planner import save_design
+from nautobot_aci_models.services.planner import ChangeConflictError, save_design
 from nautobot_aci_models.services.reconciliation import purge_expired_data
-from nautobot_aci_models.services.reversal import draft_accept, draft_enforce, draft_put_back, set_control
+from nautobot_aci_models.services.reversal import can_put_back, draft_accept, draft_enforce, draft_put_back, set_control
 from nautobot_aci_models.tests.test_changes import PORT, ChangeTestCase
 
 WHAT_CHANGED = "plugins:nautobot_aci_models:what_changed"
@@ -183,6 +183,32 @@ class PutBackTests(HistoryTestCase):
         change = self.deploy(draft_put_back(self.admin, FabricEvent.objects.get()))
         self.assertEqual(self.apic.objects[self.dn(7)]["encap"], "vlan-120")
         self.assertEqual(impact_of_change(self.admin, change).port_total, 1)
+
+    def test_a_setting_below_a_record_never_passes_for_the_record(self) -> None:
+        for dn in (
+            "uni/tn-shop/monepg-audit",
+            "uni/tn-shop/BD-bd-web/rsBDToOut-core",
+            "uni/tn-shop/ap-store/epg-epg-web/rsconsIf-shared",
+            "uni/tn-shop/ap-store/epg-epg-web/rsprov-not-in-nautobot",
+            "uni/tn-shop/BD-bd-web/rsctx",
+        ):
+            self.audit(dn, "creation", "name:x")
+        refresh_events(self.source, transport=self.apic)
+        self.assertGreaterEqual(FabricEvent.objects.count(), 3)
+        for event in FabricEvent.objects.all():
+            with self.subTest(event=event.external_key):
+                self.assertFalse(can_put_back(event))
+                with self.assertRaises(ChangeConflictError):
+                    draft_put_back(self.admin, event)
+
+    def test_community_strings_are_not_stored(self) -> None:
+        self.audit("uni/fabric/snmppol-default/community-s3cr3t", "creation", "name:s3cr3t", descr="community s3cr3t")
+        self.audit("uni/fabric/snmppol-default/user-ops", "modification", "authKey (Old: s3cr3t, New: other)")
+        refresh_events(self.source, transport=self.apic)
+        self.assertEqual(FabricEvent.objects.count(), 2)
+        for event in FabricEvent.objects.all():
+            stored = f"{event.external_key} {event.summary} {event.differences}"
+            self.assertNotIn("s3cr3t", stored)
 
     def test_drift_can_be_accepted_or_put_back(self) -> None:
         set_control(self.admin, self.tenant, in_nautobot=True)

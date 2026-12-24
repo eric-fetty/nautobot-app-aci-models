@@ -11,6 +11,7 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from nautobot_aci_models.adapters.apic_deploy import (
     CONFIRMED,
@@ -23,17 +24,20 @@ from nautobot_aci_models.adapters.apic_deploy import (
     has_secret,
     moved_since,
     needed_dns,
+    orchestrated,
+    orchestrated_inside,
     prepare,
     record_dn,
     record_objects,
     restorable_tree,
+    same_tree,
     same_value,
     watched_attributes,
     why_unwritable,
 )
 from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
-from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
+from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
 from nautobot_aci_models.models import (
@@ -43,7 +47,6 @@ from nautobot_aci_models.models import (
     Finding,
     GatewaySubnet,
     Realization,
-    Source,
     StaticBinding,
 )
 from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
@@ -51,11 +54,13 @@ from nautobot_aci_models.services.planner import (
     DRAFT_RETENTION_HOURS,
     ChangeConflictError,
     ChangePermissionError,
+    apic_source,
     apply_operations,
     check_permissions,
     check_unaltered,
     close_drift,
     compute_base_revision,
+    remember_core_links,
     removal_action,
     store_change,
 )
@@ -72,6 +77,13 @@ from nautobot_aci_models.services.transport import (
 # New configuration can raise faults for a few seconds while the fabric allocates IDs. Only lasting ones matter.
 FAULT_WAIT_SECONDS = 5
 FAULT_CHECKS = 4
+# After contact was lost, how long to keep looking for the result before leaving it to the user.
+SETTLE_WAIT_SECONDS = 5
+SETTLE_CHECKS = 6
+# A request can't still be running after this, so what the fabric shows is the final answer.
+SETTLED_AFTER = timedelta(minutes=5)
+# Longer than the deployment job can run. A worker that was killed never says that it stopped.
+ABANDONED_AFTER = timedelta(minutes=25)
 MAX_FAULT_READS = 5
 MAX_CHANGES_PER_QUERY = 500
 # Lifecycle states of a fault whose cause is already gone.
@@ -87,25 +99,6 @@ _DEPLOYABLE = (
     ChangeStatusChoices.DENIED,
 )
 _UNDOABLE = (ChangeStatusChoices.DEPLOYED, ChangeStatusChoices.PARTLY_DEPLOYED)
-
-
-def apic_source(fabric: Fabric | None) -> Source | None:
-    """Return the active APIC source of a fabric.
-
-    Args:
-        fabric: Target fabric.
-
-    Returns:
-        Source, or ``None`` when the fabric is not connected to an APIC.
-    """
-    if fabric is None:
-        return None
-    return Source.objects.filter(
-        fabric=fabric,
-        active=True,
-        adapter_profile__in=AdapterProfileChoices.APIC_PROFILES,
-        primary_integration__isnull=False,
-    ).first()
 
 
 def deploy_obstacle(user: Any, change: Change) -> str:
@@ -134,6 +127,19 @@ def deploy_obstacle(user: Any, change: Change) -> str:
     except ChangePermissionError as exc:
         return str(exc)
     return ""
+
+
+def can_work_on(user: Any, change: Change) -> bool:
+    """Return True for the author of a change, and for people who may deploy it.
+
+    Args:
+        user: Requesting user.
+        change: Target change.
+
+    Returns:
+        True when the user may compare the change with the fabric.
+    """
+    return change.created_by_id == user.pk or not deploy_obstacle(user, change)
 
 
 def compute_deploy_digest(change: Change) -> str:
@@ -181,21 +187,27 @@ def prepare_change(change: Change, *, transport: ApicHttpsTransport | None = Non
     finally:
         client.close()
     touched = {item["dn"] for item in plan.operations}
-    change.live_before = {
+    prepared = {}
+    prepared["live_before"] = {
         dn: watched_attributes(class_of(dn), live[dn]) if dn in touched else ({} if live[dn] is not None else None)
         for dn in sorted(live)
         if dn not in ports
     }
-    change.device_operations = plan.operations
-    change.deploy_notes = {"blockers": plan.blockers, "warnings": plan.warnings}
-    change.deploy_digest = compute_deploy_digest(change)
-    change.prepared_at = timezone.now()
+    prepared["device_operations"] = plan.operations
+    prepared["deploy_notes"] = {"blockers": plan.blockers, "warnings": plan.warnings}
+    prepared["prepared_at"] = timezone.now()
     # An earlier attempt that was denied, canceled or refused no longer says anything about this version.
-    change.status = ChangeStatusChoices.DRAFT
-    change.result = {}
-    change.completed_at = None
-    change.purge_at = change.purge_at or timezone.now() + timedelta(hours=DRAFT_RETENTION_HOURS)
-    change.save()
+    prepared.update(status=ChangeStatusChoices.DRAFT, result={}, completed_at=None)
+    prepared["purge_at"] = change.purge_at or timezone.now() + timedelta(hours=DRAFT_RETENTION_HOURS)
+    with transaction.atomic():
+        # Reading the fabric takes a while. The change may have been deployed or submitted since.
+        locked = Change.objects.select_for_update().get(pk=change.pk)
+        if not locked.is_editable or locked.digest != change.digest:
+            raise ChangeConflictError("NOT_A_DRAFT", "This change was used while it was being compared.")
+        for name, value in prepared.items():
+            setattr(change, name, value)
+        change.deploy_digest = compute_deploy_digest(change)
+        change.save(update_fields=[*prepared, "deploy_digest", "last_updated"])
     return change
 
 
@@ -311,6 +323,12 @@ def _capture_removed(client: ApicHttpsTransport, change: Change, plan: Any) -> N
                 f"{sentence(record_label(item['key']))} contains a password or key, which APIC never reveals. "
                 "It can't be deleted here, because it couldn't be restored."
             )
+        full = client.read_related(item["dn"], "rsp-subtree=full")
+        if any(orchestrated_inside(row) for row in [node, *full]):
+            plan.blockers.append(
+                f"{sentence(record_label(item['key']))} contains objects that Nexus Dashboard Orchestrator manages. "
+                "Remove those there first."
+            )
         extras = extra_children(node, item["dn"], known)
         if extras:
             shown = ", ".join(extras[:5]) + (f" and {len(extras) - 5} more" if len(extras) > 5 else "")
@@ -350,7 +368,12 @@ def deploy_change(
         source = apic_source(change.fabric)
         client = client or build_deploy_transport(source)
         say("Checking that the fabric is still as it was reviewed.")
-        moved = moved_since(change.live_before, client.read_objects(list(change.live_before)))
+        current = client.read_objects(list(change.live_before))
+        moved = [
+            *moved_since(change.live_before, current),
+            *(text.rstrip(".") for text in orchestrated(change.device_operations, current)),
+            *_changed_inside(client, change),
+        ]
         if moved:
             return _finish(
                 change, ChangeStatusChoices.FAILED, error=f"The fabric changed after review: {'; '.join(moved)}."
@@ -366,8 +389,22 @@ def deploy_change(
         raise
     try:
         return _conclude(user, change, client, problems, is_uncertain, say, faults_before=faults_before)
+    except Exception:
+        _finish(change, ChangeStatusChoices.UNKNOWN, error="Checking the result stopped unexpectedly. Check again.")
+        raise
     finally:
         _close(client)
+
+
+def _changed_inside(client: ApicHttpsTransport, change: Change) -> list[str]:
+    """Find objects to delete that contain something else than what was reviewed and can be restored."""
+    changed = []
+    for item in change.device_operations:
+        if item["action"] == "delete" and item.get("raw"):
+            node = client.read_tree(item["dn"])
+            if node is not None and not same_tree(restorable_tree(node, item["dn"]), item["raw"]):
+                changed.append(f"Something inside {record_label(item['key'])} was added, removed or changed")
+    return changed
 
 
 def _close(client: ApicWriteTransport | None) -> None:
@@ -400,7 +437,9 @@ def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
         # Locking the fabric makes deployments to it take turns.
         Fabric.objects.select_for_update().get(pk=change.fabric_id)
         locked = Change.objects.select_for_update().get(pk=change.pk)
-        if locked.status not in _DEPLOYABLE:
+        # A job may have waited for its turn, and the change may have been canceled in the meantime.
+        allowed = _DEPLOYABLE if job_result is None else (ChangeStatusChoices.SCHEDULED,)
+        if locked.status not in allowed:
             raise ChangeConflictError("ALREADY_USED", f"This change is already {locked.get_status_display().lower()}.")
         busy = Change.objects.filter(fabric_id=locked.fabric_id, status=ChangeStatusChoices.DEPLOYING).first()
         if busy is not None:
@@ -465,9 +504,17 @@ def _conclude(
 ) -> Change:
     """Read the fabric back and record what really happened."""
     operations = change.device_operations
+    dns = [item["dn"] for item in operations]
     try:
-        live = client.read_objects([item["dn"] for item in operations])
+        live = client.read_objects(dns)
         outcome = confirm(operations, live)
+        # A busy controller can still be working on a request that timed out.
+        for _attempt in range(SETTLE_CHECKS if is_uncertain else 0):
+            if all(message == CONFIRMED for message in outcome.values()):
+                break
+            time.sleep(SETTLE_WAIT_SECONDS)
+            live = client.read_objects(dns)
+            outcome = confirm(operations, live)
     except TransportError as exc:
         return _finish(change, ChangeStatusChoices.UNKNOWN, error=f"The fabric could not be read back: {exc.message}")
     for dn, message in outcome.items():
@@ -477,13 +524,15 @@ def _conclude(
     say(f"Confirmed {len(done)} of {len(outcome)} objects on the fabric.")
     if len(done) == len(outcome):
         status = ChangeStatusChoices.DEPLOYED
+    elif is_uncertain:
+        status = ChangeStatusChoices.UNKNOWN
     else:
         status = ChangeStatusChoices.PARTLY_DEPLOYED if done else ChangeStatusChoices.FAILED
     result: dict[str, Any] = {"outcome": outcome, "lost_contact": is_uncertain}
-    if done:
+    if done and status != ChangeStatusChoices.UNKNOWN:
         try:
             result["counts"] = _update_nautobot(user, change, outcome)
-        except (ValidationError, IntegrityError, ValueError, ChangePermissionError) as exc:
+        except (ValidationError, IntegrityError, ValueError, ChangePermissionError, ChangeConflictError) as exc:
             reason = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
             result["nautobot_error"] = reason
             say(f"The fabric was changed, but Nautobot could not be updated: {reason}")
@@ -534,9 +583,21 @@ def _is_done(op: dict[str, Any], outcome: dict[str, str]) -> bool:
     return all(outcome.get(dn, CONFIRMED) == CONFIRMED for dn in dns)
 
 
+def _only_differences(op: dict[str, Any]) -> dict[str, Any]:
+    """Limit an update to what it changes, so that edits made to the record since are kept."""
+    if op["op"] != "update":
+        return op
+    after = {"key": op["key"]}
+    for part in ("fields", "refs"):
+        old, new = op["before"].get(part, {}), op["after"].get(part, {})
+        # Blank values are left out of a record, so a value that is missing has to be cleared.
+        after[part] = {name: new.get(name) for name in {*old, *new} if old.get(name) != new.get(name)}
+    return {**op, "after": after}
+
+
 def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict[str, int]:
     """Apply the confirmed record changes to Nautobot."""
-    operations = [op for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
+    operations = [_only_differences(op) for op in change.operations if op["op"] != "withdraw" and _is_done(op, outcome)]
     source = apic_source(change.fabric)
     authorities: dict[str, str] = {}
 
@@ -619,17 +680,35 @@ def check_outcome(user: Any, change: Change, *, transport: ApicHttpsTransport | 
     Returns:
         The updated change.
     """
-    is_abandoned = change.status == ChangeStatusChoices.DEPLOYING and (
-        change.job_result is None or change.job_result.date_done is not None
-    )
-    if change.status != ChangeStatusChoices.UNKNOWN and not is_abandoned:
+    if not can_check_outcome(change):
         raise ChangeConflictError("OUTCOME_KNOWN", "The outcome of this change is already known.")
     check_permissions(user, change)
     client = transport or build_source_transport(apic_source(change.fabric))
     try:
-        return _conclude(user, change, client, {}, True, lambda message: None)
+        return _conclude(user, change, client, {}, not _is_older_than(change, SETTLED_AFTER), lambda message: None)
     finally:
         client.close()
+
+
+def can_check_outcome(change: Change) -> bool:
+    """Return True when nobody knows the result of a deployment, and nothing is working on it.
+
+    Args:
+        change: Change.
+
+    Returns:
+        True for an unknown outcome, or a deployment whose worker stopped.
+    """
+    if change.status != ChangeStatusChoices.DEPLOYING:
+        return change.status == ChangeStatusChoices.UNKNOWN
+    is_finished = change.job_result is None or change.job_result.date_done is not None
+    return is_finished or _is_older_than(change, ABANDONED_AFTER)
+
+
+def _is_older_than(change: Change, age: timedelta) -> bool:
+    """Return True when the deployment started longer ago than ``age``."""
+    started = parse_datetime(str((change.result or {}).get("started_at", "")))
+    return started is None or timezone.now() - started > age
 
 
 def draft_undo(user: Any, change: Change) -> Change:
@@ -673,6 +752,9 @@ def _reverse(op: dict[str, Any], sent: dict[str, dict[str, Any]]) -> dict[str, A
     if op["op"] in ("delete", "withdraw"):
         raw = items.get(record_dn(record["key"]), {}).get("raw")
         entry = {**base, "op": "create" if op["op"] == "delete" else "noop", "before": None, "after": op["before"]}
+        if "core_links" in op:
+            refs = {name: value for name, value in op["before"]["refs"].items() if name not in op["core_links"]}
+            entry.update(core_links=op["core_links"], after={**op["before"], "refs": refs})
         return {**entry, "raw": raw} if raw else entry
     if not items:
         return None
@@ -716,6 +798,7 @@ def store_change_for(
         New draft.
     """
     root_key = fabric.get_intent_key()
+    remember_core_links(operations)
     change, _findings = store_change(
         user,
         root_key=root_key,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -229,10 +230,28 @@ def _removal_risks(key: list[Any], removed: set[str]) -> list[str]:
     return [f"{sentence(record_label(contract))} is left without a {side}, so it no longer allows any traffic."]
 
 
-def other_users(record: Any, excluded_epgs: set[Any]) -> list[str]:
+def name_users(user: Any, queryset: QuerySet, describe: Callable[[Any], str]) -> list[str]:
+    """Name the records in a queryset that a user may see, and count the others.
+
+    Args:
+        user: Requesting user.
+        queryset: Records.
+        describe: Returns the name of one record.
+
+    Returns:
+        Names, ending with a count of hidden records.
+    """
+    visible = restrict_queryset(queryset, user, "view").distinct()
+    names = [describe(row) for row in visible[:10]]
+    rest = queryset.distinct().count() - len(names)
+    return [*names, f"{rest} more"] if rest and names else names or ([f"{rest} that you can't see"] if rest else [])
+
+
+def other_users(user: Any, record: Any, excluded_epgs: set[Any]) -> list[str]:
     """Return what else uses a shared record.
 
     Args:
+        user: Requesting user.
         record: Bridge domain, VRF, contract or filter.
         excluded_epgs: EPGs that are being removed.
 
@@ -240,11 +259,10 @@ def other_users(record: Any, excluded_epgs: set[Any]) -> list[str]:
         Names of other users; empty when nothing else needs it.
     """
     others = EndpointGroup.objects.filter(_epg_filter(record.intent_type, [record.pk])).exclude(pk__in=excluded_epgs)
-    users = [
-        f"EPG {epg.name} in application {epg.application.name}"
-        for epg in others.select_related("application").distinct()[:10]
-    ]
+    users = name_users(
+        user, others.select_related("application"), lambda epg: f"EPG {epg.name} in application {epg.application.name}"
+    )
     if record.intent_type == "Context" and not users:
         idle = BridgeDomain.objects.filter(context=record).exclude(epgs__in=excluded_epgs)
-        users = [f"bridge domain {name}" for name in idle.values_list("name", flat=True)[:10]]
+        users = name_users(user, idle, lambda row: f"bridge domain {row.name}")
     return users

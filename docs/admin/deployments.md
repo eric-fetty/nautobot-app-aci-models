@@ -56,14 +56,14 @@ The settings page links to the definition, and warns you while a group has no me
 - **Your edits are kept.** Turning the setting off and on again does not reset the definition.
 - **If somebody deletes the definition,** deployments stop instead of running without approval. Turn the setting off and on to create it again.
 
-Give approvers the Viewer profile too, so that they can open the EPGs and ports a change mentions.
+Approvers can see the names of all fabrics, and every change that was submitted for deployment. To limit an approver group to certain fabrics, add constraints to those permissions. Give approvers the Viewer profile too if they should open the EPGs and ports a change mentions.
 
 ## What protects the fabric
 
 | Risk | Protection |
 | --- | --- |
 | The change does something unexpected | Every object is listed before you deploy. What is sent is exactly what was reviewed |
-| Somebody else changed the fabric in the meantime | The affected objects are read again right before sending. Any difference stops the deployment |
+| Somebody else changed the fabric in the meantime | The affected objects, and everything inside objects that will be removed, are read again right before sending. Any difference stops the deployment |
 | A request fails halfway | The APIC applies each request completely or not at all. The app sends one per tenant, or a few for a very large change, and stops at the first refusal |
 | Contact is lost | Nothing is sent twice. The app reads the fabric to find out what happened |
 | The APIC accepts it, but it does not work | Every object is read back, and new faults are shown with the change |

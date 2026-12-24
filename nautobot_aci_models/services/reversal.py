@@ -7,8 +7,8 @@ from typing import Any
 from django.utils import timezone
 from nautobot.extras.models import ObjectMetadata
 
-from nautobot_aci_models.adapters.apic_deploy import design_attributes, why_unwritable
-from nautobot_aci_models.adapters.apic_events import CREATED, DELETED, relation_field
+from nautobot_aci_models.adapters.apic_deploy import design_attributes, record_dn, why_unwritable
+from nautobot_aci_models.adapters.apic_events import CREATED, DELETED, MODIFIED, relation_field
 from nautobot_aci_models.adapters.apic_mapping import decode_attributes
 from nautobot_aci_models.choices import AuthorityChoices
 from nautobot_aci_models.intent.canonical import canonical_json_bytes, compute_key_digest
@@ -135,7 +135,7 @@ def draft_put_back(user: Any, event: FabricEvent) -> Change:
         New draft.
     """
     key = event.record_key
-    reason = why_unwritable(key) if key else "This app doesn't model this setting, so it can't put it back."
+    reason = why_irreversible(event)
     if reason:
         raise ChangeConflictError("NOT_SUPPORTED", reason)
     if event.action == CREATED:
@@ -336,4 +336,26 @@ def can_put_back(event: FabricEvent) -> bool:
     Returns:
         True for tenant policy this app can write.
     """
-    return bool(event.record_key) and event.change_id is None and not why_unwritable(event.record_key)
+    return event.change_id is None and not why_irreversible(event)
+
+
+def why_irreversible(event: FabricEvent) -> str:
+    """Explain why an event can't be reversed, or return an empty string.
+
+    Args:
+        event: What happened.
+
+    Returns:
+        Reason in plain language.
+    """
+    unknown = "This app doesn't model this setting, so it can't put it back."
+    if not event.record_key:
+        return unknown
+    reason = why_unwritable(event.record_key)
+    if reason:
+        return reason
+    dn = record_dn(event.record_key)
+    # Only the record itself counts, or a change of its bridge domain or VRF. For anything else below the record,
+    # "putting it back" would act on the record.
+    is_relation = event.action == MODIFIED and event.external_key in (f"{dn}/rsbd", f"{dn}/rsctx")
+    return "" if event.external_key == dn or is_relation else unknown

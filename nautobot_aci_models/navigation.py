@@ -46,7 +46,7 @@ menu_items = (
                     NavMenuItem(
                         link="plugins:nautobot_aci_models:change_list",
                         name="Changes",
-                        permissions=["nautobot_aci_models.view_change"],
+                        permissions=[],
                         buttons=(NavMenuAddButton(link="plugins:nautobot_aci_models:new_change", permissions=[]),),
                     ),
                     NavMenuItem(

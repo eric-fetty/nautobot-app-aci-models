@@ -8,6 +8,7 @@ from typing import Any
 from nautobot_aci_models.adapters.apic_deploy import class_of
 from nautobot_aci_models.adapters.apic_mapping import APIC_ATTRIBUTE_MAPS, APIC_FLAG_MAPS, decode_attributes
 from nautobot_aci_models.adapters.apic_records import domain_key, locate
+from nautobot_aci_models.adapters.base import is_sensitive_key
 from nautobot_aci_models.intent.canonical import CanonicalCodecError
 from nautobot_aci_models.intent.describe import describe_port, record_label, record_name, record_scope, sentence
 from nautobot_aci_models.intent.paths import split_dn_segments
@@ -29,6 +30,7 @@ _CONFIGURATION_ROOTS = (
 )
 _CHANGED_VALUE = re.compile(r"(\w+) \(Old: (.*?), New: (.*?)\)(?=, \w+ \(Old: |$)", re.DOTALL)
 _SET_VALUE = re.compile(r"(\w+):(.*?)(?=, \w+:|$)", re.DOTALL)
+_SECRET_NAME = re.compile(r"(/community-).*$", re.DOTALL)
 _BOOKKEEPING = frozenset({"annotation", "userdom", "ownerKey", "ownerTag", "uid", "lcOwn", "modTs"})
 _ROLE_SEGMENTS = {"rsprov-": ("provide", "provides"), "rscons-": ("consume", "consumes")}
 _RELATION_FIELDS = {
@@ -47,6 +49,23 @@ def is_configuration(dn: str) -> bool:
         False for user preferences, sessions and other housekeeping.
     """
     return dn.startswith(_CONFIGURATION_ROOTS)
+
+
+def hide_secrets(dn: str, text: str, rows: list[dict[str, str]]) -> tuple[str, str, list[dict[str, str]]]:
+    """Remove secrets that APIC puts in names and values, such as SNMP community strings.
+
+    Args:
+        dn: Managed object DN.
+        text: APIC's own description.
+        rows: Rows from :func:`parse_change_set`.
+
+    Returns:
+        The same values, safe to store.
+    """
+    hidden = _SECRET_NAME.sub(r"\1[REDACTED]", dn)
+    if hidden != dn:
+        return hidden, "SNMP community changed", []
+    return dn, text, [row for row in rows if not is_sensitive_key(row["attr"])]
 
 
 def parse_change_set(action: str, text: str) -> list[dict[str, str]]:

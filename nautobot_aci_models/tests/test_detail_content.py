@@ -12,7 +12,7 @@ from nautobot.extras.models import Status
 from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.choices import AuthorityChoices, ChangeStatusChoices
-from nautobot_aci_models.models import Change, Fabric, Finding
+from nautobot_aci_models.models import Change, Fabric, Finding, VlanBlock
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 from nautobot_aci_models.services.describe_change import change_operation_rows, change_outcome
 from nautobot_aci_models.services.planner import draft_change, save_design
@@ -94,12 +94,15 @@ class DetailContentTests(TestCase):
         change.refresh_from_db()
         viewer = User.objects.create_user(username="aci_plan_viewer", password="pass")
         permission = ObjectPermission.objects.create(name="view changes only", actions=["view"])
-        permission.object_types.add(ContentType.objects.get_for_model(Change))
+        permission.object_types.add(*ContentType.objects.get_for_models(Change, Fabric).values())
         permission.users.add(viewer)
         self.client.force_login(viewer)
         response = self.client.get(change.get_absolute_url())
         self.assertContains(response, "100-199")
-        self.assertNotContains(response, Fabric.objects.get(key="east").get_absolute_url())
+        self.assertNotContains(response, VlanBlock.objects.get().get_absolute_url())
+        # Without access to its fabric, the change stays hidden.
+        permission.object_types.remove(ContentType.objects.get_for_model(Fabric))
+        self.assertEqual(self.client.get(change.get_absolute_url()).status_code, 404)
 
     def test_large_changes_are_truncated_with_a_count(self) -> None:
         change = self._preview()

@@ -127,7 +127,7 @@ def user_can_access_object(user: Any, obj: Model, action: str = "view") -> bool:
 def visible_workflow_records(queryset: QuerySet, user: Any) -> QuerySet:
     """Return the changes ``user`` may open: those granted by permission, plus their own.
 
-    Creators keep access only while they can still view the record's root.
+    Either way, only while they can view its fabric or orchestrator.
 
     Args:
         queryset: ``Change`` queryset.
@@ -146,7 +146,7 @@ def visible_workflow_records(queryset: QuerySet, user: Any) -> QuerySet:
     # A change that will create a new root has no root yet.
     root_visible = Q(fabric__in=roots["fabric"]) | Q(orchestrator__in=roots["orchestrator"])
     root_visible |= Q(fabric__isnull=True, orchestrator__isnull=True)
-    return queryset.filter(Q(pk__in=permitted) | (Q(created_by=user) & root_visible))
+    return queryset.filter(root_visible).filter(Q(pk__in=permitted) | Q(created_by=user))
 
 
 def user_can_access_root_and_object(user: Any, obj: Model, action: str = "view") -> bool:

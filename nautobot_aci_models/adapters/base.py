@@ -27,6 +27,18 @@ _SENSITIVE_VALUE_PATTERNS = (
 REDACTED_PLACEHOLDER = "[REDACTED]"
 
 
+def is_sensitive_key(name: str) -> bool:
+    """Return True for attribute names whose values are secret.
+
+    Args:
+        name: Attribute name.
+
+    Returns:
+        True when the value must not be stored or shown.
+    """
+    return bool(_SENSITIVE_KEY_RE.search(name)) and name.lower() not in ("ownerkey", "key", "namealias")
+
+
 def redact_text(text: str, extra_sentinels: tuple[str, ...] = ()) -> str:
     """Redact credentials, cookies, tokens, and optional sentinel values from text.
 

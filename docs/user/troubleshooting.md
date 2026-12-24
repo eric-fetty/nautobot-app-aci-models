@@ -29,16 +29,20 @@ Nothing was changed. The page shows the reason in the APIC's own words. Common o
 
 | The page says | What to do |
 | --- | --- |
-| The fabric changed after review | Somebody edited the same objects. Select **Compare again** and check the new result |
+| The fabric changed after review | Somebody edited the same objects, or something inside an object you are removing. Select **Compare again** and check the new result |
 | The APIC refused it: ... | Correct what the message names, then compare again |
 | ... isn't on the APIC. If Nautobot still lists it, read the fabric again | Nautobot is out of date. Run the populate job, then draft the change again |
 | ... already exists on the APIC with different settings | Read the fabric again, so that the change edits the object instead of adding it |
 
-If the page says **Outcome Unknown**, contact was lost while sending. Select **Check outcome**.
+If the page says **Outcome Unknown**, contact was lost while sending. Wait a few minutes, then select **Check outcome**. An APIC that is busy can still finish the request, so the app does not call it failed before five minutes have passed.
 
 ### A deployment worked, but the APIC raised a fault
 
 The change page lists faults that appeared right after the change. The most common is `F0467` with "Invalid Path Configuration". It means the port is not allowed to use the domain. Check the port's policy group and AAEP, as in [NO_DOMAIN_PATH](#no_domain_path).
+
+### A deployment stays on Deploying
+
+Its worker may have been stopped. After 25 minutes, the page offers **Check outcome**, which reads the fabric and settles it. Until then, other deployments to the same fabric wait.
 
 ### A deployment stays on Scheduled
 

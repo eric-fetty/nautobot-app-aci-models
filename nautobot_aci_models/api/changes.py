@@ -23,7 +23,7 @@ from nautobot_aci_models.intent.canonical import MAX_INTERACTIVE_BYTES, Canonica
 from nautobot_aci_models.models import Change
 from nautobot_aci_models.permissions import visible_workflow_records
 from nautobot_aci_models.services.approvals import request_deployment, withdraw_request
-from nautobot_aci_models.services.deployer import check_outcome, draft_undo, prepare_change
+from nautobot_aci_models.services.deployer import can_work_on, check_outcome, draft_undo, prepare_change
 from nautobot_aci_models.services.planner import (
     ChangeConflictError,
     ChangePermissionError,
@@ -165,8 +165,14 @@ class ChangeAPIViewSet(ReadOnlyModelViewSet):
     @action(detail=True, methods=["post"])
     def prepare(self, request: Request, pk: Any = None) -> Response:
         """Compare the draft with the live fabric and return exactly what would be sent."""
-        del request, pk
-        return self._run(prepare_change)
+        del pk
+
+        def _prepare(change: Change) -> Change:
+            if not can_work_on(request.user, change):
+                raise ChangePermissionError("Only the author or somebody who can deploy this change can compare it.")
+            return prepare_change(change)
+
+        return self._run(_prepare)
 
     @action(detail=True, methods=["post"])
     def deploy(self, request: Request, pk: Any = None) -> Response:
