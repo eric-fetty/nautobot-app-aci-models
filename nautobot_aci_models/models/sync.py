@@ -19,6 +19,8 @@ from nautobot_aci_models.choices import (
     SchedulePresetChoices,
     SyncRunStatusChoices,
 )
+from nautobot_aci_models.intent.canonical import canonical_json_bytes
+from nautobot_aci_models.intent.codes import FindingCode
 from nautobot_aci_models.models.base import ensure_exactly_one
 
 
@@ -486,6 +488,18 @@ class Finding(PrimaryModel):
     def __str__(self) -> str:
         """Return display representation."""
         return f"[{self.severity.upper()}] {self.code}: {self.message[:80]}"
+
+    @classmethod
+    def open_drift(cls, fabric_id: Any, record_keys: list[list[Any]]) -> list[Finding]:
+        """Return the open drift on these records.
+
+        Keys are compared here because MySQL never matches a JSON column with ``__in``.
+        """
+        wanted = {canonical_json_bytes(key) for key in record_keys}
+        if not wanted:
+            return []
+        findings = cls.objects.filter(fabric_id=fabric_id, code=FindingCode.CONFIG_DRIFT, resolved=False)
+        return [finding for finding in findings if canonical_json_bytes(finding.record_key) in wanted]
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """Record when the finding was resolved, which starts its retention period."""

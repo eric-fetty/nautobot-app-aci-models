@@ -362,13 +362,8 @@ class _Writer:
     def _close_drift(self) -> None:
         """Resolve drift that the collection reported on records this population just refreshed."""
         now = timezone.now()
-        for start in range(0, len(self.refreshed), 500):
-            Finding.objects.filter(
-                fabric_id=self.source.fabric_id,
-                code=FindingCode.CONFIG_DRIFT,
-                resolved=False,
-                record_key__in=self.refreshed[start : start + 500],
-            ).update(resolved=True, resolved_at=now, last_updated=now)
+        closed = [finding.pk for finding in Finding.open_drift(self.source.fabric_id, self.refreshed)]
+        Finding.objects.filter(pk__in=closed).update(resolved=True, resolved_at=now, last_updated=now)
 
 
 def _as_document(record: IntentRecord) -> dict[str, Any]:

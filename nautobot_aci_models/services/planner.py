@@ -1280,16 +1280,14 @@ def close_drift(change: Change, is_gone: Callable[[Finding, dict[str, Any]], boo
         is_gone: Decides, from the finding and the record's current design, whether the difference is gone.
     """
     keys = [op["key"] for op in change.operations if op["op"] in ("create", "update", "noop")]
-    findings = Finding.objects.filter(fabric=change.fabric, code=FindingCode.CONFIG_DRIFT, resolved=False)
+    findings = Finding.open_drift(change.fabric_id, keys)
+    records = _load_by_keys([finding.record_key for finding in findings])
     now = timezone.now()
-    for start in range(0, len(keys), 500):
-        batch = list(findings.filter(record_key__in=keys[start : start + 500]))
-        records = _load_by_keys([finding.record_key for finding in batch])
-        for finding in batch:
-            record = records.get(canonical_json_bytes(finding.record_key))
-            if record is not None and is_gone(finding, serialize_model_instance(record)):
-                finding.resolved, finding.resolved_at = True, now
-                finding.save()
+    for finding in findings:
+        record = records.get(canonical_json_bytes(finding.record_key))
+        if record is not None and is_gone(finding, serialize_model_instance(record)):
+            finding.resolved, finding.resolved_at = True, now
+            finding.save()
 
 
 def _is_replay(change: Change, request_id: uuid.UUID | None, digest: str) -> bool:
