@@ -50,6 +50,7 @@ from nautobot_aci_models.services.exporter import create_export_artifact, export
 from nautobot_aci_models.services.planner import commit_plan, preview_plan
 from nautobot_aci_models.services.trace import trace_workload_path
 from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
+from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
 
 User = get_user_model()
 
@@ -289,6 +290,8 @@ class F0F1F3AcceptanceTests(TestCase):
             b_nat2 = StaticBinding(fabric=fab, epg=epg3, path=path, domain=dom, encap_vid=122, mode="untagged")
             b_nat2.validated_save()
 
+        assert_design_can_be_copied(self, self.admin, fab)
+
     def test_f3_physical_paths_fex_vpc_direct_port_and_port_local_vlan_reuse(self) -> None:
         fab, pod1, leaf101, dom1, _aaep1, pg1, path1 = self._build_f1_underlay()
         pod2 = Pod(fabric=fab, number=2, name="Pod 2")
@@ -386,3 +389,4 @@ class F0F1F3AcceptanceTests(TestCase):
         pg1.policies.add(l2_local)
         pg2.policies.add(l2_local)
         self.assertFalse(any(f.code == FindingCode.VLAN_CONFLICT for f in validate_fabric(fab)))
+        assert_design_can_be_copied(self, self.admin, fab)

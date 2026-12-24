@@ -186,7 +186,6 @@ class BaseVendorAdapter:
     ) -> IntentProjection | None:
         """Translate one normalized observation into comparable intent, or ``None`` when no mapping exists."""
         del root_key, vendor_class, external_key, attributes
-        return None
 
     def decode(
         self,

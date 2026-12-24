@@ -1,0 +1,4 @@
+Added drift findings that show the desired and observed value of each changed field.
+Added reviewed track and adopt plans to the adoption preview endpoint.
+Added trace buttons to static binding and contract pages.
+Added login and collection support for Nexus Dashboard Orchestrator and Unified Nexus Dashboard. This has been tested only against simulated responses.

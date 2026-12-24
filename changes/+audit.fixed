@@ -1,0 +1,12 @@
+Fixed controller logins, which looked up secrets by the wrong type names.
+Fixed APIC collection to query the classes in each dataset.
+Fixed scheduled collection. Schedules created in 1.0.0 must be applied again on the Settings page.
+Fixed drift detection, which always reported objects as in sync.
+Fixed tracked objects being marked stale by runs that did not read their dataset, or that received incomplete pages.
+Fixed peer failover, date-style `Retry-After` headers, and runs left in the collecting state.
+Fixed plan imports that ignored null values and dropped links to Nautobot core objects.
+Fixed imports of orchestrator documents that reference fabrics.
+Fixed APIC plans that included system tenants, omitted settings without a warning, or used an invalid contract scope.
+Fixed operators being unable to open the plans and exports they created.
+Fixed server errors caused by invalid input.
+Fixed `nautobot-server migrate nautobot_aci_models zero`.

@@ -240,7 +240,7 @@ def collect_source_snapshot(
         _stage_snapshot(run, adapter, observations, findings)
     except TransportError as exc:
         _fail_run(run, exc.code, exc.message)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         # The run must not stay in "collecting"; details go to the server log because they may name internals.
         logger.exception("ACI collection run %s failed unexpectedly", run.pk)
         _fail_run(run, "INTERNAL_ERROR", "Collection stopped on an unexpected error; see the Nautobot server log.")
@@ -313,10 +313,7 @@ def _stage_snapshot(
         unique_obs[(ob.vendor_class, ob.external_key_digest)] = ob
 
     local_objects = _load_local_objects([ob.resolved_intent_key for ob in unique_obs.values()])
-    owned_elsewhere = {
-        (label, uuid)
-        for label, uuid in Ownership.objects.exclude(source_id=source.pk).values_list("model_label", "object_uuid")
-    }
+    owned_elsewhere = set(Ownership.objects.exclude(source_id=source.pk).values_list("model_label", "object_uuid"))
     drift_counts = Counter({c: 0 for c in DriftStatusChoices.values()})
     differences: dict[tuple[str, str], dict[str, Any]] = {}
     compared: set[tuple[str, str]] = set()

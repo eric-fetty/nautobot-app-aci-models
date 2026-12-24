@@ -19,7 +19,8 @@ def protect_managed_record(sender: type, instance: Any, **kwargs: Any) -> None:
     """
     del sender, kwargs
     if instance.authority != AuthorityChoices.LOCAL:
-        raise ProtectedError(
+        # Nautobot fills both placeholders when it shows this message in the UI.
+        raise ProtectedError(  # pylint: disable=raising-format-tuple
             "Unable to delete <strong>{}</strong>. {} record(s) are read-only until adopted: ", {instance}
         )
 

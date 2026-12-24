@@ -1,0 +1,5 @@
+Applied object permission constraints to every record in a plan, at preview and at commit.
+Rejected review plans whose operations changed after review.
+Made discovered, orchestrated and system records read-only in the UI, and removed manual changes to `authority`.
+Made plans, artifacts, runs, observations and ownerships read-only in the UI. Findings can only be closed.
+Required certificate verification for controller connections unless Nautobot runs in debug mode.

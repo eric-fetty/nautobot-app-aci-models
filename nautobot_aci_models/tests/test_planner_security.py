@@ -106,6 +106,16 @@ class PlanPermissionTests(PlannerTestCase):
         self.west.refresh_from_db()
         self.assertEqual(self.west.display_name, "West")
 
+    def test_edit_cannot_move_a_record_into_the_users_scope(self) -> None:
+        user = self._user("grabber", (Fabric, ["view", "change"], None))
+        plan, _ = preview_plan(user, document=self._rename(self.west, "Mine"))
+        # Only the edited record would match, so checking after the save is not enough.
+        ObjectPermission.objects.filter(name="grabber-0").update(constraints={"display_name": "Mine"})
+        ObjectPermission.objects.create(name="grabber-view", actions=["view"]).users.add(user)
+        ObjectPermission.objects.get(name="grabber-view").object_types.add(ContentType.objects.get_for_model(Fabric))
+        with self.assertRaises(PlanPermissionError):
+            commit_plan(User.objects.get(pk=user.pk), plan, digest=plan.digest)
+
     def test_create_outside_add_constraints_rolls_back_the_whole_plan(self) -> None:
         user = self._user(
             "creator", (Fabric, ["view"], None), (AciTenant, ["view"], None), (AciTenant, ["add"], {"name": "ok"})

@@ -771,8 +771,9 @@ def build_and_check_docs(context):
     run_command(context, command)
 
     # Check for the existence of a release notes file for the current version if it's not a prerelease.
-    version = context.run("poetry version --short", hide=True)
-    match = re.match(r"^(\d+)\.(\d+)\.\d+$", version.stdout.strip())
+    # Read the version directly so this task does not need Poetry on the host.
+    pyproject = (Path(__file__).parent / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version = "(\d+)\.(\d+)\.\d+"$', pyproject, re.MULTILINE)
     if match:
         major = match.group(1)
         minor = match.group(2)

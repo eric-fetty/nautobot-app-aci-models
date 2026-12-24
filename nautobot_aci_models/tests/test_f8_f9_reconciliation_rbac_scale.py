@@ -357,6 +357,15 @@ class AciJobsExecutionTests(TransactionTestCase):
         )
         self.assertEqual(job_res.status, "SUCCESS", job_res.traceback)
 
+        # A blocked export must not look like a successful job.
+        AciTenant(fabric=self.east, name="job-tenant").validated_save()
+        Fabric.objects.filter(pk=self.east.pk).update(cluster_kind="lab")
+        blocked = run_job_for_testing(
+            export_job, username=self.admin.username, fabric=self.east.pk, export_format="apic-plan-v1"
+        )
+        self.assertEqual(blocked.status, "FAILURE")
+        self.assertIsNone(blocked.result["artifact_id"])
+
         past = timezone.now() - timedelta(days=60)
         ReviewPlan.objects.create(
             fabric=self.east,

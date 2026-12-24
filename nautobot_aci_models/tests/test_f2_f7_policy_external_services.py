@@ -69,6 +69,7 @@ from nautobot_aci_models.models import (
 from nautobot_aci_models.services.planner import commit_plan, preview_plan
 from nautobot_aci_models.services.trace import preview_esg_migration, trace_contract
 from nautobot_aci_models.services.validation import validate_fabric
+from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
 
 User = get_user_model()
 
@@ -185,6 +186,8 @@ class F2F7AcceptanceTests(TestCase):
             active_use=True,
         ).validated_save()
         self.assertTrue(any(f.code == FindingCode.ACTIVE_WORKLOAD_VLAN_CHANGE for f in validate_fabric(self.fab)))
+
+        assert_design_can_be_copied(self, self.admin, self.fab)
 
     def test_f7_l2out_l3out_services_pbr_fcoe_and_policies(self) -> None:
         tn = AciTenant(fabric=self.fab, name="corp")
@@ -393,3 +396,4 @@ class F2F7AcceptanceTests(TestCase):
             FabricPolicy(
                 fabric=self.fab, kind="monitoring", name="bad-snmp", parameters={"community": "secret"}
             ).validated_save()
+        assert_design_can_be_copied(self, self.admin, self.fab)

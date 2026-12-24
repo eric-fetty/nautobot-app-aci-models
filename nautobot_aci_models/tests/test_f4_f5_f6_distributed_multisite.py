@@ -38,6 +38,7 @@ from nautobot_aci_models.models import (
 )
 from nautobot_aci_models.services.exporter import create_export_artifact
 from nautobot_aci_models.services.validation import validate_fabric, validate_orchestrator
+from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
 
 User = get_user_model()
 
@@ -104,6 +105,8 @@ class F4F5F6AcceptanceTests(TestCase):
         b2b.raw_release = "6.1(1f)"
         b2b.validated_save()
         self.assertFalse(any(f.code == FindingCode.UNSUPPORTED_PROFILE for f in validate_fabric(b2b)))
+
+        assert_design_can_be_copied(self, self.admin, fab)
 
     def test_f5_multisite_ndo_and_unified_nd_ownership_and_stretch(self) -> None:
         east = Fabric(
@@ -271,3 +274,4 @@ class F4F5F6AcceptanceTests(TestCase):
             orchestrator=orch_cloud, key="aws-site", display_name="AWS East", kind="cloud", cloud_site=cs
         ).validated_save()
         self.assertEqual(validate_orchestrator(orch_cloud), [])
+        assert_design_can_be_copied(self, self.admin, orch_cloud)

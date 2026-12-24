@@ -63,7 +63,7 @@ from nautobot_aci_models.services.validation import build_core_mapping_checklist
 from nautobot_aci_models.tables import TABLES_BY_MODEL
 
 
-class OperationalUIViewSet(
+class OperationalUIViewSet(  # pylint: disable=abstract-method
     ObjectDetailViewMixin,
     ObjectListViewMixin,
     ObjectChangeLogViewMixin,
@@ -82,13 +82,13 @@ class _RemovedAction:
         raise AttributeError(f"{owner.__name__} does not support this action.")
 
 
-class FindingBaseUIViewSet(ObjectEditViewMixin, OperationalUIViewSet):
+class FindingBaseUIViewSet(ObjectEditViewMixin, OperationalUIViewSet):  # pylint: disable=abstract-method
     """Read-only UI plus the edit form that closes a finding."""
 
     create = _RemovedAction()
 
 
-class SourceBaseUIViewSet(NautobotUIViewSet):
+class SourceBaseUIViewSet(NautobotUIViewSet):  # pylint: disable=nb-no-model-found
     """Source UI that keeps the collection schedule in step with the form."""
 
     def form_save(self, form: Any, **kwargs: Any) -> Any:

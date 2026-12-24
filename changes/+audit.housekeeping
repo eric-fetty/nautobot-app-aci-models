@@ -1,0 +1,3 @@
+Fixed the formatting error that stopped every CI run before the tests.
+Removed the upstream test leg for a branch that does not exist, and added a Python 3.12 test leg.
+Removed the need for Poetry on the host when building the documentation.
