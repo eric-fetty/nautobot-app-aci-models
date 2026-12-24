@@ -7,10 +7,10 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from nautobot.apps.testing import TestCase, run_job_for_testing
+from nautobot.apps.testing import TestCase, TransactionTestCase, run_job_for_testing
 from nautobot.extras.choices import ApprovalWorkflowStateChoices
 from nautobot.extras.models import (
     ApprovalWorkflowDefinition,
@@ -76,10 +76,8 @@ User = get_user_model()
 PORT = "topology/pod-1/paths-101/pathep-[eth1/{}]"
 
 
-class ChangeTestCase(TestCase):
+class ChangeFixture(SimpleTestCase):
     """One fabric that follows an APIC with a tenant, a VRF, and an existing web network."""
-
-    databases = ("default", "job_logs")
 
     def setUp(self) -> None:
         super().setUp()
@@ -174,6 +172,10 @@ class ChangeTestCase(TestCase):
         prepare_change(change, transport=self.apic)
         self.assertEqual(change.deploy_notes["blockers"], [])
         return deploy_change(self.admin, change, digest=change.deploy_digest, transport=self.apic)
+
+
+class ChangeTestCase(ChangeFixture, TestCase):
+    """The fixture for tests that do not run a job."""
 
 
 class DeployTests(ChangeTestCase):  # pylint: disable=too-many-public-methods
@@ -589,8 +591,8 @@ class ApprovalTests(ChangeTestCase):
         self.assertEqual((change.status, change.scheduled_job.start_time), ("scheduled", start))
 
 
-class JobAndApiTests(ChangeTestCase):
-    """The same steps through the Job and the REST API."""
+class ApiFixture(ChangeFixture):
+    """The fixture, reached through the REST API and the Job."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -604,6 +606,12 @@ class JobAndApiTests(ChangeTestCase):
         """Run one step through the REST API."""
         return self.client.post(f"{self.url}{change.pk}/{step}/", data, content_type="application/json")
 
+
+class DeployJobTests(ApiFixture, TransactionTestCase):
+    """Deploy through the Job. Nautobot cannot write job logs inside the transaction a TestCase holds open."""
+
+    serialized_rollback = True
+
     def test_change_is_prepared_queued_deployed_by_the_job_and_undone(self) -> None:
         refresh_job_model_from_job_class(Job, AciDeployChangeJob)
         job = Job.objects.get(job_class_name="AciDeployChangeJob")
@@ -613,7 +621,7 @@ class JobAndApiTests(ChangeTestCase):
         prepared = self.call(change, "prepare").json()
         self.assertEqual(prepared["blockers"], [])
         # Celery runs the job as soon as the transaction ends, with the arguments a worker would receive.
-        with override_settings(CELERY_TASK_ALWAYS_EAGER=True), self.captureOnCommitCallbacks(execute=True):
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True):
             response = self.call(change, "deploy", digest=prepared["deploy_digest"])
         self.assertEqual((response.status_code, response.json()["status"]), (200, "scheduled"), response.content)
         change.refresh_from_db()
@@ -672,6 +680,10 @@ class JobAndApiTests(ChangeTestCase):
     def run_job(self, job: Job, arguments: dict[str, object]) -> JobResult:
         """Run the deployment job the way a worker does."""
         return run_job_for_testing(job, self.admin.username, **job_arguments(run_job_for_testing, arguments))
+
+
+class ApiTests(ApiFixture, ChangeTestCase):
+    """The same steps through the REST API."""
 
     def test_steps_report_why_they_were_refused(self) -> None:
         change = self.draft()

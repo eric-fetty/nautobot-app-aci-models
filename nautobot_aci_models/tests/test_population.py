@@ -11,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.urls import reverse
-from nautobot.apps.testing import TestCase, run_job_for_testing
+from nautobot.apps.testing import TestCase, TransactionTestCase, run_job_for_testing
 from nautobot.apps.utils import refresh_job_model_from_job_class
 from nautobot.extras.models import Job, ObjectChange, ObjectMetadata, Status
 
@@ -226,10 +226,8 @@ class RecordBuilderTests(PlainTestCase):
         self.assertEqual({r.key[2] for r in by_type["SecuritySelector"]}, {"epg", "ip_prefix"})
 
 
-class PopulationTestCase(TestCase):
+class PopulationFixture(PlainTestCase):
     """A fabric with a source that reads fixture data."""
-
-    databases = ("default", "job_logs")
 
     def setUp(self) -> None:
         super().setUp()
@@ -254,6 +252,10 @@ class PopulationTestCase(TestCase):
     def populate(self, **kwargs: object) -> object:
         """Collect, then populate."""
         return populate_from_run(self.admin, self.collect(), **kwargs)
+
+
+class PopulationTestCase(PopulationFixture, TestCase):
+    """The fixture for tests that do not run a job."""
 
 
 class PopulationTests(PopulationTestCase):
@@ -419,8 +421,10 @@ class DesignOnDiscoveredTests(PopulationTestCase):
         self.assertIn("VLAN_CONFLICT", {f.code for f in validate_fabric(self.fabric)})
 
 
-class PopulationJobTests(PopulationTestCase):
-    """The jobs and pages that drive population."""
+class PopulationJobTests(PopulationFixture, TransactionTestCase):
+    """The jobs. Nautobot cannot write job logs inside the transaction a TestCase holds open."""
+
+    serialized_rollback = True
 
     def setUp(self) -> None:
         super().setUp()
@@ -466,6 +470,10 @@ class PopulationJobTests(PopulationTestCase):
         result = self.run_job("AciPopulateFabricJob")
         self.assertJobResultStatus(result, "FAILURE")
         self.assertFalse(self.source.runs.exists())
+
+
+class PopulationPageTests(PopulationTestCase):
+    """The pages that drive population."""
 
     def test_source_page_lists_missing_setup_and_hides_actions_from_viewers(self) -> None:
         self.client.force_login(self.admin)
