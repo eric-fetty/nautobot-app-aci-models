@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from nautobot_aci_models.adapters.apic_mapping import (
+    APIC_ATTRIBUTE_MAPS,
+    APIC_DEFAULTS,
+    APIC_RELATION_REFS,
+    decode_attributes,
+    describe_unrendered,
+    encode_attributes,
+)
 from nautobot_aci_models.adapters.base import (
     BaseVendorAdapter,
     DecodedObservation,
+    IntentProjection,
     RenderResult,
     VendorOperation,
     redact_structure,
@@ -130,6 +139,12 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
 
 ALL_KNOWN_APIC_CLASSES: frozenset[str] = frozenset(cls for classes in APIC_DATASET_CLASSES.values() for cls in classes)
 
+# Endpoint telemetry is opt-in and is never part of a configuration snapshot.
+OPT_IN_APIC_CLASSES = frozenset({"fvCEp"})
+
+# "scope" is a generated VNID on most classes but configured policy on these.
+_CONFIGURED_SCOPE_CLASSES = frozenset({"vzBrCP", "fvSubnet", "l3extSubnet"})
+
 # Operational / generated APIC attributes stripped during normalized intent comparison.
 _STRIPPED_OPERATIONAL_ATTRS = frozenset(
     {
@@ -172,6 +187,51 @@ _ALLOWLISTED_RENDER_TYPES = frozenset(
 
 _SYSTEM_TENANTS = frozenset({"common", "infra", "mgmt"})
 
+# ContractBinding is absent because its class depends on the binding role.
+_RENDER_CLASSES: dict[str, str] = {
+    rtype: cls_name for cls_name, (rtype, _) in APIC_ATTRIBUTE_MAPS.items() if rtype != "ContractBinding"
+}
+
+
+def _owning_tenant(key: list[Any]) -> str | None:
+    """Return the tenant that contains ``key`` by following its parent chain."""
+    if key[0] == "AciTenant":
+        return key[2]
+    parent = next((part for part in key[1:] if isinstance(part, list)), None)
+    return _owning_tenant(parent) if parent else None
+
+
+def _epg_id(epg_key: list[Any]) -> str:
+    """Return the ``tenant/application/epg`` identifier used in operation keys."""
+    return f"{epg_key[1][1][2]}/{epg_key[1][2]}/{epg_key[2]}"
+
+
+def _epg_dn(epg_key: list[Any]) -> str:
+    """Return the APIC DN for an EndpointGroup key."""
+    return f"uni/tn-{epg_key[1][1][2]}/ap-{epg_key[1][2]}/epg-{epg_key[2]}"
+
+
+def _outside_allowlist(key: list[Any], fields: dict[str, Any]) -> str:
+    """Return why a record is outside the APIC v1 allowlist, or an empty string when it can be rendered."""
+    rtype = key[0]
+    if rtype == "EndpointGroup" and fields.get("epg_type") == "micro":
+        return "Micro-EPGs are outside the APIC v1 renderer allowlist."
+    if rtype == "EpgDomain" and key[2][2] != "physical":
+        return f"Domain kind '{key[2][2]}' is outside the APIC v1 physical-domain allowlist."
+    if rtype == "FilterEntry" and (fields.get("ip_protocol") or "").lower() not in ("", "tcp", "udp"):
+        return f"FilterEntry protocol '{fields['ip_protocol']}' is outside simple TCP/UDP APIC v1 renderer allowlist."
+    if rtype == "Contract" and key[2] != "standard":
+        return f"Contract kind '{key[2]}' is outside standard-contract APIC v1 allowlist."
+    if rtype == "Subject" and fields.get("direction", "both") != "both":
+        return "Directional subject terms are outside bidirectional APIC v1 allowlist."
+    if rtype == "SubjectFilter" and key[2] != "both":
+        return "Only direction='both' subject filters are in APIC v1 allowlist."
+    if rtype == "ContractBinding" and (
+        key[1][0] != "EndpointGroup" or key[3][0] != "Contract" or key[2] not in ("provide", "consume")
+    ):
+        return "Only direct EPG provide/consume bindings on standard contracts are in APIC v1 allowlist."
+    return ""
+
 
 def _parent_dn(dn: str) -> str:
     """Return the parent DN segment using bracket-aware splitting."""
@@ -186,7 +246,7 @@ def _resolve_apic_intent_key(fabric_key: list[Any], cls_name: str, dn: str, attr
     segs = split_dn_segments(dn)
     if cls_name == "fabricPod" and len(segs) >= 2 and segs[-1].startswith("pod-"):
         return ["Pod", fabric_key, int(segs[-1].split("-", 1)[1])]
-    if cls_name in ("fabricNode", "fabricNodeIdentP") and attrs.get("id") or attrs.get("nodeId"):
+    if cls_name in ("fabricNode", "fabricNodeIdentP") and (attrs.get("nodeId") or attrs.get("id")):
         nid = int(attrs.get("nodeId") or attrs["id"])
         return ["FabricNode", fabric_key, nid]
     if cls_name == "fvTenant" and len(segs) >= 2 and segs[1].startswith("tn-"):
@@ -223,15 +283,59 @@ def _resolve_apic_intent_key(fabric_key: list[Any], cls_name: str, dn: str, attr
     if cls_name == "vzSubj" and len(segs) >= 4 and segs[3].startswith("subj-"):
         ctr_key = ["Contract", ["AciTenant", fabric_key, segs[1][3:]], "standard", segs[2][4:]]
         return ["Subject", ctr_key, segs[3][5:]]
+    if cls_name in ("fvRsCtx", "vzRsSubjFiltAtt", "fvRsBd", "fvRsDomAtt", "fvRsProv", "fvRsCons"):
+        return _resolve_relation_key(fabric_key, cls_name, segs, attrs)
     if cls_name == "l3extOut" and len(segs) >= 3 and segs[2].startswith("out-"):
         return ["L3Out", ["AciTenant", fabric_key, segs[1][3:]], segs[2][4:]]
+    return None
+
+
+def _tenant_child(fabric_key: list[Any], target_dn: str, prefix: str) -> tuple[list[Any], str] | None:
+    """Split ``uni/tn-<tenant>/<prefix><name>`` into its tenant key and object name."""
+    segs = split_dn_segments(target_dn) if target_dn else []
+    if len(segs) == 3 and segs[1].startswith("tn-") and segs[2].startswith(prefix):
+        return ["AciTenant", fabric_key, segs[1][3:]], segs[2][len(prefix) :]
+    return None
+
+
+def _resolve_relation_key(
+    fabric_key: list[Any], cls_name: str, segs: list[str], attrs: dict[str, Any]
+) -> list[Any] | None:
+    """Resolve a relation MO to the intent record it configures, using the target DN APIC resolved."""
+    if len(segs) < 4 or not segs[1].startswith("tn-"):
+        return None
+    tn_key = ["AciTenant", fabric_key, segs[1][3:]]
+    target_dn = str(attrs.get("tDn") or "")
+
+    if cls_name == "fvRsCtx" and segs[2].startswith("BD-"):
+        return ["BridgeDomain", tn_key, segs[2][3:]]
+
+    if cls_name == "vzRsSubjFiltAtt" and segs[2].startswith("brc-") and segs[3].startswith("subj-"):
+        subj_key = ["Subject", ["Contract", tn_key, "standard", segs[2][4:]], segs[3][5:]]
+        target = _tenant_child(fabric_key, target_dn, "flt-")
+        return ["SubjectFilter", subj_key, "both", ["Filter", *target]] if target else None
+
+    if not (segs[2].startswith("ap-") and segs[3].startswith("epg-")):
+        return None
+    epg_key = ["EndpointGroup", ["ApplicationProfile", tn_key, segs[2][3:]], segs[3][4:]]
+    if cls_name == "fvRsBd":
+        return epg_key
+    if cls_name == "fvRsDomAtt" and target_dn.startswith("uni/phys-"):
+        return ["EpgDomain", epg_key, ["Domain", fabric_key, "physical", "", target_dn[len("uni/phys-") :]]]
+    if cls_name in ("fvRsProv", "fvRsCons"):
+        target = _tenant_child(fabric_key, target_dn, "brc-")
+        role = "provide" if cls_name == "fvRsProv" else "consume"
+        return ["ContractBinding", epg_key, role, ["Contract", target[0], "standard", target[1]]] if target else None
     return None
 
 
 def _normalize_apic_attributes(cls_name: str, raw_attrs: dict[str, Any]) -> dict[str, Any]:
     """Strip operational/volatile attributes and redact any sensitive fields."""
     sanitized = redact_structure(raw_attrs)
-    cleaned = {k: v for k, v in sanitized.items() if k not in _STRIPPED_OPERATIONAL_ATTRS}
+    stripped = _STRIPPED_OPERATIONAL_ATTRS
+    if cls_name in _CONFIGURED_SCOPE_CLASSES:
+        stripped = stripped - {"scope"}
+    cleaned = {k: v for k, v in sanitized.items() if k not in stripped}
     if cls_name == "fvRsPathAtt" and "encap" in cleaned:
         cleaned["encap"] = str(cleaned["encap"]).strip()
     return cleaned
@@ -242,10 +346,46 @@ class ApicAdapter(BaseVendorAdapter):
 
     product = "APIC"
     schema_name = "nautobot-aci/apic-plan/v1"
+    datasets = tuple(APIC_DATASET_CLASSES)
+    default_datasets = ("tenant",)
+    tenant_scoped_datasets = frozenset({"tenant", "policy", "external", "routing", "services"})
+    record_type_datasets = {
+        **{
+            rtype: frozenset(ds for ds, classes in APIC_DATASET_CLASSES.items() if cls_name in classes)
+            for cls_name, (rtype, _) in APIC_ATTRIBUTE_MAPS.items()
+        },
+        "Pod": frozenset({"inventory"}),
+        "FabricNode": frozenset({"inventory"}),
+        "L3Out": frozenset({"external"}),
+    }
+    vendor_defaults = APIC_DEFAULTS
 
     def __init__(self, profile_id: str = "apic-6.1") -> None:
         """Initialize adapter for the requested APIC release profile."""
         self.profile_id = profile_id
+
+    def project(
+        self,
+        root_key: list[Any],
+        vendor_class: str,
+        external_key: str,
+        attributes: dict[str, Any],
+    ) -> IntentProjection | None:
+        """Translate one normalized APIC MO into the intent fields and references it proves."""
+        if vendor_class not in APIC_ATTRIBUTE_MAPS and vendor_class not in APIC_RELATION_REFS:
+            return None
+        key = _resolve_apic_intent_key(root_key, vendor_class, external_key, attributes)
+        if key is None:
+            return None
+        refs: dict[str, Any] = {}
+        if vendor_class in APIC_RELATION_REFS:
+            rtype, ref_name = APIC_RELATION_REFS[vendor_class]
+            prefix, target_type = ("ctx-", "Context") if rtype == "BridgeDomain" else ("BD-", "BridgeDomain")
+            target = _tenant_child(root_key, str(attributes.get("tDn") or ""), prefix)
+            if target is None:
+                return None
+            refs[ref_name] = [target_type, *target]
+        return IntentProjection(key=key, fields=decode_attributes(vendor_class, attributes), refs=refs)
 
     def decode(
         self,
@@ -489,335 +629,194 @@ class ApicAdapter(BaseVendorAdapter):
                 )
                 continue
 
-            if rtype == "AciTenant":
-                tn = key[2]
-                if tn in _SYSTEM_TENANTS:
-                    warnings.append(f"Skipped built-in system tenant '{tn}'.")
-                    continue
-                _add_op(
-                    f"tn:{tn}", [], f"uni/tn-{tn}", "fvTenant", {"name": tn, "descr": fields.get("description", "")}
+            tenant = _owning_tenant(key)
+            if tenant in _SYSTEM_TENANTS:
+                warnings.append(f"Skipped {rtype} {key} because system tenant '{tenant}' is never rendered.")
+                continue
+
+            blocked = _outside_allowlist(key, fields)
+            if blocked:
+                findings.append(
+                    FindingItem(
+                        code=FindingCode.UNVERIFIED_FEATURE,
+                        severity=FindingSeverity.BLOCKING,
+                        record_key=key,
+                        message=blocked,
+                    )
                 )
+                continue
+
+            vendor_class = _RENDER_CLASSES.get(rtype) or ("fvRsProv" if key[2] == "provide" else "fvRsCons")
+            omitted = describe_unrendered(vendor_class, rec)
+            if omitted:
+                warnings.append(f"{rtype} {key} has settings this plan does not include: {', '.join(omitted)}.")
+            attrs = encode_attributes(vendor_class, fields)
+
+            if rtype == "AciTenant":
+                _add_op(f"tn:{tenant}", [], f"uni/tn-{tenant}", "fvTenant", {"name": tenant, **attrs})
 
             elif rtype == "Context":
-                tn, ctx = key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                enf = "unenforced" if fields.get("enforcement") == "unenforced" else "enforced"
+                ctx = key[2]
                 _add_op(
-                    f"ctx:{tn}/{ctx}",
-                    [f"tn:{tn}"],
-                    f"uni/tn-{tn}/ctx-{ctx}",
+                    f"ctx:{tenant}/{ctx}",
+                    [f"tn:{tenant}"],
+                    f"uni/tn-{tenant}/ctx-{ctx}",
                     "fvCtx",
-                    {
-                        "name": ctx,
-                        "pcEnfPref": enf,
-                        "pcEnfDir": fields.get("enforcement_direction", "ingress"),
-                        "descr": fields.get("description", ""),
-                    },
+                    {"name": ctx, **attrs},
                 )
 
             elif rtype == "BridgeDomain":
-                tn, bd = key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                ctx_ref = refs["context"]
-                ctx_name = ctx_ref[2]
-                unicast = "yes" if fields.get("unicast_routing", True) else "no"
-                arp = "yes" if fields.get("arp_flooding", False) else "no"
-                unk_ucast = "flood" if fields.get("unknown_unicast") == "flood" else "proxy"
+                bd, ctx_ref = key[2], refs["context"]
                 _add_op(
-                    f"bd:{tn}/{bd}",
-                    [f"tn:{tn}", f"ctx:{ctx_ref[1][2]}/{ctx_name}"],
-                    f"uni/tn-{tn}/BD-{bd}",
+                    f"bd:{tenant}/{bd}",
+                    [f"tn:{tenant}", f"ctx:{ctx_ref[1][2]}/{ctx_ref[2]}"],
+                    f"uni/tn-{tenant}/BD-{bd}",
                     "fvBD",
-                    {
-                        "name": bd,
-                        "unicastRoute": unicast,
-                        "arpFlood": arp,
-                        "unkMacUcastAct": unk_ucast,
-                        "ipLearning": "yes" if fields.get("ip_learning", True) else "no",
-                        "descr": fields.get("description", ""),
-                    },
+                    {"name": bd, **attrs},
                 )
                 _add_op(
-                    f"bd-ctx:{tn}/{bd}",
-                    [f"bd:{tn}/{bd}"],
-                    f"uni/tn-{tn}/BD-{bd}/rsctx",
+                    f"bd-ctx:{tenant}/{bd}",
+                    [f"bd:{tenant}/{bd}"],
+                    f"uni/tn-{tenant}/BD-{bd}/rsctx",
                     "fvRsCtx",
-                    {"tnFvCtxName": ctx_name},
+                    {"tnFvCtxName": ctx_ref[2]},
                 )
 
             elif rtype == "GatewaySubnet":
-                owner = key[1]
-                ip_str = key[2]
-                scopes = []
-                if fields.get("scope_public"):
-                    scopes.append("public")
-                if fields.get("scope_shared"):
-                    scopes.append("shared")
-                if not scopes:
-                    scopes.append("private")
-                ctrls = []
-                if fields.get("ctrl_nd"):
-                    ctrls.append("nd")
-                if fields.get("ctrl_querier"):
-                    ctrls.append("querier")
-                if fields.get("ctrl_no_default_gw"):
-                    ctrls.append("no-default-gateway")
+                owner, ip_str = key[1], key[2]
                 if owner[0] == "BridgeDomain":
-                    tn, bd = owner[1][2], owner[2]
-                    parent_dn = f"uni/tn-{tn}/BD-{bd}"
-                    parent_op = f"bd:{tn}/{bd}"
+                    parent_dn, parent_op = f"uni/tn-{tenant}/BD-{owner[2]}", f"bd:{tenant}/{owner[2]}"
                 else:
-                    tn, ap, epg = owner[1][1][2], owner[1][2], owner[2]
-                    parent_dn = f"uni/tn-{tn}/ap-{ap}/epg-{epg}"
-                    parent_op = f"epg:{tn}/{ap}/{epg}"
+                    parent_dn, parent_op = _epg_dn(owner), f"epg:{_epg_id(owner)}"
                 _add_op(
                     f"subnet:{parent_dn}/{ip_str}",
                     [parent_op],
                     f"{parent_dn}/subnet-[{ip_str}]",
                     "fvSubnet",
-                    {
-                        "ip": ip_str,
-                        "scope": ",".join(scopes),
-                        "ctrl": ",".join(ctrls),
-                        "virtual": "yes" if fields.get("is_virtual") else "no",
-                    },
+                    {"ip": ip_str, **attrs},
                 )
 
             elif rtype == "ApplicationProfile":
-                tn, ap = key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
+                ap = key[2]
                 _add_op(
-                    f"ap:{tn}/{ap}",
-                    [f"tn:{tn}"],
-                    f"uni/tn-{tn}/ap-{ap}",
+                    f"ap:{tenant}/{ap}",
+                    [f"tn:{tenant}"],
+                    f"uni/tn-{tenant}/ap-{ap}",
                     "fvAp",
-                    {"name": ap, "descr": fields.get("description", "")},
+                    {"name": ap, **attrs},
                 )
 
             elif rtype == "EndpointGroup":
-                tn, ap, epg = key[1][1][2], key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                if fields.get("epg_type") == "micro":
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message="Micro-EPGs are outside the APIC v1 renderer allowlist.",
-                        )
-                    )
-                    continue
                 bd_ref = refs["bridge_domain"]
-                bd_name = bd_ref[2]
                 _add_op(
-                    f"epg:{tn}/{ap}/{epg}",
-                    [f"ap:{tn}/{ap}", f"bd:{bd_ref[1][2]}/{bd_name}"],
-                    f"uni/tn-{tn}/ap-{ap}/epg-{epg}",
+                    f"epg:{_epg_id(key)}",
+                    [f"ap:{tenant}/{key[1][2]}", f"bd:{bd_ref[1][2]}/{bd_ref[2]}"],
+                    _epg_dn(key),
                     "fvAEPg",
-                    {
-                        "name": epg,
-                        "prefGrMemb": "include" if fields.get("preferred_group_member") else "exclude",
-                        "pcEnfPref": "enforced" if fields.get("intra_epg_isolation") else "unenforced",
-                        "descr": fields.get("description", ""),
-                    },
+                    {"name": key[2], **attrs},
                 )
                 _add_op(
-                    f"epg-bd:{tn}/{ap}/{epg}",
-                    [f"epg:{tn}/{ap}/{epg}"],
-                    f"uni/tn-{tn}/ap-{ap}/epg-{epg}/rsbd",
+                    f"epg-bd:{_epg_id(key)}",
+                    [f"epg:{_epg_id(key)}"],
+                    f"{_epg_dn(key)}/rsbd",
                     "fvRsBd",
-                    {"tnFvBDName": bd_name},
+                    {"tnFvBDName": bd_ref[2]},
                 )
 
             elif rtype == "EpgDomain":
-                epg_key, dom_key = key[1], key[2]
-                tn, ap, epg = epg_key[1][1][2], epg_key[1][2], epg_key[2]
-                dom_kind, dom_name = dom_key[2], dom_key[4]
-                if dom_kind != "physical":
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message=f"Domain kind '{dom_kind}' is outside the APIC v1 physical-domain allowlist.",
-                        )
-                    )
-                    continue
+                dom_name = key[2][4]
                 dom_dn = f"uni/phys-{dom_name}"
                 _add_op(
-                    f"epg-dom:{tn}/{ap}/{epg}/{dom_name}",
-                    [f"epg:{tn}/{ap}/{epg}"],
-                    f"uni/tn-{tn}/ap-{ap}/epg-{epg}/rsdomAtt-[{dom_dn}]",
+                    f"epg-dom:{_epg_id(key[1])}/{dom_name}",
+                    [f"epg:{_epg_id(key[1])}"],
+                    f"{_epg_dn(key[1])}/rsdomAtt-[{dom_dn}]",
                     "fvRsDomAtt",
-                    {
-                        "tDn": dom_dn,
-                        "instrImedcy": fields.get("deployment_immediacy", "lazy"),
-                        "resImedcy": fields.get("resolution_immediacy", "immediate"),
-                    },
+                    {"tDn": dom_dn, **attrs},
                 )
 
             elif rtype == "StaticBinding":
-                epg_key, path_key = key[1], key[2]
-                tn, ap, epg = epg_key[1][1][2], epg_key[1][2], epg_key[2]
-                target_dn = path_key[2]
-                vid = fields["encap_vid"]
-                mode = fields.get("mode", "regular")
-                immediacy = fields.get("deployment_immediacy", "immediate")
+                target_dn = key[2][2]
                 _add_op(
-                    f"path:{tn}/{ap}/{epg}/{target_dn}",
-                    [f"epg:{tn}/{ap}/{epg}"],
-                    f"uni/tn-{tn}/ap-{ap}/epg-{epg}/rspathAtt-[{target_dn}]",
+                    f"path:{_epg_id(key[1])}/{target_dn}",
+                    [f"epg:{_epg_id(key[1])}"],
+                    f"{_epg_dn(key[1])}/rspathAtt-[{target_dn}]",
                     "fvRsPathAtt",
-                    {
-                        "tDn": target_dn,
-                        "encap": f"vlan-{vid}",
-                        "mode": mode,
-                        "instrImedcy": immediacy,
-                    },
+                    {"tDn": target_dn, **attrs},
                 )
 
             elif rtype == "Filter":
-                tn, flt = key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                _add_op(f"flt:{tn}/{flt}", [f"tn:{tn}"], f"uni/tn-{tn}/flt-{flt}", "vzFilter", {"name": flt})
+                flt = key[2]
+                _add_op(
+                    f"flt:{tenant}/{flt}",
+                    [f"tn:{tenant}"],
+                    f"uni/tn-{tenant}/flt-{flt}",
+                    "vzFilter",
+                    {"name": flt, **attrs},
+                )
 
             elif rtype == "FilterEntry":
-                tn, flt, ent = key[1][1][2], key[1][2], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                proto = (fields.get("ip_protocol") or "").lower()
-                if proto not in ("", "tcp", "udp"):
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message=f"FilterEntry protocol '{proto}' is outside simple TCP/UDP APIC v1 renderer allowlist.",
-                        )
-                    )
-                    continue
-                attrs: dict[str, Any] = {
-                    "name": ent,
-                    "etherT": fields.get("ether_type", "ip"),
-                    "prot": proto or "unspecified",
-                    "stateful": "yes" if fields.get("stateful") else "no",
-                }
-                if fields.get("dst_port_from") is not None:
-                    attrs["dFromPort"] = str(fields["dst_port_from"])
-                    attrs["dToPort"] = str(fields.get("dst_port_to", fields["dst_port_from"]))
-                if fields.get("src_port_from") is not None:
-                    attrs["sFromPort"] = str(fields["src_port_from"])
-                    attrs["sToPort"] = str(fields.get("src_port_to", fields["src_port_from"]))
+                flt, ent = key[1][2], key[2]
+                attrs.setdefault("prot", "unspecified")
+                for start, end in (("dFromPort", "dToPort"), ("sFromPort", "sToPort")):
+                    if start in attrs:
+                        attrs.setdefault(end, attrs[start])
                 _add_op(
-                    f"fent:{tn}/{flt}/{ent}", [f"flt:{tn}/{flt}"], f"uni/tn-{tn}/flt-{flt}/e-{ent}", "vzEntry", attrs
+                    f"fent:{tenant}/{flt}/{ent}",
+                    [f"flt:{tenant}/{flt}"],
+                    f"uni/tn-{tenant}/flt-{flt}/e-{ent}",
+                    "vzEntry",
+                    {"name": ent, **attrs},
                 )
 
             elif rtype == "Contract":
-                tn, kind, ctr = key[1][2], key[2], key[3]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                if kind != "standard":
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message=f"Contract kind '{kind}' is outside standard-contract APIC v1 allowlist.",
-                        )
-                    )
-                    continue
+                ctr = key[3]
                 _add_op(
-                    f"ctr:{tn}/{ctr}",
-                    [f"tn:{tn}"],
-                    f"uni/tn-{tn}/brc-{ctr}",
+                    f"ctr:{tenant}/{ctr}",
+                    [f"tn:{tenant}"],
+                    f"uni/tn-{tenant}/brc-{ctr}",
                     "vzBrCP",
-                    {"name": ctr, "scope": fields.get("scope", "context")},
+                    {"name": ctr, **attrs},
                 )
 
             elif rtype == "Subject":
-                tn, ctr, subj = key[1][1][2], key[1][3], key[2]
-                if tn in _SYSTEM_TENANTS:
-                    continue
-                if fields.get("direction", "both") != "both":
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message="Directional subject terms are outside bidirectional APIC v1 allowlist.",
-                        )
-                    )
-                    continue
+                ctr, subj = key[1][3], key[2]
                 _add_op(
-                    f"subj:{tn}/{ctr}/{subj}",
-                    [f"ctr:{tn}/{ctr}"],
-                    f"uni/tn-{tn}/brc-{ctr}/subj-{subj}",
+                    f"subj:{tenant}/{ctr}/{subj}",
+                    [f"ctr:{tenant}/{ctr}"],
+                    f"uni/tn-{tenant}/brc-{ctr}/subj-{subj}",
                     "vzSubj",
-                    {"name": subj, "revFltPorts": "yes" if fields.get("reverse_ports", True) else "no"},
+                    {"name": subj, **attrs},
                 )
 
             elif rtype == "SubjectFilter":
-                subj_key, direction, flt_key = key[1], key[2], key[3]
-                tn, ctr, subj = subj_key[1][1][2], subj_key[1][3], subj_key[2]
-                flt_name = flt_key[2]
-                if direction != "both":
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message="Only direction='both' subject filters are in APIC v1 allowlist.",
-                        )
-                    )
-                    continue
+                ctr, subj, flt_key = key[1][1][3], key[1][2], key[3]
                 _add_op(
-                    f"sflt:{tn}/{ctr}/{subj}/{flt_name}",
-                    [f"subj:{tn}/{ctr}/{subj}", f"flt:{flt_key[1][2]}/{flt_name}"],
-                    f"uni/tn-{tn}/brc-{ctr}/subj-{subj}/rssubjFiltAtt-{flt_name}",
+                    f"sflt:{tenant}/{ctr}/{subj}/{flt_key[2]}",
+                    [f"subj:{tenant}/{ctr}/{subj}", f"flt:{flt_key[1][2]}/{flt_key[2]}"],
+                    f"uni/tn-{tenant}/brc-{ctr}/subj-{subj}/rssubjFiltAtt-{flt_key[2]}",
                     "vzRsSubjFiltAtt",
-                    {"tnVzFilterName": flt_name, "action": fields.get("action", "permit")},
+                    {"tnVzFilterName": flt_key[2], **attrs},
                 )
 
             elif rtype == "ContractBinding":
-                tgt_key, role, ref_key = key[1], key[2], key[3]
-                if tgt_key[0] != "EndpointGroup" or ref_key[0] != "Contract" or role not in ("provide", "consume"):
-                    findings.append(
-                        FindingItem(
-                            code=FindingCode.UNVERIFIED_FEATURE,
-                            severity=FindingSeverity.BLOCKING,
-                            record_key=key,
-                            message="Only direct EPG provide/consume bindings on standard contracts are in APIC v1 allowlist.",
-                        )
-                    )
-                    continue
-                tn, ap, epg = tgt_key[1][1][2], tgt_key[1][2], tgt_key[2]
-                ctr_name = ref_key[3]
-                if role == "provide":
-                    _add_op(
-                        f"prov:{tn}/{ap}/{epg}/{ctr_name}",
-                        [f"epg:{tn}/{ap}/{epg}", f"ctr:{ref_key[1][2]}/{ctr_name}"],
-                        f"uni/tn-{tn}/ap-{ap}/epg-{epg}/rsprov-{ctr_name}",
-                        "fvRsProv",
-                        {"tnVzBrCPName": ctr_name},
-                    )
-                else:
-                    _add_op(
-                        f"cons:{tn}/{ap}/{epg}/{ctr_name}",
-                        [f"epg:{tn}/{ap}/{epg}", f"ctr:{ref_key[1][2]}/{ctr_name}"],
-                        f"uni/tn-{tn}/ap-{ap}/epg-{epg}/rscons-{ctr_name}",
-                        "fvRsCons",
-                        {"tnVzBrCPName": ctr_name},
-                    )
+                epg_key, ref_key = key[1], key[3]
+                short, rel = ("prov", "rsprov") if key[2] == "provide" else ("cons", "rscons")
+                _add_op(
+                    f"{short}:{_epg_id(epg_key)}/{ref_key[3]}",
+                    [f"epg:{_epg_id(epg_key)}", f"ctr:{ref_key[1][2]}/{ref_key[3]}"],
+                    f"{_epg_dn(epg_key)}/{rel}-{ref_key[3]}",
+                    vendor_class,
+                    {"tnVzBrCPName": ref_key[3], **attrs},
+                )
 
         if any(f.is_blocking for f in findings):
             return RenderResult(artifact=None, findings=findings, warnings=warnings)
 
         op_dicts = [op.to_dict() for op in operations]
+        # Objects in system tenants or already matching the baseline are not in the plan, so nothing can wait on them.
+        rendered_keys = {o["key"] for o in op_dicts}
+        for op_dict in op_dicts:
+            op_dict["depends_on"] = [dep for dep in op_dict["depends_on"] if dep in rendered_keys]
         artifact = {
             "schema": self.schema_name,
             "profile": self.profile_id,

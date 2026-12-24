@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from nautobot.apps.api import NautobotModelViewSet, ReadOnlyModelViewSet
 from rest_framework import permissions, status
+from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError as DrfValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -37,8 +40,14 @@ from nautobot_aci_models.models import (
     Source,
     SyncRun,
 )
-from nautobot_aci_models.permissions import can_manage_source, restrict_queryset, user_can_access_object
+from nautobot_aci_models.permissions import (
+    can_manage_source,
+    restrict_queryset,
+    user_can_access_object,
+    visible_workflow_records,
+)
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
+from nautobot_aci_models.services.adoption import list_adoption_candidates, preview_adoption
 from nautobot_aci_models.services.exporter import create_export_artifact
 from nautobot_aci_models.services.planner import (
     PlanConflictError,
@@ -47,7 +56,8 @@ from nautobot_aci_models.services.planner import (
     preview_plan,
 )
 from nautobot_aci_models.services.reconciliation import collect_source_snapshot, test_source_connection
-from nautobot_aci_models.services.transport import BoundedHttpsTransport, TransportError
+from nautobot_aci_models.services.schedules import sync_source_schedule
+from nautobot_aci_models.services.transport import TransportError, build_source_transport
 
 
 def _workflow_error(
@@ -79,23 +89,75 @@ def _private_no_store(response: Response | HttpResponse) -> Response | HttpRespo
     return response
 
 
+def _plan_response(plan: ReviewPlan, findings: list[Any]) -> Response | HttpResponse:
+    """Describe a stored plan for review, including the digest needed to commit it."""
+    return _private_no_store(
+        Response(
+            {
+                "plan_id": str(plan.pk),
+                "base_revision": plan.base_revision,
+                "input_digest": plan.input_digest,
+                "digest": plan.digest,
+                "expires_at": plan.expires_at.isoformat(),
+                "status": plan.status,
+                "counts": plan.counts,
+                "operations": plan.operations,
+                "findings": [f.to_dict() for f in findings],
+            },
+            status=status.HTTP_200_OK,
+        )
+    )
+
+
+class AuthorityConflict(APIException):
+    """Raised when a direct edit targets a record that Nautobot users do not own."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "READ_ONLY_AUTHORITY"
+
+
 class AciReadOnlyCheckMixin:
     """Reject direct REST edits to non-local (discovered/orchestrated/system) intent records."""
 
-    def perform_update(self, serializer: Any) -> None:
-        """Prevent direct REST updates to non-local authority records."""
-        instance = serializer.instance
-        if getattr(instance, "authority", AuthorityChoices.LOCAL) != AuthorityChoices.LOCAL:
-            raise DjangoValidationError(
-                f"Records with authority='{instance.authority}' are read-only outside dedicated reconciliation workflows."
+    @staticmethod
+    def _require_local(instance: Any) -> None:
+        authority = getattr(instance, "authority", AuthorityChoices.LOCAL)
+        if authority != AuthorityChoices.LOCAL:
+            raise AuthorityConflict(
+                f"Records with authority='{authority}' are read-only outside dedicated reconciliation workflows."
             )
-        super().perform_update(serializer)  # type: ignore[misc]
+
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Prevent direct REST updates to non-local authority records."""
+        self._require_local(self.get_object())  # type: ignore[attr-defined]
+        return super().update(request, *args, **kwargs)  # type: ignore[misc]
 
     def perform_destroy(self, instance: Any) -> None:
         """Prevent direct REST deletes of non-local authority records."""
-        if getattr(instance, "authority", AuthorityChoices.LOCAL) != AuthorityChoices.LOCAL:
-            raise DjangoValidationError(f"Records with authority='{instance.authority}' cannot be deleted directly.")
+        self._require_local(instance)
         super().perform_destroy(instance)  # type: ignore[misc]
+
+
+class SourceScheduleMixin:
+    """Keep the collection schedule in step when a source is written through REST."""
+
+    def perform_create(self, serializer: Any) -> None:
+        """Create the source, then its schedule."""
+        with transaction.atomic():
+            super().perform_create(serializer)  # type: ignore[misc]
+            self._sync_schedule(serializer.instance)
+
+    def perform_update(self, serializer: Any) -> None:
+        """Update the source, then its schedule."""
+        with transaction.atomic():
+            super().perform_update(serializer)  # type: ignore[misc]
+            self._sync_schedule(serializer.instance)
+
+    def _sync_schedule(self, source: Source) -> None:
+        try:
+            sync_source_schedule(source, self.request.user)  # type: ignore[attr-defined]
+        except DjangoValidationError as exc:
+            raise DrfValidationError({"schedule_preset": exc.messages}) from exc
 
 
 def _build_api_viewset_for_spec(spec: ModelRouteSpec) -> type:
@@ -108,7 +170,12 @@ def _build_api_viewset_for_spec(spec: ModelRouteSpec) -> type:
         Concrete DRF ViewSet class.
     """
     model_cls = spec.model
-    bases = (ReadOnlyModelViewSet,) if spec.read_only_api else (AciReadOnlyCheckMixin, NautobotModelViewSet)
+    if spec.read_only_api:
+        bases: tuple[type, ...] = (ReadOnlyModelViewSet,)
+    elif model_cls is Source:
+        bases = (SourceScheduleMixin, NautobotModelViewSet)
+    else:
+        bases = (AciReadOnlyCheckMixin, NautobotModelViewSet)
     return type(
         f"{model_cls.__name__}APIViewSet",
         bases,
@@ -185,22 +252,7 @@ class PlanPreviewAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return _private_no_store(
-            Response(
-                {
-                    "plan_id": str(plan.pk),
-                    "base_revision": plan.base_revision,
-                    "input_digest": plan.input_digest,
-                    "digest": plan.digest,
-                    "expires_at": plan.expires_at.isoformat(),
-                    "status": plan.status,
-                    "counts": plan.counts,
-                    "operations": plan.operations,
-                    "findings": [f.to_dict() for f in findings],
-                },
-                status=status.HTTP_200_OK,
-            )
-        )
+        return _plan_response(plan, findings)
 
 
 class PlanDetailAPIView(APIView):
@@ -210,7 +262,7 @@ class PlanDetailAPIView(APIView):
 
     def get(self, request: Request, pk: Any) -> Response:
         """Return ReviewPlan status, counts, operations, and findings."""
-        plan = restrict_queryset(ReviewPlan.objects.filter(pk=pk), request.user, "view").first()
+        plan = visible_workflow_records(ReviewPlan.objects.filter(pk=pk), request.user).first()
         if plan is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "ReviewPlan not found.")
         if timezone.now() > plan.purge_at:
@@ -347,7 +399,7 @@ class ArtifactDownloadAPIView(APIView):
 
     def get(self, request: Request, pk: Any) -> Response | HttpResponse:
         """Return canonical JSON artifact payload with ``Cache-Control: private, no-store``."""
-        artifact = restrict_queryset(Artifact.objects.filter(pk=pk), request.user, "view").first()
+        artifact = visible_workflow_records(Artifact.objects.filter(pk=pk), request.user).first()
         if artifact is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "Artifact not found.")
         root = artifact.fabric or artifact.orchestrator
@@ -380,10 +432,8 @@ class SourceTestAPIView(APIView):
             return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
         req_id = ser.validated_data.get("request_id")
 
-        integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
         try:
-            transport = BoundedHttpsTransport(integrations, expected_identity=source.expected_remote_identity)
-            result = test_source_connection(source, transport)
+            result = test_source_connection(source, build_source_transport(source))
         except TransportError as exc:
             return _workflow_error(status.HTTP_400_BAD_REQUEST, exc.code, exc.message, request_id=req_id)
         return _private_no_store(Response(result, status=status.HTTP_200_OK))
@@ -416,20 +466,17 @@ class SourceCollectAPIView(APIView):
         data = ser.validated_data
         req_id = data.get("request_id")
 
-        integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
         try:
-            transport = BoundedHttpsTransport(integrations, expected_identity=source.expected_remote_identity)
+            run = collect_source_snapshot(
+                source,
+                build_source_transport(source),
+                user=request.user,
+                datasets=data.get("datasets") or None,
+                scope_key=data.get("scope_key", "all"),
+                request_id=str(req_id) if req_id else None,
+            )
         except TransportError as exc:
             return _workflow_error(status.HTTP_400_BAD_REQUEST, exc.code, exc.message, request_id=req_id)
-
-        run = collect_source_snapshot(
-            source,
-            transport,
-            user=request.user,
-            datasets=data.get("datasets") or None,
-            scope_key=data.get("scope_key", "all"),
-            request_id=str(req_id) if req_id else None,
-        )
         return _private_no_store(
             Response(
                 {
@@ -473,12 +520,12 @@ class SyncRunDetailAPIView(APIView):
 
 
 class RunAdoptionPreviewAPIView(APIView):
-    """``POST runs/{id}/adoption-preview/`` — Produce a reviewed track/adopt plan from a complete SyncRun."""
+    """``POST runs/{id}/adoption-preview/`` — List candidates, or plan track/adopt for selected ``record_keys``."""
 
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request: Request, pk: Any) -> Response:
-        """Build a preview plan for tracking or adopting observed records."""
+        """Return a plan for the selected records, or the available candidates when none are selected."""
         run = SyncRun.objects.filter(pk=pk).select_related("source").first()
         if run is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "SyncRun not found.")
@@ -491,22 +538,47 @@ class RunAdoptionPreviewAPIView(APIView):
         if not ser.is_valid():
             return Response(ser.errors, status=status.HTTP_400_BAD_REQUEST)
         data = ser.validated_data
-        selected_obs = list(run.observations.filter(is_unknown_class=False, resolved_intent_key__isnull=False))
+        req_id = data.get("request_id")
+        if data["record_keys"]:
+            try:
+                plan, findings = preview_adoption(
+                    request.user,
+                    run,
+                    mode=data["mode"],
+                    record_keys=data["record_keys"],
+                    fields=data["fields"],
+                    request_id=str(req_id) if req_id else None,
+                )
+            except PlanConflictError as exc:
+                return _workflow_error(status.HTTP_409_CONFLICT, exc.code, exc.message, request_id=req_id)
+            if plan is None:
+                return Response(
+                    {
+                        "code": "INVALID_RECORD",
+                        "findings": [f.to_dict() for f in findings],
+                        "request_id": str(req_id) if req_id else None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return _plan_response(plan, findings)
+
+        candidates = list(list_adoption_candidates(run).values())
         return _private_no_store(
             Response(
                 {
                     "run_id": str(run.pk),
                     "mode": data["mode"],
-                    "candidate_count": len(selected_obs),
-                    "fields": data["fields"],
+                    "is_complete_baseline": run.is_complete_baseline,
+                    "candidate_count": len(candidates),
                     "candidates": [
                         {
-                            "vendor_class": o.vendor_class,
-                            "external_key": o.external_key,
-                            "intent_key": o.resolved_intent_key,
-                            "drift_status": o.drift_status,
+                            "vendor_class": c["vendor_class"],
+                            "external_key": c["external_key"],
+                            "intent_key": c["key"],
+                            "drift_status": c["drift_status"],
+                            "fields": sorted([*c["fields"], *c["refs"]]),
                         }
-                        for o in selected_obs[:100]
+                        for c in candidates[:100]
                     ],
                 },
                 status=status.HTTP_200_OK,

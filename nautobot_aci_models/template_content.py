@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from nautobot.apps.ui import Panel, SectionChoices, TemplateExtension
+from nautobot.apps.ui import Button, Panel, SectionChoices, TemplateExtension
 
 from nautobot_aci_models.models import (
     AciTenant,
@@ -199,7 +199,37 @@ class VirtualMachineAciExtension(TemplateExtension):  # pylint: disable=abstract
     )
 
 
+class StaticBindingTraceExtension(TemplateExtension):  # pylint: disable=abstract-method
+    """Trace button on static binding detail views."""
+
+    model = "nautobot_aci_models.staticbinding"
+    object_detail_buttons = (
+        Button(
+            weight=100,
+            label="Trace workload path",
+            icon="mdi-map-marker-path",
+            link_name="plugins:nautobot_aci_models:trace_binding",
+        ),
+    )
+
+
+class ContractTraceExtension(TemplateExtension):  # pylint: disable=abstract-method
+    """Trace button on contract detail views."""
+
+    model = "nautobot_aci_models.contract"
+    object_detail_buttons = (
+        Button(
+            weight=100,
+            label="Trace contract",
+            icon="mdi-map-marker-path",
+            link_name="plugins:nautobot_aci_models:trace_contract",
+        ),
+    )
+
+
 template_extensions = [
+    StaticBindingTraceExtension,
+    ContractTraceExtension,
     ControllerAciExtension,
     DeviceAciExtension,
     InterfaceAciExtension,

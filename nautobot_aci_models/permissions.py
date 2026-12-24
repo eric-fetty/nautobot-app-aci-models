@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models import Model, QuerySet
+from django.db.models import Model, Q, QuerySet
 
 APP_LABEL = "nautobot_aci_models"
 
@@ -122,6 +122,31 @@ def user_can_access_object(user: Any, obj: Model, action: str = "view") -> bool:
     model_cls = obj.__class__
     qs = model_cls.objects.filter(pk=obj.pk)
     return restrict_queryset(qs, user, action).exists()
+
+
+def visible_workflow_records(queryset: QuerySet, user: Any) -> QuerySet:
+    """Return the plans or artifacts ``user`` may open: those granted by permission, plus their own.
+
+    Creators keep access only while they can still view the record's root.
+
+    Args:
+        queryset: ``ReviewPlan`` or ``Artifact`` queryset.
+        user: Requesting user.
+
+    Returns:
+        Restricted queryset.
+    """
+    if not is_authenticated_user(user):
+        return queryset.none()
+    permitted = restrict_queryset(queryset, user, "view").values("pk")
+    roots = {}
+    for name in ("fabric", "orchestrator"):
+        related = queryset.model._meta.get_field(name).related_model
+        roots[name] = restrict_queryset(related.objects.all(), user, "view").values("pk")
+    # A plan that will create a new root has no root yet.
+    root_visible = Q(fabric__in=roots["fabric"]) | Q(orchestrator__in=roots["orchestrator"])
+    root_visible |= Q(fabric__isnull=True, orchestrator__isnull=True)
+    return queryset.filter(Q(pk__in=permitted) | (Q(created_by=user) & root_visible))
 
 
 def user_can_access_root_and_object(user: Any, obj: Model, action: str = "view") -> bool:

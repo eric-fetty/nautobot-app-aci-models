@@ -12,6 +12,7 @@ from nautobot_aci_models.models import (
     EndpointGroup,
     Fabric,
     FabricNode,
+    Finding,
     Orchestrator,
     Pod,
     StaticBinding,
@@ -31,7 +32,9 @@ def _build_model_form(spec: ModelRouteSpec) -> type[NautobotModelForm]:
         Concrete ``NautobotModelForm`` subclass.
     """
     model_cls = spec.model
-    meta_cls = type("Meta", (), {"model": model_cls, "fields": "__all__"})
+    # Operational records are written by workflows; closing a finding is the only edit users make to them.
+    fields: object = ["resolved"] if model_cls is Finding else "__all__"
+    meta_cls = type("Meta", (), {"model": model_cls, "fields": fields, "exclude": ["authority"]})
     return type(
         f"{model_cls.__name__}Form",
         (NautobotModelForm,),

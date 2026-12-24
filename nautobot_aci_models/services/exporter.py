@@ -119,7 +119,7 @@ def serialize_model_instance(
     }
 
 
-def _load_core_aliases_for_root(root: Fabric | Orchestrator) -> dict[tuple[str, str], str]:
+def load_core_aliases(root: Fabric | Orchestrator) -> dict[tuple[str, str], str]:
     """Load persisted ``CoreAlias`` mappings for a Fabric or Orchestrator."""
     if isinstance(root, Fabric):
         qs = CoreAlias.objects.filter(fabric_id=root.pk, target_uuid__isnull=False)
@@ -153,7 +153,7 @@ def iter_intent_records_chunked(
     if not user_can_access_object(user, root, "view"):
         return
 
-    core_aliases = _load_core_aliases_for_root(root)
+    core_aliases = load_core_aliases(root)
     is_fabric = isinstance(root, Fabric)
     allowed_authorities = (
         [AuthorityChoices.LOCAL, AuthorityChoices.ORCHESTRATED, AuthorityChoices.DISCOVERED]

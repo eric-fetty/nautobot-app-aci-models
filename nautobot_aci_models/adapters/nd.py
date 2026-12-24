@@ -10,6 +10,7 @@ from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSe
 
 # Separate verified OpenAPI paths for Unified Nexus Dashboard 4.2.1 (never guessed from NDO).
 ND_4_2_OPENAPI_OPERATIONS: dict[str, str] = {
+    "version": "/version.json",
     "fabrics": "/api/v1/manage/fabrics",
     "tenants": "/api/v1/manage/tenants",
     "templates": "/api/v1/manage/templates",
@@ -24,6 +25,9 @@ class NdAdapter(NdoAdapter):
     product = "ND"
     schema_name = "nautobot-aci/nd-plan/v1"
     api_prefix = "/api/v1/manage"
+    datasets = ("fabrics", "templates")
+    default_datasets = ("fabrics", "templates")
+    record_type_datasets = {"Site": frozenset({"fabrics"}), "Template": frozenset({"templates"})}
 
     def decode(
         self,

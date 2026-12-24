@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import BadRequest, PermissionDenied, ValidationError
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views import View
-from nautobot.apps.views import NautobotUIViewSet
+from nautobot.apps.views import (
+    NautobotUIViewSet,
+    ObjectChangeLogViewMixin,
+    ObjectDataComplianceViewMixin,
+    ObjectDetailViewMixin,
+    ObjectEditViewMixin,
+    ObjectListViewMixin,
+    ObjectNotesViewMixin,
+)
 
 from nautobot_aci_models.api.serializers import SERIALIZERS_BY_MODEL
 from nautobot_aci_models.app_settings import (
@@ -30,6 +40,7 @@ from nautobot_aci_models.forms import (
 from nautobot_aci_models.models import (
     Contract,
     Fabric,
+    Finding,
     ReviewPlan,
     Source,
     StaticBinding,
@@ -50,6 +61,61 @@ from nautobot_aci_models.services.schedules import sync_source_schedule
 from nautobot_aci_models.services.trace import trace_contract, trace_workload_path
 from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
 from nautobot_aci_models.tables import TABLES_BY_MODEL
+
+
+class OperationalUIViewSet(
+    ObjectDetailViewMixin,
+    ObjectListViewMixin,
+    ObjectChangeLogViewMixin,
+    ObjectNotesViewMixin,
+    ObjectDataComplianceViewMixin,
+):
+    """Read-only UI for plans, artifacts, runs and other records written only by workflows."""
+
+    action_buttons = ("export",)
+
+
+class _RemovedAction:
+    """Hide an inherited action so the router does not build a page for it."""
+
+    def __get__(self, instance: Any, owner: type) -> Any:
+        raise AttributeError(f"{owner.__name__} does not support this action.")
+
+
+class FindingBaseUIViewSet(ObjectEditViewMixin, OperationalUIViewSet):
+    """Read-only UI plus the edit form that closes a finding."""
+
+    create = _RemovedAction()
+
+
+class SourceBaseUIViewSet(NautobotUIViewSet):
+    """Source UI that keeps the collection schedule in step with the form."""
+
+    def form_save(self, form: Any, **kwargs: Any) -> Any:
+        """Save the source, then create, update or remove its schedule."""
+        source = super().form_save(form, **kwargs)
+        sync_source_schedule(source, self.request.user)
+        return source
+
+
+def _ui_base_class(spec: ModelRouteSpec) -> type:
+    """Return the base viewset for a model."""
+    if spec.model is Finding:
+        return FindingBaseUIViewSet
+    if spec.model is Source:
+        return SourceBaseUIViewSet
+    return OperationalUIViewSet if spec.read_only_api else NautobotUIViewSet
+
+
+def _uuid_param(request: HttpRequest, name: str) -> str | None:
+    """Return a UUID query parameter, or respond with HTTP 400 when it is malformed."""
+    raw = request.GET.get(name)
+    if not raw:
+        return None
+    try:
+        return str(uuid.UUID(raw))
+    except ValueError as exc:
+        raise BadRequest(f"'{name}' must be a UUID.") from exc
 
 
 def _build_ui_viewset_for_spec(spec: ModelRouteSpec) -> type[NautobotUIViewSet]:
@@ -74,7 +140,7 @@ def _build_ui_viewset_for_spec(spec: ModelRouteSpec) -> type[NautobotUIViewSet]:
         "table_class": TABLES_BY_MODEL[model_cls],
         "lookup_field": "pk",
     }
-    return type(f"{model_cls.__name__}UIViewSet", (NautobotUIViewSet,), attrs)
+    return type(f"{model_cls.__name__}UIViewSet", (_ui_base_class(spec),), attrs)
 
 
 UI_VIEWSETS_BY_MODEL: dict[type, type[NautobotUIViewSet]] = {}
@@ -92,8 +158,8 @@ class OverviewDashboardView(LoginRequiredMixin, View):
     def get(self, request: HttpRequest) -> HttpResponse:
         """Render zero-state onboarding or scoped dashboard KPIs."""
         page_size = get_setting("dashboard_page_size")
-        fabric_id = request.GET.get("fabric") or None
-        orchestrator_id = request.GET.get("orchestrator") or None
+        fabric_id = _uuid_param(request, "fabric")
+        orchestrator_id = _uuid_param(request, "orchestrator")
         authority = request.GET.get("authority") or None
         status_name = request.GET.get("status") or None
 
@@ -158,12 +224,20 @@ class SettingsView(LoginRequiredMixin, View):
         if action == "update_schedule":
             source_id = request.POST.get("source_id")
             preset = request.POST.get("schedule_preset", "disabled")
-            source = Source.objects.filter(pk=source_id).first()
+            try:
+                source = Source.objects.filter(pk=source_id).first()
+            except ValidationError as exc:
+                raise BadRequest("'source_id' must be a UUID.") from exc
             if source is None or not can_manage_source(request.user, source):
                 raise PermissionDenied("You do not have permission to schedule this Source.")
             source.schedule_preset = preset
-            source.validated_save()
-            sync_source_schedule(source, request.user)
+            try:
+                with transaction.atomic():
+                    source.validated_save()
+                    sync_source_schedule(source, request.user)
+            except ValidationError as exc:
+                messages.error(request, f"Schedule for '{source.name}' was not changed. {' '.join(exc.messages)}")
+                return redirect("plugins:nautobot_aci_models:settings")
             messages.success(request, f"Updated schedule for '{source.name}' to '{preset}'.")
             return redirect("plugins:nautobot_aci_models:settings")
 
@@ -292,8 +366,9 @@ class SafeCsvExportView(LoginRequiredMixin, View):
         if spec is None:
             raise Http404("Unknown model export slug.")
         qs = restrict_queryset(spec.model.objects.all(), request.user, "view")
-        if "fabric" in request.GET and hasattr(spec.model, "fabric"):
-            qs = qs.filter(fabric_id=request.GET["fabric"])
+        fabric_id = _uuid_param(request, "fabric")
+        if fabric_id and hasattr(spec.model, "fabric"):
+            qs = qs.filter(fabric_id=fabric_id)
         if "authority" in request.GET and hasattr(spec.model, "authority"):
             qs = qs.filter(authority=request.GET["authority"])
 

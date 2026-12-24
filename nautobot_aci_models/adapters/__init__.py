@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from nautobot_aci_models.adapters.apic import ALL_KNOWN_APIC_CLASSES, APIC_DATASET_CLASSES, ApicAdapter
+from nautobot_aci_models.adapters.apic import (
+    ALL_KNOWN_APIC_CLASSES,
+    APIC_DATASET_CLASSES,
+    OPT_IN_APIC_CLASSES,
+    ApicAdapter,
+)
 from nautobot_aci_models.adapters.base import (
     REDACTED_PLACEHOLDER,
     BaseVendorAdapter,
     DecodedObservation,
+    IntentProjection,
     RenderResult,
     VendorOperation,
     redact_structure,
@@ -44,9 +50,11 @@ __all__ = (
     "BaseVendorAdapter",
     "DecodedObservation",
     "ND_4_2_OPENAPI_OPERATIONS",
+    "IntentProjection",
     "NDO_OPENAPI_OPERATIONS",
     "NdAdapter",
     "NdoAdapter",
+    "OPT_IN_APIC_CLASSES",
     "REDACTED_PLACEHOLDER",
     "RenderResult",
     "VendorOperation",

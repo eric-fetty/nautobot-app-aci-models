@@ -7,8 +7,10 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 from nautobot.apps.models import PrimaryModel
 
+from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import (
     AdapterProfileChoices,
     DriftStatusChoices,
@@ -168,6 +170,14 @@ class Source(PrimaryModel):
             raise ValidationError({"fabric": "root_kind='Fabric' requires a Fabric reference."})
         if self.root_kind == RootKindChoices.ORCHESTRATOR and chosen != "orchestrator":
             raise ValidationError({"orchestrator": "root_kind='Orchestrator' requires an Orchestrator reference."})
+        # An unknown profile is reported against its own field by clean_fields().
+        known_profile = self.adapter_profile in AdapterProfileChoices.values()
+        supported = get_adapter(self.adapter_profile).datasets if known_profile else ()
+        unknown = sorted({str(name) for name in self.enabled_datasets or []} - {"all", *supported})
+        if unknown and known_profile:
+            raise ValidationError(
+                {"enabled_datasets": f"Unsupported dataset(s) {unknown}; choose from {sorted(supported)} or 'all'."}
+            )
         if self.active:
             my_datasets = set(self.enabled_datasets or ["all"])
             peers = Source.objects.filter(
@@ -551,3 +561,11 @@ class Finding(PrimaryModel):
     def __str__(self) -> str:
         """Return display representation."""
         return f"[{self.severity.upper()}] {self.code}: {self.message[:80]}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Record when the finding was resolved, which starts its retention period."""
+        if not self.resolved:
+            self.resolved_at = None
+        elif self.resolved_at is None:
+            self.resolved_at = timezone.now()
+        super().save(*args, **kwargs)

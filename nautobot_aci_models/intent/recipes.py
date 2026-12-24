@@ -599,3 +599,97 @@ RECIPE_COMPILERS = {
     "segment_to_esg": compile_segment_to_esg,
     "place_template": compile_place_template,
 }
+
+
+def compile_recipe(recipe: str, args: Any) -> tuple[dict[str, Any] | None, list[FindingItem]]:
+    """Compile a named recipe, reporting missing or malformed arguments as findings.
+
+    Args:
+        recipe: Name registered in ``RECIPE_COMPILERS``.
+        args: Recipe arguments supplied by the caller.
+
+    Returns:
+        Tuple ``(intent_document_or_None, findings)``.
+    """
+    compiler = RECIPE_COMPILERS.get(recipe)
+    if compiler is None:
+        message = f"Unknown recipe '{recipe}'."
+    elif not isinstance(args, dict):
+        message = f"Arguments for recipe '{recipe}' must be a JSON object."
+    else:
+        try:
+            return compiler(args)
+        except KeyError as exc:
+            message = f"Recipe '{recipe}' is missing required argument {exc}."
+        except (AttributeError, TypeError, ValueError) as exc:
+            message = f"Recipe '{recipe}' has a malformed argument: {exc}"
+    return None, [FindingItem(code=FindingCode.INVALID_RECORD, severity=FindingSeverity.ERROR, message=message)]
+
+
+def _given(source: dict[str, Any], names: dict[str, str]) -> set[str]:
+    """Return the record fields whose recipe argument was supplied."""
+    return {field_name for argument, field_name in names.items() if argument in source}
+
+
+def explicit_fields(recipe: str, args: dict[str, Any], record: dict[str, Any]) -> set[str]:
+    """Return the fields of ``record`` that the caller asked for, as opposed to recipe defaults.
+
+    Defaults shape new records only. The planner drops them for records that already exist, so a recipe
+    never resets the policy of a VRF, bridge domain or EPG it reuses.
+
+    Args:
+        recipe: Recipe name.
+        args: Arguments that were compiled successfully.
+        record: One compiled intent record.
+
+    Returns:
+        Field names to apply even when the record already exists.
+    """
+    key = record["key"]
+    rtype = key[0]
+    if recipe == "network_segment":
+        immediacy = {"immediacy": "deployment_immediacy"}
+        if rtype == "StaticBinding":
+            return {"encap_vid"} | _given(args, {"mode": "mode", **immediacy})
+        if rtype == "EpgDomain" and "immediacy" in args:
+            return {"deployment_immediacy", "resolution_immediacy"}
+        if rtype == "BridgeDomain" and args.get("gateway_mode") == "aci":
+            return {"unicast_routing"}
+    elif recipe == "application_tiers":
+        if rtype == "FilterEntry":
+            return {"ip_protocol", "dst_port_from", "dst_port_to"}
+        if rtype == "StaticBinding":
+            for tier in args["tiers"]:
+                for att in tier.get("attachments", []) if tier["name"] == key[1][2] else []:
+                    if parse_access_path_dn(att["path"]).canonical_dn == key[2][2]:
+                        return {"encap_vid"} | _given(att, {"mode": "mode", "immediacy": "deployment_immediacy"})
+    elif recipe == "segment_to_esg":
+        esg_name = key[2] if rtype == "SecurityGroup" else key[1][2]
+        esg = next((e for e in args["esgs"] if e["name"] == esg_name), {})
+        if rtype == "SecurityGroup":
+            return _given(esg, {n: n for n in ("preferred_group_member", "intra_esg_isolation")})
+        for sel in esg.get("selectors") or []:
+            if rtype == "SecuritySelector" and sel["kind"] == key[2] and str(sel["key"]) == key[3]:
+                return _given(
+                    sel,
+                    {
+                        "comparison": "comparison",
+                        "value": "match_value",
+                        "priority": "priority",
+                        "inherit_contracts": "inherit_contracts",
+                    },
+                )
+    elif recipe == "place_template":
+        if rtype == "Template":
+            return _given(args, {n: n for n in ("family", "mode", "revision")})
+        if rtype == "Placement":
+            return _given(args, {"revision": "desired_revision"})
+        if rtype == "TemplateObject":
+            return {
+                "definition"
+                for obj in args.get("objects", [])
+                if (obj["kind"], obj["relative_key"]) == (key[2], key[3]) and "definition" in obj
+            }
+        if rtype == "SiteOverride":
+            return {"override_value"}
+    return set()

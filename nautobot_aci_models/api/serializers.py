@@ -7,6 +7,7 @@ from typing import Any
 from nautobot.apps.api import NautobotModelSerializer
 from rest_framework import serializers
 
+from nautobot_aci_models.choices import AdapterProfileChoices
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     normalize_ip_address,
@@ -14,6 +15,7 @@ from nautobot_aci_models.intent.canonical import (
     normalize_mac_address,
     normalize_strict_prefix,
 )
+from nautobot_aci_models.intent.registry import validate_record_key
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 
 _NORMALIZED_FIELD_FNS = {
@@ -61,6 +63,7 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
     model_cls = spec.model
     read_only_names = ["id", "created", "last_updated"]
     for hidden in (
+        "authority",
         "canonical_key",
         "key_digest",
         "path_key",
@@ -71,6 +74,7 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
         "kind",
     ):
         if hasattr(model_cls, hidden) and hidden in (
+            "authority",
             "canonical_key",
             "key_digest",
             "path_key",
@@ -121,6 +125,17 @@ class _ReadOnlyRequestSerializer(serializers.Serializer):
         return validated_data
 
 
+class _RecordKeyField(serializers.JSONField):
+    """Canonical ``[Type, part, ...]`` record key."""
+
+    def to_internal_value(self, data: Any) -> Any:
+        """Validate and normalize one record key."""
+        try:
+            return validate_record_key(super().to_internal_value(data))
+        except CanonicalCodecError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+
 class PlanPreviewRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST plans/preview/``."""
 
@@ -142,13 +157,22 @@ class ExportRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST exports/``."""
 
     root = serializers.ListField(child=serializers.CharField(), min_length=2, max_length=2)
-    scoped_keys = serializers.ListField(required=False, allow_null=True)
+    scoped_keys = serializers.ListField(child=_RecordKeyField(), required=False, allow_null=True)
     format = serializers.ChoiceField(
         choices=("intent-v1", "apic-plan-v1", "ndo-plan-v1", "nd-plan-v1"),
         default="intent-v1",
     )
-    adapter_profile = serializers.CharField(required=False, allow_blank=True, default="")
+    adapter_profile = serializers.ChoiceField(
+        choices=AdapterProfileChoices.CHOICES, required=False, allow_blank=True, default=""
+    )
     request_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, attrs: Any) -> Any:
+        """Reject an adapter profile that belongs to a different export format."""
+        profile, export_format = attrs.get("adapter_profile"), attrs["format"]
+        if profile and export_format != "intent-v1" and not profile.startswith(export_format.split("-", 1)[0] + "-"):
+            raise serializers.ValidationError({"adapter_profile": f"Profile does not match format '{export_format}'."})
+        return attrs
 
 
 class SourceTestRequestSerializer(_ReadOnlyRequestSerializer):
@@ -168,7 +192,7 @@ class SourceCollectRequestSerializer(_ReadOnlyRequestSerializer):
 class AdoptionPreviewRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST runs/{id}/adoption-preview/``."""
 
-    record_keys = serializers.ListField(required=False, default=list)
+    record_keys = serializers.ListField(child=_RecordKeyField(), required=False, default=list, max_length=1000)
     fields = serializers.ListField(child=serializers.CharField(), required=False, default=list)
     mode = serializers.ChoiceField(choices=("track", "adopt"), default="track")
     request_id = serializers.UUIDField(required=False, allow_null=True)

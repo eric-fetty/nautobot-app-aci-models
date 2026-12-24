@@ -49,6 +49,7 @@ class FindingCode:
     UNKNOWN_REMOTE_CLASS = "UNKNOWN_REMOTE_CLASS"
     PARTIAL_SNAPSHOT = "PARTIAL_SNAPSHOT"
     STALE_OBJECT = "STALE_OBJECT"
+    CONFIG_DRIFT = "CONFIG_DRIFT"
     CAPACITY_ADVISORY = "CAPACITY_ADVISORY"
     REDACTED_SECRET = "REDACTED_SECRET"  # noqa: S105
     VSAN_CONFLICT = "VSAN_CONFLICT"
@@ -84,6 +85,7 @@ REMEDIATION_GUIDE: dict[str, str] = {
     FindingCode.UNKNOWN_REMOTE_CLASS: "Add a typed capability and mapping fixture before promoting this controller class into intent.",
     FindingCode.PARTIAL_SNAPSHOT: "Resolve collection errors or pagination limits so a complete baseline snapshot can be committed.",
     FindingCode.STALE_OBJECT: "Inspect why this record was absent across two complete snapshots and unlink or remove it deliberately.",
+    FindingCode.CONFIG_DRIFT: "Correct the controller, or update the intent record to match what is configured.",
     FindingCode.CAPACITY_ADVISORY: "Verify scale against the Cisco Verified Scalability Guide for the target release and hardware.",
     FindingCode.REDACTED_SECRET: "Never store credentials or secrets in intent records; bind a Nautobot SecretsGroup instead.",
     FindingCode.VSAN_CONFLICT: "Ensure the VSAN belongs to the FC domain pool and does not conflict on the Bridge Domain or cross spines.",

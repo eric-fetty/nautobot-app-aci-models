@@ -65,5 +65,12 @@ class NautobotAciModelsConfig(NautobotAppConfig):
         "template",
     ]
 
+    def ready(self):
+        """Register signal handlers after Nautobot finishes loading the app."""
+        super().ready()
+        from nautobot_aci_models.signals import connect_signals  # pylint: disable=import-outside-toplevel
+
+        connect_signals()
+
 
 config = NautobotAciModelsConfig  # pylint:disable=invalid-name

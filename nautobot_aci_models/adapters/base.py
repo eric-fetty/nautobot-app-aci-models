@@ -113,6 +113,15 @@ class DecodedObservation:
 
 
 @dataclass(frozen=True)
+class IntentProjection:
+    """Intent fields and references that one vendor observation can prove."""
+
+    key: list[Any]
+    fields: dict[str, Any]
+    refs: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class VendorOperation:
     """One reviewable, allowlisted vendor operation inside a rendered plan artifact."""
 
@@ -159,6 +168,25 @@ class BaseVendorAdapter:
     profile_id: str = ""
     product: str = ""
     schema_name: str = ""
+    datasets: tuple[str, ...] = ()
+    default_datasets: tuple[str, ...] = ()
+    # Datasets that can be limited to one tenant with scope ``tenant:<name>``.
+    tenant_scoped_datasets: frozenset[str] = frozenset()
+    # Intent record type -> datasets that would return it on a complete read.
+    record_type_datasets: dict[str, frozenset[str]] = {}
+    # (record type, field) -> value the controller reports when the field is not configured.
+    vendor_defaults: dict[tuple[str, str], Any] = {}
+
+    def project(
+        self,
+        root_key: list[Any],
+        vendor_class: str,
+        external_key: str,
+        attributes: dict[str, Any],
+    ) -> IntentProjection | None:
+        """Translate one normalized observation into comparable intent, or ``None`` when no mapping exists."""
+        del root_key, vendor_class, external_key, attributes
+        return None
 
     def decode(
         self,

@@ -184,6 +184,8 @@ class AciIntentModel(PrimaryModel):
     key_digest = models.CharField(max_length=64, editable=False, db_index=True, default="", verbose_name="Key Digest")
 
     intent_type: str = ""
+    # Set on an instance by the track/adopt workflow, the only writer allowed to change non-local records.
+    allow_managed_write = False
 
     class Meta:
         """Meta attributes."""
@@ -220,6 +222,11 @@ class AciIntentModel(PrimaryModel):
         if self.pk:
             existing = self.__class__.objects.filter(pk=self.pk).first()
             if existing is not None:
+                if existing.authority != AuthorityChoices.LOCAL and not self.allow_managed_write:
+                    raise ValidationError(
+                        f"This record has authority '{existing.authority}' and is read-only. "
+                        "Adopt it through a reviewed plan before editing it."
+                    )
                 if existing.key_digest and existing.key_digest != digest:
                     raise ValidationError("Identity key and parent scope cannot be modified after creation.")
                 if hasattr(self, "fabric_id") and existing.fabric_id != self.fabric_id:

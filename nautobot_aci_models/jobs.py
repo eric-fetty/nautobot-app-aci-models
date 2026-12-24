@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from nautobot.apps.jobs import BooleanVar, ChoiceVar, Job, ObjectVar, StringVar, register_jobs
 
 from nautobot_aci_models.app_settings import get_setting
-from nautobot_aci_models.choices import ExportFormatChoices
+from nautobot_aci_models.choices import ExportFormatChoices, SyncRunStatusChoices
 from nautobot_aci_models.intent.canonical import parse_strict_json
 from nautobot_aci_models.models import Fabric, Orchestrator, ReviewPlan, Source
 from nautobot_aci_models.permissions import can_manage_source, user_can_access_object
@@ -18,7 +19,7 @@ from nautobot_aci_models.services.reconciliation import (
     purge_expired_data,
     test_source_connection,
 )
-from nautobot_aci_models.services.transport import BoundedHttpsTransport, TransportError
+from nautobot_aci_models.services.transport import build_source_transport
 
 
 class AciPreviewPlanJob(Job):
@@ -39,7 +40,9 @@ class AciPreviewPlanJob(Job):
         doc = parse_strict_json(document_json)
         plan, findings = preview_plan(self.user, document=doc)
         if plan is None:
-            self.logger.error("Preview blocked with %d finding(s).", len(findings))
+            for finding in findings:
+                self.logger.error("%s: %s", finding.code, finding.message)
+            self.fail("Preview blocked with %d finding(s); no plan was created.", len(findings))
             return {"plan_id": None, "findings": [f.to_dict() for f in findings]}
         self.logger.info("Preview created plan %s (digest=%s, counts=%s).", plan.pk, plan.digest[:12], plan.counts)
         return {"plan_id": str(plan.pk), "digest": plan.digest, "counts": plan.counts}
@@ -61,7 +64,12 @@ class AciCommitPlanJob(Job):
     def run(self, *args: Any, plan_id: str = "", digest: str = "", **kwargs: Any) -> dict[str, Any]:
         """Commit the plan after rechecking user authorization and base revision."""
         del args, kwargs
-        plan = ReviewPlan.objects.get(pk=plan_id)
+        try:
+            plan = ReviewPlan.objects.filter(pk=plan_id.strip()).first()
+        except ValidationError as exc:
+            raise ValueError(f"'{plan_id}' is not a valid ReviewPlan UUID.") from exc
+        if plan is None:
+            raise ValueError(f"ReviewPlan '{plan_id}' was not found. It may have expired; run a new preview.")
         committed = commit_plan(self.user, plan, digest=digest)
         self.logger.info("Committed ReviewPlan %s (%s).", committed.pk, committed.commit_result)
         return {"plan_id": str(committed.pk), "status": committed.status, "result": committed.commit_result}
@@ -102,7 +110,10 @@ class AciExportArtifactJob(Job):
             raise PermissionError("User lacks view permission on the selected root.")
         artifact, findings = create_export_artifact(self.user, root, export_format=export_format)
         if artifact is None:
-            self.logger.error("Export blocked with %d finding(s).", len(findings))
+            for finding in findings:
+                if finding.is_blocking:
+                    self.logger.error("%s: %s", finding.code, finding.message)
+            self.fail("Export blocked with %d finding(s); no artifact was created.", len(findings))
             return {"artifact_id": None, "findings": [f.to_dict() for f in findings]}
         self.logger.info(
             "Exported artifact %s (%d bytes, sha256=%s).",
@@ -138,9 +149,7 @@ class AciTestSourceJob(Job):
             raise ValueError("Source is required.")
         if not can_manage_source(self.user, source):
             raise PermissionError("User lacks change permission on Source or view permission on its root.")
-        integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
-        transport = BoundedHttpsTransport(integrations, expected_identity=source.expected_remote_identity)
-        result = test_source_connection(source, transport)
+        result = test_source_connection(source, build_source_transport(source))
         self.logger.info("Verified source %s (version=%s).", source.name, result.get("version", ""))
         return result
 
@@ -168,16 +177,13 @@ class AciCollectSourceJob(Job):
             raise PermissionError("User lacks change permission on Source or view permission on its root.")
         if not get_setting("collection_enabled"):
             raise PermissionError("Collection is disabled in Constance settings (collection_enabled=False).")
-        integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
-        try:
-            transport = BoundedHttpsTransport(integrations, expected_identity=source.expected_remote_identity)
-        except TransportError as exc:
-            self.logger.error("Transport setup failed (%s): %s", exc.code, exc.message)
-            raise
-        run = collect_source_snapshot(source, transport, user=self.user, scope_key=scope_key)
-        self.logger.info(
-            "Collection run %s completed with status=%s (%d objects).", run.pk, run.status, run.object_count
-        )
+        run = collect_source_snapshot(source, build_source_transport(source), user=self.user, scope_key=scope_key)
+        if run.status == SyncRunStatusChoices.FAILED:
+            self.fail("Collection run %s failed (%s): %s", run.pk, run.error_code, run.summary.get("error", ""))
+        else:
+            self.logger.info(
+                "Collection run %s completed with status=%s (%d objects).", run.pk, run.status, run.object_count
+            )
         return {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
 
 

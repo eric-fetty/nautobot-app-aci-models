@@ -249,7 +249,8 @@ def seed_reverse(apps, schema_editor):
     Status = apps.get_model("extras", "Status")
     MetadataType = apps.get_model("extras", "MetadataType")
 
-    app_cts = list(ContentType.objects.using(db_alias).filter(app_label=APP_LABEL))
+    # Primary keys work whichever historical ContentType class each relation was built from.
+    app_cts = list(ContentType.objects.using(db_alias).filter(app_label=APP_LABEL).values_list("pk", flat=True))
     if not app_cts:
         return
 

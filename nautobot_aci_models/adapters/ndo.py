@@ -17,6 +17,7 @@ from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSe
 from nautobot_aci_models.intent.graph import detect_graph_cycles
 
 NDO_OPENAPI_OPERATIONS: dict[str, str] = {
+    "version": "/mso/api/v1/platform/version",
     "sites": "/mso/api/v1/sites",
     "tenants": "/mso/api/v1/tenants",
     "schemas": "/mso/api/v1/schemas",
@@ -36,6 +37,14 @@ class NdoAdapter(BaseVendorAdapter):
     product = "NDO"
     schema_name = "nautobot-aci/ndo-plan/v1"
     api_prefix = "/mso/api/v1"
+    # Only resources that decode() understands; application templates arrive inside their schema.
+    datasets = ("sites", "schemas")
+    default_datasets = ("sites", "schemas")
+    record_type_datasets = {
+        "Site": frozenset({"sites"}),
+        "Schema": frozenset({"schemas"}),
+        "Template": frozenset({"schemas"}),
+    }
 
     def decode(
         self,
