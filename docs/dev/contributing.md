@@ -2,7 +2,7 @@
 
 The project is packaged with a light [development environment](dev_environment.md) based on `docker-compose` to help with the local development of the project and to run tests.
 
-The project is following Network to Code software development guidelines and is leveraging the following:
+The project uses these tools:
 
 - Python linting and formatting: `pylint` and `ruff`.
 - YAML linting is done with `yamllint`.
@@ -12,9 +12,41 @@ The project is following Network to Code software development guidelines and is 
 
 Documentation is built using [mkdocs](https://www.mkdocs.org/). The [Docker based development environment](dev_environment.md#docker-development-environment) automatically starts a container hosting a live version of the documentation website on [http://localhost:8001](http://localhost:8001) that auto-refreshes when you make any changes to your local files.
 
+Thank you for helping. You do not need to write code: bug reports, documentation fixes, and real-world ACI examples are all useful.
+
+## Before You Start
+
+- **Found a bug?** Open an [issue](https://github.com/eric-fetty/nautobot-app-aci-models/issues) with steps to reproduce it.
+- **Want a feature?** Open an issue first, so you do not spend time on something that cannot be merged.
+- **Small fix or typo?** Go straight to a pull request.
+
+Use made-up data in issues, tests, and screenshots. The examples in these docs use a fabric named `east`, a tenant named `shop`, and addresses from `192.0.2.0/24`.
+
+### Reporting a Security Problem
+
+Do not put vulnerability details in a public issue. On the repository's **Security** tab, choose **Report a vulnerability** if it is offered. If it is not, email [eric@kingfetty.com](mailto:eric@kingfetty.com).
+
+## Making a Change
+
+1. Fork the repository and create a branch from `main`.
+2. Start the [development environment](dev_environment.md).
+3. Make the change. Add or update tests and documentation with it.
+4. Add a [changelog fragment](#creating-changelog-fragments).
+5. Run `invoke tests`, and fix anything it reports.
+6. Open a pull request, and explain what changed and why.
+
+## Updating Documentation
+
+Pages are Markdown files in `docs/`. When you change what users see, update the matching page in the same pull request.
+
+- Describe what the app does today. List gaps under [known limitations](../user/app_overview.md#known-limitations).
+- Run every command and example before you publish it. Files in `docs/examples/` must work on a clean install.
+- Screenshots go in `docs/images/`. Use the light theme, a browser window about 1360 pixels wide, and example data only. Hide the Django debug toolbar. Give every image alt text.
+- Check your work with `invoke build-and-check-docs` and `invoke markdownlint`.
+
 ## Creating Changelog Fragments
 
-All pull requests to `next` or `develop` must include a changelog fragment file in the `./changes` directory. To create a fragment, use your GitHub issue number and fragment type as the filename. For example, `2362.added`. Valid fragment types are `added`, `changed`, `deprecated`, `fixed`, `removed`, and `security`. The change summary is added to the file in plain text. Change summaries should be complete sentences, starting with a capital letter and ending with a period, and be in past tense. Each line of the change fragment will generate a single change entry in the release notes. Use multiple lines in the same file if your change needs to generate multiple release notes in the same category. If the change needs to create multiple entries in separate categories, create multiple files.
+All pull requests must include a changelog fragment file in the `./changes` directory. To create a fragment, use your GitHub issue number and fragment type as the filename. For example, `2362.added`. Valid fragment types are `added`, `breaking`, `changed`, `dependencies`, `deprecated`, `documentation`, `fixed`, `housekeeping`, `removed`, and `security`. The change summary is added to the file in plain text. Change summaries should be complete sentences, starting with a capital letter and ending with a period, and be in past tense. Each line of the change fragment will generate a single change entry in the release notes. Use multiple lines in the same file if your change needs to generate multiple release notes in the same category. If the change needs to create multiple entries in separate categories, create multiple files.
 
 !!! example
 
@@ -43,13 +75,9 @@ All pull requests to `next` or `develop` must include a changelog fragment file 
 
 ## Branching Policy
 
-The branching policy includes the following tenets:
+`main` is the only long-lived branch. Create your branch from `main` and open your pull request against it.
 
-- The `develop` branch is the branch of the next major and minor paired version planned.
-- PRs intended to add new features should be sourced from the `develop` branch.
-- PRs intended to fix issues in the Nautobot LTM compatible release should be sourced from the latest `ltm-<major.minor>` branch instead of `develop`.
-
-Nautobot ACI Models will observe semantic versioning, as of 1.0. This may result in a quick turnaround in minor versions to keep pace with an ever-growing feature set.
+The project follows semantic versioning.
 
 ## Testing Standards
 
@@ -66,9 +94,7 @@ Testing standards include the following expectations:
 
 ### Backporting to Older Releases
 
-If you are backporting any fixes to a prior major or minor version of this app, please open an issue, comment on an existing issue, or post in the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`).
-
-We will create a `release-X.Y` branch for you to open your PR against and cut a new release once the PR is successfully merged.
+To request a fix for an older version, open an issue. A maintainer will create a release branch if one is needed.
 
 ## Release Policy
 

@@ -1,6 +1,13 @@
 # Code Reference
 
-Auto-generated code reference documentation from docstrings.
+These pages are generated from docstrings in the source. To learn how the pieces fit together, read [Extending the App](../extending.md) first.
 
-!!! warning "Developer Note - Remove Me!"
-    Uses [mkdocstrings](https://mkdocstrings.github.io/) syntax to auto-generate code documentation from docstrings. Two example pages are provided ([api](api.md) and [package](package.md)), add new stubs for each module or package that you think has relevant documentation.
+| Page | Covers |
+| --- | --- |
+| [Package](package.md) | App configuration |
+| [Intent](intent.md) | Document format, recipes, access paths, and finding codes |
+| [Services](services.md) | Preview, commit, export, validation, and traces |
+| [Adapters](adapters.md) | Vendor plan rendering |
+| [API](api.md) | Workflow REST endpoints |
+
+For the request and response formats, see [Automating with the REST API](../../user/api_guide.md).

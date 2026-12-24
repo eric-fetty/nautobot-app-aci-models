@@ -1,21 +1,81 @@
 # Frequently Asked Questions
 
-## Does Nautobot ACI Models push changes to APIC or Nexus Dashboard automatically?
+## General
 
-No. Version `1.0.0` is strictly offline modeling, read-only controller discovery, drift reporting, and deterministic artifact rendering (`intent-v1`, `apic-plan-v1`, `ndo-plan-v1`, `nd-plan-v1`). No model save or Celery task writes to a controller.
+### Do I need an APIC to use this?
 
-## Can I model multiple fabrics with overlapping tenant names, VLANs, and IP prefixes?
+No. You can model, check, and export a fabric with nothing but Nautobot.
 
-Yes. Every fabric-scoped object carries an immutable `fabric` foreign key and case-sensitive canonical key digest. Overlapping IPv4/IPv6 prefixes map cleanly to separate Nautobot IPAM `Namespace` and `VRF` records.
+### Can it change my fabric?
 
-## Why are my settings read-only on `/plugins/nautobot-aci-models/settings/`?
+No. The app has no feature that writes to APIC, NDO, or Nexus Dashboard. It produces plans that you review and apply with your own tools.
 
-Any authenticated user can inspect runtime Constance settings in read-only mode. Modifying settings requires either superuser status or explicit change permission on `nautobot_aci_models.Source` (staff status alone is never treated as authorization).
+### Can it import my existing fabric from APIC?
 
-## Why is a Multi-Site stretched template blocked during export?
+Yes. See [Populate From an APIC](discovery.md). It reads the fabric, shows you what it would create, and then creates it. For other sources, write a script that converts your data to an [intent document](api_guide.md#how-documents-work).
 
-Stretched `multi_fabric` templates spanning multiple sites require an explicit EVPN `SiteConnection` between participating sites and prerequisite `TenantPlacement` / dependent `Template` placements on every target site. Autonomous templates do not require an ISN.
+### Will importing overwrite what I entered by hand?
 
-## Does read-only discovery delete objects missing from a snapshot?
+No. Records you created stay as they are. If the APIC has different settings, the app reports the difference as a finding. See [Keep it up to date](discovery.md#keep-it-up-to-date).
 
-Never. Partial or failed snapshots preserve the previous complete baseline without changing miss counters. Two consecutive complete misses in the identical scope mark a tracked `Ownership` record stale and emit a `STALE_OBJECT` finding without deleting intent.
+### Why can't I edit an imported record?
+
+It belongs to discovery, and the next run would undo your change. [Adopt it](discovery.md#take-over-a-discovered-record) to take it over.
+
+### Is it made or supported by Cisco?
+
+No. It is an independent open-source project. Support is through [GitHub issues](https://github.com/eric-fetty/nautobot-app-aci-models/issues).
+
+### Does it work on Nautobot 2.x?
+
+No. It needs Nautobot 3.1 or later. See the [Compatibility Matrix](../admin/compatibility_matrix.md).
+
+## Modeling
+
+### Should I design network-centric or application-centric?
+
+Either, or both in one fabric. *Network-centric* means one EPG per VLAN, which suits a migration. *Application-centric* means EPGs follow application tiers, with contracts between them. Many teams start with the first and move toward the second. The app does not make you choose.
+
+### Can two fabrics use the same tenant names, VLANs, and IP addresses?
+
+Yes. Every record belongs to one fabric, so names never collide. If you link to IPAM, give each fabric's VRFs their own namespace.
+
+### What is the difference between an ACI tenant and a Nautobot tenant?
+
+An ACI tenant is a container for policy on one fabric. A Nautobot tenant records which business unit owns something. You can link them, and one Nautobot tenant can link to many ACI tenants.
+
+### Can I rename a fabric key?
+
+No. The key identifies the fabric and everything in it. You can change the display name at any time.
+
+### Why does the checklist say "Unmapped Draft"?
+
+It means the record is not linked to a core Nautobot record, such as a device. Links are optional. This is not an error.
+
+## Plans and exports
+
+### Why can't my colleague commit my plan?
+
+Only the person who created a plan can commit it, because permissions are checked for that person. Your colleague can preview the same input to get their own plan.
+
+### Why did my plan expire?
+
+Plans can be committed for 30 minutes, so you do not apply an old review to changed data. Preview again.
+
+### Does committing a plan ever delete records?
+
+No. Plans create and update. To delete a record, use its page or the API. Nautobot refuses if other records depend on it, so delete the dependents first.
+
+### Can I send the APIC plan straight to my APIC?
+
+Do not do so without review. The plan leaves out objects the app discovered, but it does not check the controller for changes since then, and it has not been tested against your fabric.
+
+## Administration
+
+### Why can't I change the settings?
+
+Everyone who is signed in can read the settings page. Changing it requires a superuser, or permission to change discovery sources. Staff status alone is not enough. See [Change settings](../admin/install.md#change-settings).
+
+### Where are passwords stored?
+
+Not in this app. Discovery uses Nautobot Secrets Groups. Do not put credentials in descriptions, tags, or documents.

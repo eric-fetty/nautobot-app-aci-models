@@ -215,7 +215,7 @@ Open a new PR from `release-1.4.2-to-develop` against `develop`, wait for CI to 
 
 At this stage, the CI should be running or finished for the `v1.4.2` tag and a package successfully published to PyPI and added into the GitHub Release. Double check that's the case.
 
-Documentation should also have been built for the tag on ReadTheDocs and if you're reading this page online, refresh it and look for the new version in the little version fly-out menu down at the bottom right of the page.
+The documentation is not hosted on a separate site. It is built into the released package and can also be read on [GitHub](https://github.com/eric-fetty/nautobot-app-aci-models/blob/main/docs/index.md). Install the new release in a test Nautobot and check that the app's **Docs** link opens the updated pages.
 
 All done!
 

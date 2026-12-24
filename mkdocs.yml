@@ -3,7 +3,7 @@ dev_addr: "127.0.0.1:8001"
 edit_uri: "edit/main/docs"
 site_dir: "nautobot_aci_models/static/nautobot_aci_models/docs"
 site_name: "Nautobot ACI Models Documentation"
-site_url: "https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/"
+# No site_url: these docs ship inside the app and have no single public address.
 repo_url: "https://github.com/eric-fetty/nautobot-app-aci-models"
 copyright: "Copyright &copy; The Authors"
 theme:
@@ -48,23 +48,13 @@ extra_css:
 
 extra:
   generator: false
-  ntc_sponsor: true
   social:
-    - icon: "fontawesome/solid/rss"
-      link: "https://blog.networktocode.com/blog/tags/nautobot"
-      name: "Network to Code Blog"
     - icon: "fontawesome/brands/youtube"
       link: "https://www.youtube.com/playlist?list=PLjA0bhxgryJ2Ts4GJMDA-tPzVWEncv4pb"
       name: "Nautobot Videos"
-    - icon: "fontawesome/brands/slack"
-      link: "https://www.networktocode.com/community/"
-      name: "Network to Code Community"
     - icon: "fontawesome/brands/github"
-      link: "https://github.com/nautobot/nautobot"
+      link: "https://github.com/eric-fetty/nautobot-app-aci-models"
       name: "GitHub Repo"
-    - icon: "fontawesome/brands/twitter"
-      link: "https://twitter.com/networktocode"
-      name: "Network to Code Twitter"
 markdown_extensions:
   - "markdown_version_annotations":
       admonition_tag: "???"
@@ -83,6 +73,8 @@ markdown_extensions:
         - name: "mermaid"
           class: "mermaid"
           format: !!python/name:pymdownx.superfences.fence_code_format
+  - "pymdownx.tabbed":
+      alternate_style: true
   - "footnotes"
   - "meta"
 plugins:
@@ -95,9 +87,6 @@ plugins:
           paths: ["."]
           options:
             show_root_heading: true
-watch:
-  - "README.md"
-
 validation:
   omitted_files: "warn"
   absolute_links: "warn"
@@ -108,10 +97,14 @@ nav:
   - Overview: "index.md"
   - User Guide:
       - App Overview: "user/app_overview.md"
+      - ACI Concepts and Glossary: "user/aci_concepts.md"
       - Getting Started: "user/app_getting_started.md"
+      - Populate From an APIC: "user/discovery.md"
       - Using the App: "user/app_use_cases.md"
-      - Frequently Asked Questions: "user/faq.md"
+      - Automating with the REST API: "user/api_guide.md"
       - External Interactions: "user/external_interactions.md"
+      - Troubleshooting: "user/troubleshooting.md"
+      - Frequently Asked Questions: "user/faq.md"
   - Administrator Guide:
       - Install and Configure: "admin/install.md"
       - Upgrade: "admin/upgrade.md"
@@ -119,21 +112,23 @@ nav:
       - Compatibility Matrix: "admin/compatibility_matrix.md"
       - Release Notes:
           - "admin/release_notes/index.md"
-          - vNone: "admin/release_notes/version_None.md"
           - v1.0: "admin/release_notes/version_1.0.md"
   - Developer Guide:
-      - ACI Implementation Plan:
+      - Contributing to the App: "dev/contributing.md"
+      - Development Environment: "dev/dev_environment.md"
+      - Extending the App: "dev/extending.md"
+      - Architecture Decision Records: "dev/arch_decision.md"
+      - Design Records:
           - Goals and Work Packages: "dev/aci-plan.md"
           - Data Model and Invariants: "dev/aci-model.md"
           - Automation and Reconciliation: "dev/aci-automation.md"
           - Acceptance and Research: "dev/aci-acceptance.md"
-      - Extending the App: "dev/extending.md"
-      - Contributing to the App: "dev/contributing.md"
-      - Development Environment: "dev/dev_environment.md"
       - Release Checklist: "dev/release_checklist.md"
-      - Architecture Decision Records: "dev/arch_decision.md"
       - Code Reference:
           - "dev/code_reference/index.md"
           - Package: "dev/code_reference/package.md"
+          - Intent: "dev/code_reference/intent.md"
+          - Services: "dev/code_reference/services.md"
+          - Adapters: "dev/code_reference/adapters.md"
           - API: "dev/code_reference/api.md"
   - Nautobot Docs Home ↗︎: "https://docs.nautobot.com"

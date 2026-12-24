@@ -1,5 +1,8 @@
 # Cisco ACI Models: implementation plan
 
+!!! info "Design record"
+    This page was written as the specification for the app, before it was built. It explains why things work the way they do, but some of what it describes is not in 1.0.0. For current behavior, see the [User Guide](../user/app_overview.md) and its [known limitations](../user/app_overview.md#known-limitations).
+
 **Design baseline: 2026-12-23. Status: implementation handoff, not shipped functionality.**
 Start here. Give each implementer one work package, its prerequisite outputs, and the three companion specifications:
 

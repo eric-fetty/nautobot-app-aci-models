@@ -1,25 +1,61 @@
 # Compatibility Matrix
 
-Nautobot ACI Models follows [Semantic Versioning](https://semver.org/). Optional fields are added in minor releases; breaking schema or API changes occur only in major releases with migration guidance.
+## Nautobot and Python
 
-## Nautobot & Python Support
+| App version | Nautobot | Python |
+| --- | --- | --- |
+| 1.0.x | 3.1.0 up to, not including, 4.0 | 3.10 to 3.14 |
 
-| Nautobot ACI Models Version | Nautobot First Support Version | Nautobot Last Support Version | Python Versions |
-| --- | --- | --- | --- |
-| 1.0.x | 3.1.0 | 3.9999 | 3.10 – 3.14 |
+These are the versions the package lets you install on. Not every combination is tested. The project's automated tests are set up for these:
 
-## Feature & Controller Support Matrix
+| Nautobot | Python | Database |
+| --- | --- | --- |
+| 3.1.0 | 3.10 | PostgreSQL |
+| Latest stable | 3.10 | PostgreSQL |
+| Latest stable | 3.14 | PostgreSQL and MySQL |
 
-Support levels are scoped by fixture and release evidence: **Model** (CRUD + validation + lossless `intent-v1`), **Read** (fixture-tested read-only observation), **Render** (allowlisted reviewable vendor plan), **Inventory** (preserved associations, blocked from vendor rendering). Direct controller write-back (`apply`) is intentionally out of scope for v1.0.0.
+Check the [latest test results](https://github.com/eric-fetty/nautobot-app-aci-models/actions/workflows/ci.yml) before you upgrade, and try other combinations on a copy first. [Issue #2](https://github.com/eric-fetty/nautobot-app-aci-models/issues/2) tracks wider testing.
 
-| Feature / Topology | Profile / Release | Model | Read | Render | Apply | Fixtures & Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| Single-Pod & Multi-Fabric | APIC 6.1(x), 6.2(x) | Yes | Yes | Allowlisted Tenant/Policy | No | F0, F1, F2, F3 |
-| Multi-Pod (IPN & Back-to-Back) | APIC 5.2(3)+ (B2B), 6.1(x) | Yes | Yes | Inventory | No | F4; B2B gated to 2 pods + OSPF |
-| Remote Leaf & Resiliency | APIC 6.1(x) | Yes | Yes | Inventory | No | F4; hardware eligibility verified per release |
-| Multi-Site Templates (NDO) | NDO 4.4(x) | Yes | Yes | Allowlisted Templates | No | F5; separate from Unified ND |
-| Unified Nexus Dashboard | ND 4.2.1 | Yes | Yes | Allowlisted Templates | No | F5; distinct OpenAPI paths |
-| Mini ACI & Virtual APIC | APIC 6.1(x) | Yes | Yes | Gated by form factor | No | F6; Mini requires 1 physical + 2 virtual |
-| Legacy Virtual Pod / Edge | APIC 6.x | Inventory | Inventory | Blocked | No | F6; EOL migration advisory |
-| Cloud Sites (CNC / AWS / Azure / GCP) | NDO / ND | Inventory | Inventory | Blocked | No | F6; no fabricated physical nodes |
-| L2Out, L3Out, Service Graphs, PBR, FCoE, SR-MPLS | APIC 6.1(x) | Yes | Yes | Inventory | No | F7; secrets never persisted |
+## ACI features
+
+- **Model:** create, edit, validate, and export as native JSON.
+- **Vendor plan:** included in `apic-plan-v1`, `ndo-plan-v1`, or `nd-plan-v1` exports.
+
+| Feature | Model | Vendor plan |
+| --- | --- | --- |
+| Tenants, VRFs, bridge domains, subnets, standard EPGs | Yes | APIC |
+| Static bindings on physical domains | Yes | APIC |
+| Standard contracts with simple TCP or UDP filters | Yes | APIC |
+| Fabrics, pods, switches, VLAN pools, domains, AAEPs, policy groups, profiles, and selectors | Yes | Not included. Assumed to exist |
+| APIC members, vPC groups, FEX, node links, interface policies | Yes | No. Blocks the plan |
+| Micro-EPGs, ESGs, taboo contracts, one-way contracts | Yes | No. Blocks the plan |
+| L2Out, L3Out, routing, shared services | Yes | No. Blocks the plan |
+| Service graphs, policy-based redirect, FCoE, SR-MPLS | Yes | No. Blocks the plan |
+| Multi-Pod and Remote Leaf | Yes | No. Transports and TEP pools block the plan |
+| Multi-Site application templates | Yes | NDO and Nexus Dashboard |
+| Cloud sites | Record only | No |
+| Virtual Pod and Virtual Edge (retired by Cisco) | Record only | No |
+
+To export the supported part of a design that contains a blocking feature, [limit the export](../user/api_guide.md#export-part-of-a-fabric).
+
+## Controller releases
+
+Vendor plans were built and tested with sample data for these releases, not against live controllers:
+
+| Product | Releases |
+| --- | --- |
+| APIC | 6.1(x), 6.2(x) |
+| Nexus Dashboard Orchestrator | 4.4(x) |
+| Nexus Dashboard (unified) | 4.2.1 |
+
+You can model fabrics on other releases. Test any vendor plan in a lab before you rely on it.
+
+### Reading from a controller
+
+| Product | Releases | How it was tested |
+| --- | --- | --- |
+| APIC | 6.0(9d) | Read and populated from a live lab fabric with about 14,000 objects, including 9,000 static bindings |
+| APIC | 6.1(x), 6.2(x) | Sample data only |
+| NDO, Nexus Dashboard | 4.4(x), 4.2.1 | Simulated responses only. Cannot populate |
+
+The lab fabric had no VMM domains, FEX, ESGs, or OSPF or EIGRP L3Outs, and used password login with a self-signed certificate. Those features, token login, failover between APICs, and private certificate authorities were tested only with sample data. Preview before you rely on them.

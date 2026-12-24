@@ -21,7 +21,7 @@ The [Invoke](http://www.pyinvoke.org/) library is used to provide some helper co
 - `compose_files`: a list of compose files applied in order (see [Multiple Compose files](https://docs.docker.com/compose/extends/#multiple-compose-files) for more information)
 - `ephemeral_ports`: Setting this value to `true` and not using any custom compose files will make all Nautobot containers with published ports expose themselves with dynamic ports. This is useful when running multiple Nautobot versions at the same time on the same machine so you won't experience system port conflicts. If setting `compose_files`, this will have no effect so please ensure to manually add the applicable `docker-compose.ephemeral-ports.yml` file or files to your list.
 
-Using **Invoke** these configuration options can be overridden using [several methods](https://docs.pyinvoke.org/en/stable/concepts/configuration.html). Perhaps the simplest is setting an environment variable `INVOKE_NAUTOBOT_ACI_MODELS_VARIABLE_NAME` where `VARIABLE_NAME` is the variable you are trying to override. The only exception is `compose_files`, because it is a list it must be overridden in a YAML file. There is an example `invoke.yml` (`invoke.example.yml`) in this directory which can be used as a starting point.
+Using **Invoke** these configuration options can be overridden using [several methods](https://docs.pyinvoke.org/en/stable/concepts/configuration.html). Perhaps the simplest is setting an environment variable `INVOKE_NAUTOBOT_ACI_MODELS_VARIABLE_NAME` where `VARIABLE_NAME` is the variable you are trying to override. The only exception is `compose_files`, because it is a list it must be overridden in a YAML file. The repository includes an `invoke.yml` that you can edit, and an `invoke.mysql.yml` that switches the database to MySQL.
 
 ### Docker Development Environment
 
@@ -44,7 +44,11 @@ invoke build
 invoke start
 ```
 
+The first build takes several minutes. The first start also applies database migrations, so Nautobot can take a few more minutes to respond.
+
 The Nautobot server can now be accessed at [http://localhost:8080](http://localhost:8080) and the live documentation at [http://localhost:8001](http://localhost:8001).
+
+Sign in as `admin` with the password `admin`, the defaults from `development/creds.example.env`. These are for local use only. To load a sample fabric to work with, run `invoke generate-test-data`.
 
 Every `invoke start` and `invoke debug` writes the published host port mappings to `.service_ports.json`, listing only the services that publish a port to the host. When ephemeral ports are enabled, Docker assigns dynamic host ports and this file captures the resulting values; with fixed ports it captures the static values instead. You can also inspect them with `invoke ps` or `docker compose port`, for example `docker compose port nautobot 8080`. To enable ephemeral ports with an environment variable, set `INVOKE_NAUTOBOT_ACI_MODELS_EPHEMERAL_PORTS=1`; to disable them, unset the environment variable, set it to an empty value, or set it to `0`.
 
@@ -117,9 +121,10 @@ Each command can be executed with `invoke <command>`. All commands support the a
 
 ```
   cli              Launch a bash shell inside the running Nautobot container.
-  create-user      Create a new user in django (default: admin), will prompt for password.
+  createsuperuser  Create a new superuser in Django (default: admin), will prompt for password.
   makemigrations   Run Make Migration in Django.
   nbshell          Launch a nbshell session.
+  generate-test-data  Load the synthetic `east` fabric.
 ```
 
 #### Testing
@@ -141,7 +146,7 @@ This project provides the ability to develop and manage the Nautobot server loca
 The upside to having the Nautobot service handled by Docker rather than locally is that you do not have to manage the Nautobot server. The [Docker logs](#docker-logs) provide the majority of the information you will need to help troubleshoot, while getting started quickly and not requiring you to perform several manual steps and remembering to have the Nautobot server running in a separate terminal while you develop.
 
 !!! note
-	The local environment still uses Docker containers for the supporting services (Postgres, Redis, and RQ Worker), but the Nautobot server is handled locally by you, the developer.
+	The local environment still uses Docker containers for the supporting services (PostgreSQL, Redis, and the Celery worker), but the Nautobot server is handled locally by you, the developer.
 
 Follow the directions below for the specific development environment that you choose.
 
@@ -213,13 +218,14 @@ Docker Compose is now in the Docker CLI, try `docker compose up`
 This will start all of the Docker containers used for hosting Nautobot. You should see the following containers running after `invoke start` is finished.
 
 ```bash
-➜ docker ps
-****CONTAINER ID   IMAGE                            COMMAND                  CREATED          STATUS          PORTS                                       NAMES
-ee90fbfabd77   nautobot-aci-models/nautobot:3.1.0-py3.12  "nautobot-server rqw…"   16 seconds ago   Up 13 seconds                                               nautobot_aci_models_worker_1
-b8adb781d013   nautobot-aci-models/nautobot:3.1.0-py3.12  "/docker-entrypoint.…"   20 seconds ago   Up 15 seconds   0.0.0.0:8080->8080/tcp, :::8080->8080/tcp   nautobot_aci_models_nautobot_1
-d64ebd60675d   nautobot-aci-models/nautobot:3.1.0-py3.12  "mkdocs serve -v -a …"   25 seconds ago   Up 18 seconds   0.0.0.0:8001->8080/tcp, :::8001->8080/tcp   nautobot_aci_models_docs_1
-e72d63129b36   postgres:13-alpine               "docker-entrypoint.s…"   25 seconds ago   Up 19 seconds   0.0.0.0:5432->5432/tcp, :::5432->5432/tcp   nautobot_aci_models_postgres_1
-96c6ff66997c   redis:6-alpine                   "docker-entrypoint.s…"   25 seconds ago   Up 21 seconds   0.0.0.0:6379->6379/tcp, :::6379->6379/tcp   nautobot_aci_models_redis_1
+➜ docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}'
+NAMES                             IMAGE                                        PORTS
+nautobot-aci-models-beat-1        nautobot-aci-models/nautobot:3.1.0-py3.12    8080/tcp
+nautobot-aci-models-worker-1      nautobot-aci-models/nautobot:3.1.0-py3.12    8080/tcp
+nautobot-aci-models-nautobot-1    nautobot-aci-models/nautobot:3.1.0-py3.12    0.0.0.0:8080->8080/tcp
+nautobot-aci-models-db-1          postgres:17-alpine                           5432/tcp
+nautobot-aci-models-docs-1        nautobot-aci-models/nautobot:3.1.0-py3.12    0.0.0.0:8001->8001/tcp
+nautobot-aci-models-redis-1       redis:6-alpine                               6379/tcp
 ```
 
 Once the containers are fully up, you should be able to open up a web browser, and view:
@@ -239,7 +245,7 @@ The Nautobot development image will automatically provision a super user when sp
 - `NAUTOBOT_SUPERUSER_PASSWORD=admin`
 
 !!! note
-	The default username is **admin**, but can be overridden by specifying **NAUTOBOT_SUPERUSER_USERNAME**.
+	The default username is **admin**, but can be overridden by specifying **NAUTOBOT_SUPERUSER_NAME**.
 
 If you need to create additional superusers, run the follow commands.
 
@@ -248,8 +254,8 @@ If you need to create additional superusers, run the follow commands.
 Running docker-compose command "ps --services --filter status=running"
 Running docker-compose command "exec nautobot nautobot-server createsuperuser --username admin"
 Error: That username is already taken.
-Username: ntc
-Email address: ntc@networktocode.com
+Username: eric
+Email address: eric@kingfetty.com
 Password:
 Password (again):
 Superuser created successfully.
@@ -321,7 +327,7 @@ When trying to debug an issue, one helpful thing you can look at are the logs wi
 !!! info
     Want to limit the log output even further? Use the `--tail <#>` command line argument in conjunction with `-f`.
 
-So for example, our app is named `nautobot-aci-models`, the command would most likely be `docker logs nautobot_aci_models_nautobot_1 -f`. You can find the name of all running containers via `docker ps`.
+So for example, our app is named `nautobot-aci-models`, the command would most likely be `docker logs nautobot-aci-models-nautobot-1 -f`. You can find the name of all running containers via `docker ps`.
 
 If you want to view the logs specific to the worker container, simply use the name of that container instead.
 

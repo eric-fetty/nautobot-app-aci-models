@@ -15,7 +15,7 @@
         "model_class_name": "None",
         "open_source_license": "Apache-2.0",
         "docs_base_url": "https://docs.nautobot.com",
-        "docs_app_url": "https://docs.nautobot.com/projects/nautobot-aci-models/en/latest",
+        "docs_app_url": "https://github.com/eric-fetty/nautobot-app-aci-models/blob/main/docs/index.md",
         "__commercial": false,
         "_extensions": [
             "local_extensions.camel_case_to_kebab",

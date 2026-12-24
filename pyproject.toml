@@ -7,7 +7,7 @@ license = "Apache-2.0"
 readme = "README.md"
 homepage = "https://github.com/eric-fetty/nautobot-app-aci-models"
 repository = "https://github.com/eric-fetty/nautobot-app-aci-models"
-documentation = "https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/"
+documentation = "https://github.com/eric-fetty/nautobot-app-aci-models/blob/main/docs/index.md"
 keywords = ["nautobot", "nautobot-app", "nautobot-plugin"]
 classifiers = [
     "Intended Audience :: Developers",
@@ -174,7 +174,7 @@ build-backend = "poetry.core.masonry.api"
 [tool.towncrier]
 package = "nautobot_aci_models"
 directory = "changes"
-filename = "docs/admin/release_notes/version_None.md"
+filename = "docs/admin/release_notes/version_1.0.md"
 template = "development/towncrier_template.j2"
 start_string = "<!-- towncrier release notes start -->"
 issue_format = "[#{issue}](https://github.com/eric-fetty/nautobot-app-aci-models/issues/{issue})"

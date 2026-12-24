@@ -1,29 +1,51 @@
 # Nautobot ACI Models
 
-An unofficial, Apache-2.0 open-source [Nautobot](https://nautobot.com/) App for vendor-neutral **Cisco ACI** intent modeling, read-only reconciliation, drift reporting, and deterministic automation artifact rendering.
+An unofficial, open-source [Nautobot](https://nautobot.com/) app for documenting and designing **Cisco ACI** fabrics. Model what your fabric should look like, check it for mistakes, and export reviewable plans. A controller is optional: the app can read an existing fabric from APIC, or work entirely offline.
 
-> **Trademarks:** Cisco, APIC, Nexus Dashboard, and Nexus Dashboard Orchestrator are trademarks of Cisco Systems, Inc. This project is an independent community app and is not affiliated with or endorsed by Cisco.
+![Cisco ACI Overview dashboard listing two fabrics](docs/images/overview-populated.png)
 
-## Overview
+> **Trademarks:** Cisco, APIC, Nexus Dashboard, and Nexus Dashboard Orchestrator are trademarks of Cisco Systems, Inc. This is an independent community project. It is not affiliated with or endorsed by Cisco.
 
-Nautobot ACI Models lets network engineers model planned and existing Cisco ACI fabrics directly inside Nautobot 3.1+ with zero external controller, credential, or plugin prerequisites:
+## What it does
 
-- **Multi-Fabric & Multi-Pod Modeling:** Model independent APIC policy domains with overlapping names, VLANs, and address spaces, plus Multi-Pod IPN, Back-to-Back Multi-Pod (APIC 5.2(3)+), and Remote Leaf topologies.
-- **Composable Network-Centric & Application-Centric Recipes:** Start with one port, one VLAN, one EPG, one Bridge Domain, and one VRF (`network_segment`), then layer multi-tier contracts (`application_tiers`), micro-EPGs, ESGs (`segment_to_esg`), L2Out/L3Out routing, L4–L7 service graphs with PBR, FCoE, and Multi-Site templates (`place_template`).
-- **Deterministic Intent & Safe Workflows:** Portable JSON intent (`nautobot-aci/intent/v1` with Draft 2020-12 schema), dry-run `ReviewPlan` previews with SHA-256 digest gates, transactional Nautobot commits, and allowlisted vendor plan renderers (`apic-plan-v1`, `ndo-plan-v1`, `nd-plan-v1`).
-- **Read-Only Controller Discovery & Drift:** Administrator-bound `ExternalIntegration` + `SecretsGroup` collection with staged observations, normalized drift classification, 2-miss stale marking (never auto-pruning), and explicit field-scoped `track` / `adopt` transitions.
-- **Nautobot Core Bridging:** Optional links and `TemplateExtension` panels on `dcim.Controller`, `dcim.Device`, `dcim.Interface`, `tenancy.Tenant`, `ipam.VRF`, `ipam.VLAN`, `ipam.Prefix`, and `virtualization.VirtualMachine`.
+- **Models ACI in Nautobot.** Fabrics, pods, switches, access policies, tenants, VRFs, bridge domains, EPGs, contracts, L3Outs, Multi-Pod, and Multi-Site, alongside your existing DCIM and IPAM records.
+- **Imports existing fabrics.** Reads an APIC and creates the matching records. It previews first, never changes your own records, and reports what it could not import.
+- **Previews before it saves.** The Design Wizard and REST API show every record a change would create. You commit exactly what you reviewed.
+- **Finds design mistakes.** For example, a VLAN that is missing from its pool, or a port with no path to its domain.
+- **Exports portable files.** Native JSON for backup and Git, plus APIC, NDO, and Nexus Dashboard plans for human review.
+- **Never writes to a controller.** There is no code path that pushes configuration to APIC, NDO, or Nexus Dashboard.
 
-## Quick Start
+## Quick start
 
-1. Install and enable `"nautobot_aci_models"` in `PLUGINS` (no `PLUGINS_CONFIG` required).
-2. Run `nautobot-server post_upgrade` and restart Nautobot web, worker, and scheduler services.
-3. Assign one of the pre-seeded unassigned `ObjectPermission` profiles (`ACI Models - Read Only (Viewer)`, `Operator`, or `Administrator`).
-4. Open **Cisco ACI -> ACI Overview** to create a fabric offline, run the **Design Wizard**, or connect a read-only discovery source.
+You need Nautobot 3.1 or later. The app is not published on PyPI yet, so install it from GitHub:
+
+```shell
+pip install "git+https://github.com/eric-fetty/nautobot-app-aci-models.git@main"
+```
+
+Add it to `nautobot_config.py`:
+
+```python
+PLUGINS = ["nautobot_aci_models"]
+```
+
+Then run `nautobot-server post_upgrade`, restart the Nautobot services, and open **Cisco ACI > ACI Overview**. The [installation guide](docs/admin/install.md) covers permissions and settings.
 
 ## Documentation
 
-- [User Guide](user/app_overview.md) — Architecture overview, zero-to-first-fabric tutorial, and common workflows.
-- [Administrator Guide](admin/install.md) — Installation, Constance settings, compatibility matrix, upgrade, and uninstall.
-- [Developer Guide](dev/aci-plan.md) — Data model invariants, automation contract, acceptance fixtures, and contribution workflow.
-- [Release Notes](admin/release_notes/index.md) — Version history and changelog.
+| If you want to... | Read |
+| --- | --- |
+| Learn the ACI terms used here | [ACI Concepts and Glossary](docs/user/aci_concepts.md) |
+| Build your first fabric, step by step | [Getting Started](docs/user/app_getting_started.md) |
+| Import a fabric you already have | [Populate From an APIC](docs/user/discovery.md) |
+| Do a specific task in the UI | [Using the App](docs/user/app_use_cases.md) |
+| Script it | [Automating with the REST API](docs/user/api_guide.md) |
+| Fix an error or finding | [Troubleshooting](docs/user/troubleshooting.md) |
+| Install, upgrade, or remove the app | [Administrator Guide](docs/admin/install.md) |
+| Contribute | [Contributing](docs/dev/contributing.md) |
+
+## Getting help
+
+Open a [GitHub issue](https://github.com/eric-fetty/nautobot-app-aci-models/issues) for bugs, questions, and feature requests. Remove real hostnames, addresses, and credentials before you post. For a suspected vulnerability, see [Reporting a security problem](docs/dev/contributing.md#reporting-a-security-problem).
+
+Licensed under [Apache-2.0](LICENSE).

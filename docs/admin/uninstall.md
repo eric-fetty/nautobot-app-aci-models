@@ -1,24 +1,58 @@
-# Uninstall the App from Nautobot
+# Uninstall
 
-Here you will find any steps necessary to cleanly remove the App from your Nautobot environment.
+!!! danger "This permanently deletes all ACI records"
+    Removing the app's data deletes every fabric, tenant, contract, plan, and export. Your devices, VLANs, VRFs, and other core Nautobot records stay. Your real fabric is not affected.
 
-## Database Cleanup
+## Before you start
 
-Prior to removing the app from the `nautobot_config.py`, run the following command to roll back any migration specific to this app.
+1. Back up the database.
+2. [Export](../user/app_use_cases.md#export-a-fabric) each fabric and orchestrator as `intent-v1` if you may want the design later. To restore links to devices, VRFs, and VLANs later, you also need the same core aliases.
+3. Try these steps on a copy of the database first.
+4. Plan a maintenance window. Removing the tables took about five minutes on a development machine, with little output while it ran.
 
-```shell
-nautobot-server migrate nautobot_aci_models zero
-```
+## Remove the data
 
-!!! warning "Developer Note - Remove Me!"
-    Any other cleanup operations to ensure the database is clean after the app is removed. Is there anything else that needs cleaning up, such as CFs, relationships, etc. if they're no longer desired?
+Keep the app installed and enabled for this section. Its code is needed to remove its own tables.
 
-## Remove App configuration
+1. Remove the app's tables:
 
-Remove the configuration you added in `nautobot_config.py` from `PLUGINS` & `PLUGINS_CONFIG`.
+    ```shell
+    nautobot-server migrate nautobot_aci_models zero
+    ```
 
-## Uninstall the package
+2. Remove what the app added to shared Nautobot tables. Run `nautobot-server nbshell` and paste:
 
-```bash
-$ pip3 uninstall nautobot-aci-models
-```
+    ```python
+    from django.contrib.contenttypes.models import ContentType
+    from nautobot.extras.models import Job, MetadataChoice, ObjectMetadata, ScheduledJob
+    from nautobot.users.models import ObjectPermission
+
+    app_types = ContentType.objects.filter(app_label="nautobot_aci_models")
+    ObjectMetadata.objects.filter(assigned_object_type__in=app_types).delete()
+    MetadataChoice.objects.filter(value__startswith="ACI Models: ").delete()
+    ObjectPermission.objects.filter(name__startswith="ACI Models - ").delete()
+    ScheduledJob.objects.filter(name__startswith="ACI Collect: ").delete()
+    Job.objects.filter(module_name="nautobot_aci_models.jobs").delete()
+    ```
+
+    This keeps the statuses and metadata types, because other apps may use them. Any permissions you created yourself for ACI records are also kept. Remove those in **Admin**.
+
+These steps were tested on Nautobot 3.1.0 with PostgreSQL, on a database with about 9,000 imported records. If you use version 1.0.0, upgrade first. The migration command fails in that version.
+
+## Remove the app
+
+1. Delete `"nautobot_aci_models"` from `PLUGINS` in `nautobot_config.py`.
+2. Uninstall the package on every server, and remove it from `local_requirements.txt` if you added it there:
+
+    ```shell
+    pip uninstall nautobot-aci-models
+    ```
+
+3. Run `nautobot-server post_upgrade`.
+4. Restart Nautobot, the workers, and the scheduler.
+
+The **Cisco ACI** menu is now gone.
+
+## Turn it off without deleting data
+
+Do only step 1 and step 4 of [Remove the app](#remove-the-app). The tables stay, and the data returns if you enable the app again.

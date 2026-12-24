@@ -1,0 +1,58 @@
+{
+  "recipe": "application_tiers",
+  "recipe_args": {
+    "fabric": "east",
+    "tenant": "shop",
+    "context": "blue",
+    "application": "checkout",
+    "tiers": [
+      {
+        "name": "web",
+        "bd": "bd-frontend",
+        "domain": "phys",
+        "attachments": [
+          {
+            "path": "topology/pod-1/paths-101/pathep-[eth1/8]",
+            "vid": 130
+          }
+        ]
+      },
+      {
+        "name": "api",
+        "bd": "bd-frontend",
+        "domain": "phys",
+        "attachments": [
+          {
+            "path": "topology/pod-1/paths-101/pathep-[eth1/9]",
+            "vid": 131
+          }
+        ]
+      },
+      {
+        "name": "db",
+        "bd": "bd-database",
+        "domain": "phys",
+        "attachments": [
+          {
+            "path": "topology/pod-1/paths-101/pathep-[eth1/10]",
+            "vid": 132
+          }
+        ]
+      }
+    ],
+    "flows": [
+      {
+        "consumer": "web",
+        "provider": "api",
+        "protocol": "tcp",
+        "port_from": 8443
+      },
+      {
+        "consumer": "api",
+        "provider": "db",
+        "protocol": "tcp",
+        "port_from": 5432
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "nautobot-aci/intent/v1",
+  "root": ["Fabric", "east"],
+  "records": [
+    {"key": ["Fabric", "east"], "fields": {"display_name": "East", "raw_release": "6.1(1f)", "cluster_kind": "physical", "deployment": "standard"}, "refs": {}},
+    {"key": ["Pod", ["Fabric", "east"], 1], "fields": {"name": "Pod 1", "kind": "physical", "mesh": "full"}, "refs": {}},
+    {"key": ["FabricNode", ["Fabric", "east"], 101], "fields": {"name": "leaf-101", "role": "leaf", "tier": 1}, "refs": {"pod": ["Pod", ["Fabric", "east"], 1]}},
+    {"key": ["VlanPool", ["Fabric", "east"], "pool-static", "static"], "fields": {}, "refs": {}},
+    {"key": ["VlanBlock", ["VlanPool", ["Fabric", "east"], "pool-static", "static"], 100, 199], "fields": {}, "refs": {}},
+    {"key": ["Domain", ["Fabric", "east"], "physical", "", "phys"], "fields": {"encap_type": "vlan"}, "refs": {"vlan_pool": ["VlanPool", ["Fabric", "east"], "pool-static", "static"]}},
+    {"key": ["AttachableEntityProfile", ["Fabric", "east"], "servers"], "fields": {}, "refs": {"domains": [["Domain", ["Fabric", "east"], "physical", "", "phys"]]}},
+    {"key": ["PolicyGroup", ["Fabric", "east"], "access", "edge"], "fields": {}, "refs": {"aaep": ["AttachableEntityProfile", ["Fabric", "east"], "servers"]}},
+    {"key": ["InterfaceProfile", ["Fabric", "east"], "leaf-101-ip"], "fields": {}, "refs": {}},
+    {"key": ["SwitchProfile", ["Fabric", "east"], "leaf-101-sp"], "fields": {}, "refs": {"interface_profiles": [["InterfaceProfile", ["Fabric", "east"], "leaf-101-ip"]]}},
+    {"key": ["SwitchSelector", ["SwitchProfile", ["Fabric", "east"], "leaf-101-sp"], "sel-101"], "fields": {}, "refs": {}},
+    {"key": ["NodeBlock", ["SwitchSelector", ["SwitchProfile", ["Fabric", "east"], "leaf-101-sp"], "sel-101"], 101, 101], "fields": {}, "refs": {}},
+    {"key": ["PortSelector", ["InterfaceProfile", ["Fabric", "east"], "leaf-101-ip"], "server-ports"], "fields": {}, "refs": {"policy_group": ["PolicyGroup", ["Fabric", "east"], "access", "edge"]}},
+    {"key": ["PortBlock", ["PortSelector", ["InterfaceProfile", ["Fabric", "east"], "leaf-101-ip"], "server-ports"], "block-1"], "fields": {"from_module": 1, "from_port": 7, "to_module": 1, "to_port": 10}, "refs": {}},
+    {"key": ["AccessPath", ["Fabric", "east"], "topology/pod-1/paths-101/pathep-[eth1/7]"], "fields": {"kind": "port", "module": 1, "port": 7}, "refs": {"pod": ["Pod", ["Fabric", "east"], 1], "node": ["FabricNode", ["Fabric", "east"], 101]}},
+    {"key": ["AccessPath", ["Fabric", "east"], "topology/pod-1/paths-101/pathep-[eth1/8]"], "fields": {"kind": "port", "module": 1, "port": 8}, "refs": {"pod": ["Pod", ["Fabric", "east"], 1], "node": ["FabricNode", ["Fabric", "east"], 101]}},
+    {"key": ["AccessPath", ["Fabric", "east"], "topology/pod-1/paths-101/pathep-[eth1/9]"], "fields": {"kind": "port", "module": 1, "port": 9}, "refs": {"pod": ["Pod", ["Fabric", "east"], 1], "node": ["FabricNode", ["Fabric", "east"], 101]}},
+    {"key": ["AccessPath", ["Fabric", "east"], "topology/pod-1/paths-101/pathep-[eth1/10]"], "fields": {"kind": "port", "module": 1, "port": 10}, "refs": {"pod": ["Pod", ["Fabric", "east"], 1], "node": ["FabricNode", ["Fabric", "east"], 101]}}
+  ]
+}

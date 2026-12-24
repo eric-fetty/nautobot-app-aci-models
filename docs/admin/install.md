@@ -1,54 +1,149 @@
-# Installing and Configuring Nautobot ACI Models
+# Install and Configure
 
-## Prerequisites
+This page is for the person who runs the Nautobot server.
 
-- Nautobot `>=3.1.0,<4.0.0` on Python `3.10` – `3.14`.
-- Supported database backends: PostgreSQL and MySQL.
-- No external controller, API credential, third-party plugin, or sample inventory is required to install or model fabrics offline.
+## Before you start
 
-Please review the [Compatibility Matrix](compatibility_matrix.md) for feature and controller profile evidence.
+- **Nautobot 3.1 or later** in the 3.x series, on Python 3.10 or later. Check the [Compatibility Matrix](compatibility_matrix.md).
+- PostgreSQL or MySQL, whichever Nautobot already uses.
+- Shell access to every server or container that runs Nautobot, its workers, and its scheduler.
+- A current database backup.
 
-## Install Guide
+You do not need a controller, credentials, or any other app. To import an existing fabric later, see [Populate From an APIC](../user/discovery.md).
 
-Install from PyPI (or an internal artifact registry):
+## Install the app
 
-```shell
-pip install nautobot-aci-models
-```
+!!! note "Not on PyPI yet"
+    `pip install nautobot-aci-models` does not work until a release is published there. Use one of the methods below.
 
-Enable the app in `nautobot_config.py` (no `PLUGINS_CONFIG` entries are required; runtime settings are managed in Nautobot Constance):
+### Install from GitHub
 
-```python
-PLUGINS = ["nautobot_aci_models"]
-```
-
-Run Nautobot post-upgrade and restart services:
+Run this as the Nautobot user, in Nautobot's Python environment, on every server:
 
 ```shell
-nautobot-server post_upgrade
-sudo systemctl restart nautobot nautobot-worker nautobot-scheduler
+pip install "git+https://github.com/eric-fetty/nautobot-app-aci-models.git@main"
 ```
 
-## Permissions
+`main` can change at any time. For production, replace it with a commit hash so that every server installs the same code. If you keep a `local_requirements.txt`, add the same line there without `pip install`, so that Nautobot upgrades keep the app.
 
-The initial data migration creates three **unassigned** `ObjectPermission` records:
+This method does not include the in-app documentation, so the **Docs** link returns 404. Read the [documentation on GitHub](https://github.com/eric-fetty/nautobot-app-aci-models/blob/main/docs/index.md) instead.
 
-| Permission Profile | Capabilities |
+### Install from a local build
+
+Build a package that includes the documentation from a [development environment](../dev/dev_environment.md):
+
+```shell
+invoke generate-packages
+```
+
+Copy the wheel from `dist/` to each server and install it with `pip install <file>.whl`.
+
+## Turn it on
+
+1. Add the app to `nautobot_config.py`. If `PLUGINS` already has entries, add to the list:
+
+    ```python
+    PLUGINS = ["nautobot_aci_models"]
+    ```
+
+    Do not add anything to `PLUGINS_CONFIG`. Settings are managed in the UI.
+
+2. Update the database and static files:
+
+    ```shell
+    nautobot-server post_upgrade
+    ```
+
+3. Restart Nautobot, the workers, and the scheduler. On a systemd install:
+
+    ```shell
+    sudo systemctl restart nautobot nautobot-worker nautobot-scheduler
+    ```
+
+    In containers, rebuild the image with the app installed, then redeploy all three.
+
+## Check that it worked
+
+Sign in as a superuser.
+
+- **Apps > Installed Apps** lists **Nautobot ACI Models**.
+- **Cisco ACI > ACI Overview** opens and shows the first-run page:
+
+![First-run overview page](../images/overview-first-run.png)
+
+## Give people access
+
+Installing creates three permission profiles, assigned to nobody:
+
+| Profile | Allows |
 | --- | --- |
-| `ACI Models - Read Only (Viewer)` | View visible ACI topology, policy, redacted findings, and permitted exports. |
-| `ACI Models - Operator (Read/Write)` | Create and update local design records and `CoreAlias` mappings without modifying global settings or sources. |
-| `ACI Models - Administrator (Full Access)` | Full CRUD access and administrative source/settings/plan operations. |
+| `ACI Models - Read Only (Viewer)` | View all ACI records, plans, findings, and exports |
+| `ACI Models - Operator (Read/Write)` | View, add, and change design records. Preview and commit plans. Open their own plans and exports |
+| `ACI Models - Administrator (Full Access)` | Everything, including deleting records and changing settings |
 
-Assign permissions to users or groups explicitly in Nautobot Admin. Staff status alone never grants write access to settings or sources.
+To assign one:
 
-## Runtime Configuration (Constance)
+1. Open the user menu at the top right and choose **Admin**.
+2. Under **Users**, open **Permissions** and select a profile.
+3. Add groups or users in the assignment section, then save. Groups are easier to maintain.
 
-Open **Apps -> Installed Apps -> Nautobot ACI Models** (gear icon) or navigate to `/plugins/nautobot-aci-models/settings/`.
+Give operators the Viewer profile as well if they should see findings, discovery results, and other people's plans and exports.
 
-| Setting | Default | Bounds | Description |
+### Limit access to certain fabrics
+
+Limits apply to lists, forms, record endpoints, and plans. A plan is blocked if it touches a record the user may not change, and the check is repeated at commit.
+
+Create your own permission rather than editing a profile, and set a constraint. This one limits fabric records to `east`:
+
+```json
+{"key": "east"}
+```
+
+Records inside a fabric need their own permission, because Nautobot does not pass a limit down from parent to child:
+
+```json
+{"fabric__key": "east"}
+```
+
+Do not also assign one of the standard profiles. Permissions add together, so the wider one wins.
+
+## Change settings
+
+Open **Cisco ACI > ACI Settings**, or select the gear icon on the **ACI Overview** page or next to the app in **Installed Apps**.
+
+![Settings page](../images/settings.png)
+
+| Setting | Default | Range | Purpose |
 | --- | --- | --- | --- |
-| `collection_enabled` | `False` | Boolean | Enable read-only controller collection jobs. |
-| `endpoint_sampling` | `False` | Boolean | Opt-in bounded operational endpoint sample cache (excluded from intent exports). |
-| `snapshot_retention_days` | `30` | `1–365` | Days to retain superseded observation snapshots and resolved findings. |
-| `sample_retention_hours` | `24` | `1–24` | Hours to retain optional endpoint samples before expiration. |
-| `dashboard_page_size` | `50` | `10–100` | Default page size for dashboard previews and paginated lists. |
+| Enable Read-Only Controller Collection | Off | | Allows the discovery jobs to connect to controllers. Leave off if you do not [read from a controller](../user/discovery.md) |
+| Enable Operational Endpoint Sampling | Off | | Allows storing sampled endpoints. Leave off |
+| Snapshot & Closed Finding Retention (Days) | 30 | 1-365 | Age at which cleanup removes old discovery results and closed findings |
+| Endpoint Sample Retention (Hours) | 24 | 1-24 | Lifetime of endpoint samples |
+| Dashboard Page Size | 50 | 10-100 | Rows shown in dashboard tables |
+
+Changes take effect immediately. People without permission see the same page as read-only:
+
+![Settings page in read-only mode](../images/settings-read-only.png)
+
+If a warning says a setting is pinned in `PLUGINS_CONFIG`, remove it from `nautobot_config.py` and restart. Until you do, the file overrides this page.
+
+## Enable the jobs
+
+Nautobot installs jobs disabled. Enable only the ones you need.
+
+![Jobs list showing seven disabled ACI jobs](../images/job-list.png)
+
+| Job | Enable it? |
+| --- | --- |
+| ACI: Export Intent or Vendor Plan | Yes, if people export from the UI |
+| ACI: Retention Cleanup | Yes. Schedule it daily |
+| ACI: Preview Intent Plan, ACI: Commit Reviewed Plan | Only to preview and commit documents through jobs instead of the API |
+| ACI: Test Read-Only Discovery Source, ACI: Populate Fabric From Controller, ACI: Collect Read-Only Controller Snapshot | Only to [read from a controller](../user/discovery.md) |
+
+To enable one, go to **Jobs**, edit the job, select **Enabled**, and save. People also need Nautobot's permission to run jobs.
+
+Without a cleanup schedule, expired plans and exports stay in the database until someone selects **Run Retention Cleanup Now** on the settings page.
+
+## Next step
+
+Send your users to [Getting Started](../user/app_getting_started.md).

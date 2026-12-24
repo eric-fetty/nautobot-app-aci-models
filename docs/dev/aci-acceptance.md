@@ -1,5 +1,8 @@
 # ACI acceptance, release and research
 
+!!! info "Design record"
+    This page was written as the specification for the app, before it was built. It explains why things work the way they do, but some of what it describes is not in 1.0.0. For current behavior, see the [User Guide](../user/app_overview.md) and its [known limitations](../user/app_overview.md#known-limitations).
+
 [Work packages](aci-plan.md) | [Data model](aci-model.md) | [Automation](aci-automation.md)
 
 The following are **required future tests**, not claims about a released app. All fixtures are synthetic and redistributable. Build them in code under `nautobot_aci_models/tests/`, render public examples from the same inputs, and verify that every published example loads on a clean installation. No live equipment in public CI.

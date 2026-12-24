@@ -19,6 +19,7 @@ from nautobot_aci_models.intent.canonical import (
 from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
 
 INTENT_SCHEMA_URI = "nautobot-aci/intent/v1"
+INTENT_JSON_SCHEMA_ID = "urn:nautobot-aci:intent:v1"
 
 
 @dataclass(frozen=True)
@@ -1479,7 +1480,7 @@ def build_intent_json_schema() -> dict[str, Any]:
     """
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/schemas/intent-v1.schema.json",
+        "$id": INTENT_JSON_SCHEMA_ID,
         "title": "Nautobot ACI Intent Document v1",
         "type": "object",
         "additionalProperties": False,
