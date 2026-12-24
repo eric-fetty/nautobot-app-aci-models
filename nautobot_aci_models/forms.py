@@ -195,7 +195,7 @@ class AciSettingsForm(forms.Form):
     endpoint_sampling = forms.BooleanField(
         required=False,
         label="Enable Operational Endpoint Sampling",
-        help_text="Opt-in bounded operational endpoint cache (excluded from intent exports and change logs).",
+        help_text="Opt-in bounded operational endpoint cache (not part of designs or change logs).",
     )
     snapshot_full_hours = forms.IntegerField(
         min_value=1,

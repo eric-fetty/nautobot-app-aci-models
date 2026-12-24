@@ -15,26 +15,46 @@ The Design Wizard offers only records that already exist and that you may view. 
 - **The records may not exist yet.** You need a fabric, a physical domain, and at least one access path. See [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation).
 - **Your account may not be able to view them.** Ask an administrator for the Operator profile.
 
-### The wizard says nothing was saved
+### The wizard says nothing was saved or sent
 
-The message gives the reason. The most common are:
+The message gives the reason. Usually somebody edited a record in your design after you reviewed it. Your entries are kept, so select **Review the design** to continue.
 
-- **Records changed after the preview.** Someone edited a record in your design. Review it again.
-- **The 30 minutes ran out.** Review the design again.
+### There is no deploy button
 
-Your entries are kept, so select **Review the design** to continue.
+The change page says why. See [Why is there no deploy button?](faq.md#why-is-there-no-deploy-button)
 
-### I cannot open a plan or export
+### A deployment failed
 
-You get `404 Not Found`. Operators can open only the plans and exports they created. To open other people's, you need the Viewer profile as well. Exports and plans are also removed after 24 hours.
+Nothing was changed. The page shows the reason in the APIC's own words. Common ones:
+
+| The page says | What to do |
+| --- | --- |
+| The fabric changed after review | Somebody edited the same objects. Select **Compare again** and check the new result |
+| The APIC refused it: ... | Correct what the message names, then compare again |
+| ... isn't on the APIC. If Nautobot still lists it, read the fabric again | Nautobot is out of date. Run the populate job, then draft the change again |
+| ... already exists on the APIC with different settings | Read the fabric again, so that the change edits the object instead of adding it |
+
+If the page says **Outcome Unknown**, contact was lost while sending. Select **Check outcome**.
+
+### A deployment worked, but the APIC raised a fault
+
+The change page lists faults that appeared right after the change. The most common is `F0467` with "Invalid Path Configuration". It means the port is not allowed to use the domain. Check the port's policy group and AAEP, as in [NO_DOMAIN_PATH](#no_domain_path).
+
+### A deployment stays on Scheduled
+
+The job has not started. Check that a Nautobot worker is running. For a deployment with a start time, or one that was approved, check that the Nautobot scheduler (Celery Beat) is running too.
+
+### I cannot open a change
+
+You get `404 Not Found`. You can open the changes you created. To open other people's, you need the Viewer profile as well. Unused drafts are deleted after 24 hours.
 
 ### I cannot edit, link, or delete a record
 
-It was discovered from a controller, so it is read-only. [Adopt it](discovery.md#take-over-a-discovered-record) first.
+It follows a controller, so it is read-only in the forms. Use [New Change](changes.md), or [take it over](discovery.md#take-over-a-discovered-record) first.
 
-### A job succeeded but there is no file
+### What Changed does not say who did it
 
-The export was blocked. Open the job result and read `findings`.
+The change was found by comparing two reads, not in the audit log. Either the audit log no longer had it, or the APIC account may not read it. Collect more often, and check the message on the page.
 
 ### A job cannot be run
 
@@ -70,7 +90,7 @@ A finding has a severity:
 | Severity | Meaning |
 | --- | --- |
 | Error | The input is invalid and was rejected |
-| Blocking | Saved, but it blocks a plan commit or a vendor export |
+| Blocking | The change cannot be saved or deployed, or the design would not work |
 | Warning | Likely to cause trouble. Does not block |
 | Advisory / Info | Worth knowing |
 
@@ -139,12 +159,12 @@ The finding message says which step failed.
 | `UNREACHABLE_SITE` | A stretched template covers sites with no EVPN connection | Add a site connection with EVPN routing |
 | `MISSING_PREREQUISITE` | A template depends on another that is not placed on the same site | Place the other template there first |
 
-### Problems with vendor export
+### Problems with releases and links
 
 | Code | What it means | What to do |
 | --- | --- | --- |
-| `UNSUPPORTED_PROFILE` | The fabric's release or cluster kind is not set, not recognized, or not supported | Edit the fabric. Set **APIC Release String** in Cisco's format, such as `6.1(1f)`, and **APIC Cluster Kind** to its real value |
-| `UNVERIFIED_FEATURE` | The design uses something vendor plans do not cover, such as an L3Out or a vPC group. See [What an APIC plan can contain](app_use_cases.md#what-an-apic-plan-can-contain) | Use `intent-v1`, or [export part of the fabric](api_guide.md#export-part-of-a-fabric) |
+| `UNSUPPORTED_PROFILE` | The fabric's release or cluster kind is not recognized or not supported | Edit the fabric. Set **APIC Release String** in Cisco's format, such as `6.1(1f)`, and **APIC Cluster Kind** to its real value |
+| `UNVERIFIED_FEATURE` | The design uses a combination that was not tested, such as an unusual mix of L3Out protocols | Keep it as documentation, or test it in a lab |
 | `UNRESOLVED_ALIAS` | A core link in a document is not mapped here | Create a Core Alias, or remove the link |
 
 ### Problems with discovery
@@ -170,18 +190,21 @@ Rejected requests include a `code` and `message`, or a list of `findings`. Inval
 | Status | Code | Meaning and fix |
 | --- | --- | --- |
 | `400` | `INVALID_RECORD` | The input is not valid. Read `findings` or `message` |
-| `400` | `EXPORT_BLOCKED` | The export has blocking findings. Fix those first |
-| `403` | `FORBIDDEN` | You lack permission, or someone else created the plan |
+| `403` | `FORBIDDEN` | You lack a permission. The message says which |
 | `403` | `COLLECTION_DISABLED` | Discovery is turned off in settings |
 | `404` | `NOT_FOUND` | It does not exist, or you are not allowed to see it |
-| `409` | `STALE_REVISION` | Data changed after the preview. Preview again |
-| `409` | `PLAN_EXPIRED` | More than 30 minutes have passed. Preview again |
-| `409` | `PLAN_BLOCKED` | The plan has blocked operations. Read its findings |
-| `409` | `DIGEST_MISMATCH` | The digest is not the one from this plan's preview |
-| `409` | `ALREADY_COMMITTED` | The plan was committed earlier. No action needed |
+| `409` | `STALE_REVISION` | Records changed after you drafted the change. Draft it again |
+| `409` | `DIGEST_MISMATCH` | The digest is not the one from the latest review. Read the change again |
+| `409` | `CHANGE_BLOCKED` | The change has blockers. Read `blockers` and `findings` |
+| `409` | `DEPLOY_REQUIRED` | The change edits records that follow the APIC, so it must be deployed instead of saved |
+| `409` | `NOT_CONNECTED` | The fabric has no active APIC source |
+| `409` | `NOTHING_TO_DO` | The fabric already matches |
+| `409` | `ALREADY_SAVED`, `ALREADY_USED`, `ALREADY_UNDONE` | The change was used earlier. No action needed |
+| `409` | `FABRIC_BUSY` | Another deployment to this fabric is running. Try again when it ends |
+| `409` | `APPROVAL_NOT_CONFIGURED`, `JOB_DISABLED` | An administrator must fix the [deployment settings](../admin/deployments.md) |
 | `409` | `REQUEST_ID_CONFLICT` | You reused a `request_id` with different input. Generate a new one |
-| `410` | `PLAN_EXPIRED`, `ARTIFACT_EXPIRED` | More than 24 hours have passed. Preview or export again |
 | `413` | `PAYLOAD_TOO_LARGE` | The request is over 10 MiB. Split it |
+| `502` | `TIMEOUT`, `CONNECTION_ERROR`, and others | The controller could not be read. See [Discovery problems](#discovery-problems) |
 
 ## Get more help
 

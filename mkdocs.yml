@@ -100,6 +100,8 @@ nav:
       - ACI Concepts and Glossary: "user/aci_concepts.md"
       - Getting Started: "user/app_getting_started.md"
       - Populate From an APIC: "user/discovery.md"
+      - See What Changed: "user/what_changed.md"
+      - Change Your Fabric: "user/changes.md"
       - Using the App: "user/app_use_cases.md"
       - Automating with the REST API: "user/api_guide.md"
       - External Interactions: "user/external_interactions.md"
@@ -107,6 +109,7 @@ nav:
       - Frequently Asked Questions: "user/faq.md"
   - Administrator Guide:
       - Install and Configure: "admin/install.md"
+      - Let People Deploy Changes: "admin/deployments.md"
       - Upgrade: "admin/upgrade.md"
       - Uninstall: "admin/uninstall.md"
       - Compatibility Matrix: "admin/compatibility_matrix.md"

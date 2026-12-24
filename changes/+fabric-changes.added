@@ -1,0 +1,10 @@
+Added changes: reviewed pieces of work that can be deployed to an APIC, confirmed, and undone. Deploying is off by default and needs a separate APIC account.
+Added the "ACI Models - Deployer" permission profile and the "Allow Deploying Changes to Fabrics" setting.
+Added optional approval of deployments with Nautobot's job approvals. Turning on the setting creates the approval definition, the approver group, and its permissions.
+Added the What Changed page, which shows what changed on a fabric, when, and who did it, from the APIC audit log and from snapshots.
+Added actions to reverse a manual change on the APIC, and to accept or reverse a difference from the design.
+Added a choice, for each ACI tenant, between following the APIC and putting Nautobot in charge.
+Added adding many ports and networks from a spreadsheet, copying an application, and retiring an application.
+Added a list of affected EPGs, ports, and connected devices to every change, and a "What Uses This?" page for shared records.
+Added a write-up of each change that can be pasted into a ticket.
+Added recent fabric changes to the overview and to tenant, application, EPG, bridge domain, VRF, contract, and filter pages.

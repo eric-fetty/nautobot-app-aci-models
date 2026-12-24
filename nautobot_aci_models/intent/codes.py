@@ -20,7 +20,7 @@ class FindingSeverity:
 
 
 class FindingCode:
-    """Stable machine-readable diagnostic codes for validation, drift, and rendering."""
+    """Stable machine-readable diagnostic codes for validation and drift."""
 
     CORE_MISMATCH = "CORE_MISMATCH"
     NO_DOMAIN_PATH = "NO_DOMAIN_PATH"
@@ -72,10 +72,10 @@ REMEDIATION_GUIDE: dict[str, str] = {
     FindingCode.MISSING_REFERENCE: "Create or include the referenced parent or dependency record before proceeding.",
     FindingCode.CYCLE_DETECTED: "Break the dependency cycle between the listed records.",
     FindingCode.DUPLICATE_KEY: "Ensure each record has a unique canonical scoped key.",
-    FindingCode.UNVERIFIED_FEATURE: "Keep this feature as modeled inventory or verify it against a tested release/hardware profile before rendering.",
+    FindingCode.UNVERIFIED_FEATURE: "Keep this feature as modeled inventory or test it on the same release and hardware first.",
     FindingCode.UNSUPPORTED_PROFILE: "Select a supported controller profile or keep this topology in inventory-only mode.",
     FindingCode.STALE_BASELINE: "Run a fresh complete read-only collection to refresh the controller baseline.",
-    FindingCode.INCOMPLETE_TOPOLOGY: "Complete the missing topology members, transport links, or mappings before rendering.",
+    FindingCode.INCOMPLETE_TOPOLOGY: "Complete the missing topology members, transport links, or mappings.",
     FindingCode.UNRESOLVED_ALIAS: "Map the CoreAlias to an authorized Nautobot core object or keep literal planned values for offline design.",
     FindingCode.OWNERSHIP_CONFLICT: "Ensure only one active source or orchestrator manages each field and local object.",
     FindingCode.READ_ONLY_AUTHORITY: "Use previewed adoption or the owning orchestrator/reconciliation workflow rather than direct local edits.",

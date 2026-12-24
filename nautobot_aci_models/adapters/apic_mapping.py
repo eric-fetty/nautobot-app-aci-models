@@ -1,4 +1,4 @@
-"""Bidirectional APIC attribute <-> intent field mapping shared by the renderer and drift comparison (zero ORM imports)."""
+"""Bidirectional APIC attribute <-> intent field mapping shared by deployment and drift comparison (zero ORM imports)."""
 
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ class AttrMap:
     """Map one intent field to one APIC attribute.
 
     ``values`` holds explicit intent -> APIC translations. ``unset`` lists APIC values that mean
-    "not configured". ``default`` is rendered when the intent record omits the field. Blank values
-    are left out of rendered payloads unless ``render_blank`` is set.
+    "not configured". ``default`` is sent when the intent record omits the field. Blank values
+    are left out of requests unless ``render_blank`` is set.
     """
 
     field: str
@@ -80,7 +80,7 @@ _DESCR_ALWAYS = AttrMap("description", "descr", render_blank=True)
 _IMMEDIACY = AttrMap("deployment_immediacy", "instrImedcy", default="immediate")
 _PRIORITY = AttrMap("priority", "prio", unset=("unspecified",))
 
-# APIC class -> (intent record type, attribute maps). Attributes listed here are rendered and compared.
+# APIC class -> (intent record type, attribute maps). Attributes listed here are sent and compared.
 APIC_ATTRIBUTE_MAPS: dict[str, tuple[str, tuple[AttrMap, ...]]] = {
     "fvTenant": ("AciTenant", (_DESCR_ALWAYS, AttrMap("alias", "nameAlias"))),
     "fvCtx": (
@@ -206,12 +206,12 @@ _UNMAPPED_FIELD_DEFAULTS: dict[tuple[str, str], Any] = {
     ("EndpointGroup", "epg_type"): "standard",
     ("Subject", "direction"): "both",
 }
-# References the APIC renderer covers through other operations.
+# References that other objects express.
 _HANDLED_REFS = frozenset({"context", "bridge_domain", "domain"})
 
 
 def encode_attributes(vendor_class: str, fields: dict[str, Any]) -> dict[str, str]:
-    """Render mapped intent fields into APIC attributes for ``vendor_class``."""
+    """Translate mapped intent fields into APIC attributes for ``vendor_class``."""
     attrs: dict[str, str] = {}
     for item in APIC_ATTRIBUTE_MAPS[vendor_class][1]:
         encoded = item.encode(fields.get(item.field))
@@ -239,7 +239,7 @@ def decode_attributes(vendor_class: str, attrs: dict[str, Any]) -> dict[str, Any
 
 
 def describe_unrendered(vendor_class: str, record: dict[str, Any]) -> list[str]:
-    """List configured fields and references on ``record`` that the APIC renderer does not express."""
+    """List configured fields and references on ``record`` that no APIC attribute expresses."""
     rtype, maps = APIC_ATTRIBUTE_MAPS[vendor_class]
     covered = {item.field for item in maps}
     for flags in APIC_FLAG_MAPS.get(vendor_class, {}).values():

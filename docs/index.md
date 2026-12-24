@@ -5,7 +5,7 @@ hide:
 
 # Nautobot ACI Models
 
-Nautobot ACI Models is an unofficial, open-source app for documenting and designing Cisco ACI fabrics in [Nautobot](https://nautobot.com/). You model what a fabric should look like, or read an existing one from APIC. Then you check it for mistakes and export reviewable plans. No controller is required, and the app never writes to one.
+Nautobot ACI Models is an unofficial, open-source app for running Cisco ACI fabrics from [Nautobot](https://nautobot.com/). Read an existing fabric from APIC, or design a new one. See what changed and who did it, add or retire networks, check every change before it happens, and undo it if you have to. The app changes a fabric only when an administrator allows it, and works without a controller too.
 
 ![Cisco ACI Overview dashboard listing two fabrics](images/overview-populated.png)
 
@@ -15,9 +15,10 @@ Nautobot ACI Models is an unofficial, open-source app for documenting and design
 | --- | --- | --- |
 | New to ACI | [ACI Concepts and Glossary](user/aci_concepts.md) | [Getting Started](user/app_getting_started.md) |
 | New to this app | [Getting Started](user/app_getting_started.md) | [Using the App](user/app_use_cases.md) |
-| Documenting an existing fabric | [Populate From an APIC](user/discovery.md) | [Using the App](user/app_use_cases.md) |
-| Installing or running Nautobot | [Install and Configure](admin/install.md) | [Compatibility Matrix](admin/compatibility_matrix.md) |
-| Automating changes | [Automating with the REST API](user/api_guide.md) | [Intent document format](dev/aci-automation.md#native-document-v1) |
+| Documenting an existing fabric | [Populate From an APIC](user/discovery.md) | [See What Changed](user/what_changed.md) |
+| Making changes to a fabric | [Change Your Fabric](user/changes.md) | [See What Changed](user/what_changed.md) |
+| Installing or running Nautobot | [Install and Configure](admin/install.md) | [Let People Deploy Changes](admin/deployments.md) |
+| Scripting changes | [Automating with the REST API](user/api_guide.md) | [Intent document format](dev/aci-automation.md#native-document-v1) |
 | Looking at an error | [Troubleshooting](user/troubleshooting.md) | [Frequently Asked Questions](user/faq.md) |
 | Contributing code or docs | [Contributing](dev/contributing.md) | [Extending the App](dev/extending.md) |
 

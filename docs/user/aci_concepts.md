@@ -90,13 +90,14 @@ topology/pod-1/paths-101/pathep-[eth1/7]
 | **Fabric key** | A short, permanent name such as `east`. It cannot be changed later |
 | **Intent document** | A JSON file that describes a fabric. The format is called `nautobot-aci/intent/v1` |
 | **Recipe** | A shortcut that expands a few inputs into many records |
-| **Review plan** | A saved preview. It can be committed for 30 minutes. Open it under **Drift & Plans** to see its outcome and every record it creates or changes |
-| **Digest** | A SHA-256 fingerprint of a plan or file. It proves you are committing what you reviewed |
-| **Export artifact** | A generated file. It can be downloaded for 24 hours |
+| **Change** | One reviewed piece of work, from draft to deployed. See [Change Your Fabric](changes.md) |
+| **Deploy** | Send a change to the APIC. **Save** only records it in Nautobot |
+| **Digest** | A SHA-256 fingerprint of a change. It proves that what is saved or sent is what you reviewed |
+| **Follow the APIC / Nautobot is in charge** | Who wins when somebody changes the APIC by hand. See [Choose who is in charge](what_changed.md#choose-who-is-in-charge) |
 | **Finding** | A problem or notice reported by the app. See [Troubleshooting](troubleshooting.md) |
 | **Authority** | Who owns a record. See below |
 
-**Authority values:** `local` records are yours to edit. `discovered`, `orchestrated`, and `system` records belong to a controller, an orchestrator, or ACI itself, and plans cannot change them.
+**Authority values:** `local` records are yours to edit. `discovered` records follow the APIC. A change can edit them, but only by deploying to the fabric. `orchestrated` and `system` records belong to an orchestrator or to ACI itself, and cannot be changed here.
 
 ## Names that differ from APIC
 

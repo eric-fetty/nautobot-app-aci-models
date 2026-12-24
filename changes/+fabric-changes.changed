@@ -1,0 +1,3 @@
+Changed the menu: "Drift & Plans" is now "Discovery", and changes are under "Overview".
+Changed snapshots to be thinned to one per day after 48 hours, so that hourly collection stays small.
+Changed collection to remove expired data after each run.

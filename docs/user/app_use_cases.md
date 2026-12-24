@@ -1,6 +1,6 @@
 # Using the App
 
-Each section is a separate task. The examples continue from [Getting Started](app_getting_started.md), which creates the fabric `east`.
+Each section is a separate task. The examples continue from [Getting Started](app_getting_started.md), which creates the fabric `east`. For spreadsheets, copying, retiring, deploying, and undoing, see [Change Your Fabric](changes.md).
 
 ## Read the overview dashboard
 
@@ -13,7 +13,7 @@ Each section is a separate task. The examples continue from [Getting Started](ap
 | Fabrics | Fabrics you can view |
 | Unmapped Nodes | Switches not linked to a Nautobot device |
 | EPGs / Bindings | EPGs, and the ports they are attached to |
-| Blocking Findings | Unresolved blocking problems *saved* by a plan or a discovery run |
+| Blocking Findings | Unresolved blocking problems *saved* by a change or a discovery run |
 | Stale Objects | Discovered records that are no longer on the controller |
 | Template Drift | Multi-Site template placements that do not match |
 
@@ -33,7 +33,7 @@ To fix this example, either add a VLAN block that includes 250, or change the bi
 
 ## Link ACI records to Nautobot inventory
 
-Linking lets people move between a device or VRF and its ACI role. Create the core record first, then edit the ACI record. Records imported from a controller are read-only, so [adopt them](api_guide.md#track-or-adopt-discovered-records) before you link them.
+Linking lets people move between a device or VRF and its ACI role. Create the core record first, then edit the ACI record. Records in a tenant that follows the APIC are read-only, so [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of it before you link them. For switches and ports, [adopt the record](api_guide.md#track-or-adopt-discovered-records).
 
 | To link | Edit this ACI record | Set this field |
 | --- | --- | --- |
@@ -79,6 +79,8 @@ The review also warns about designs that would not work:
 
 Warnings do not stop you from saving, because you may plan to finish the rest later.
 
+**Compare with the fabric** opens the change, where you can [deploy it](changes.md#review-and-deploy). The button appears when the fabric is connected to an APIC.
+
 ### Choose where the gateway is
 
 | Choice | Use it when | Result |
@@ -87,7 +89,7 @@ Warnings do not stop you from saving, because you may plan to finish the rest la
 | On ACI | ACI should be the default gateway | Routing enabled, plus the gateway addresses you enter, such as `192.0.2.1/24` |
 
 !!! warning "Moving a gateway affects live traffic"
-    The app only records your intent. Moving a real gateway into ACI needs its own change plan.
+    If another router still has the same address when you deploy, both answer. Plan the cutover first.
 
 ### Work faster in Expert mode
 
@@ -121,11 +123,11 @@ flowchart LR
 
 1. Finish [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation) using the example file, which creates the ports this recipe needs.
 2. Download [application-tiers.json](../examples/application-tiers.json) next to `aci_client.py`.
-3. Preview it, then commit it:
+3. Draft it, then save it:
 
     ```shell
-    python aci_client.py preview application-tiers.json
-    python aci_client.py commit application-tiers.json
+    python aci_client.py draft application-tiers.json
+    python aci_client.py save application-tiers.json
     ```
 
 The new attachments appear under **Tenants & Policy > Static Path Bindings**:
@@ -146,7 +148,7 @@ The trace shows configured relationships. It does not test whether traffic is fo
 
 ## See what a contract affects
 
-A contract trace lists who provides and who consumes a contract. Check it before you change one.
+A contract trace lists who provides and who consumes a contract. For the ports and devices behind them, select [What Uses This?](what_changed.md#see-what-uses-something) instead.
 
 ![Contract trace showing api as provider and web as consumer](../images/trace-contract.png)
 
@@ -154,47 +156,7 @@ Open a contract under **Tenants & Policy > Contracts** and select **Trace contra
 
 **Policy Verdict** is `configured` when the contract has at least one provider and one consumer. Otherwise it is `indeterminate`.
 
-## Export a fabric
-
-| Format | Use it for |
-| --- | --- |
-| `intent-v1` | Backup, version control, or copying a design to another Nautobot |
-| `apic-plan-v1` | Reviewing the APIC objects a fabric design needs |
-| `ndo-plan-v1` | Reviewing Multi-Site templates for NDO |
-| `nd-plan-v1` | Reviewing Multi-Site templates for Nexus Dashboard |
-
-**From the API:** see [Export and download](api_guide.md#export-and-download).
-
-**From the UI:**
-
-1. Go to **Jobs** and find **ACI: Export Intent or Vendor Plan**. An administrator must [enable it](../admin/install.md#enable-the-jobs) first.
-2. Choose a fabric or an orchestrator, and a format. Then run it.
-3. Read the result data. If `artifact_id` is empty, the export was blocked and `findings` says why.
-4. In the same browser, open `/api/plugins/nautobot-aci-models/artifacts/<artifact_id>/` to get the file.
-
-!!! warning "A blocked export still shows as a successful job"
-    The job status means the job ran, not that it produced a file. Check `artifact_id`.
-
-Files stay available for 24 hours. **Drift & Plans > Export Artifacts** lists them:
-
-![Export Artifacts list](../images/artifact-list.png)
-
-### What an APIC plan can contain
-
-An APIC plan covers tenants, VRFs, bridge domains, gateway subnets, application profiles, standard EPGs, physical domain associations, static bindings, simple TCP or UDP filters, and standard contracts.
-
-Every other record in the fabric falls into one of two groups:
-
-| Treatment | Records |
-| --- | --- |
-| **Left out,** and assumed to exist on APIC already | Fabrics, pods, fabric nodes, access paths and path members, VLAN pools and blocks, domains, AAEPs, policy groups, switch and interface profiles, selectors and their blocks, direct ports |
-| **Blocks the whole plan** | Everything else. Common examples are L3Outs, ESGs, APIC members, vPC protection groups, FEX, node links, interface policies, and Multi-Pod transports |
-
-A blocked export reports `UNVERIFIED_FEATURE` and names each record. Most production fabrics contain at least one of these.
-
-To export the supported part, [limit the export to specific records](api_guide.md#export-part-of-a-fabric).
-
-### Export a list to CSV
+## Export a list to CSV
 
 Open `/plugins/nautobot-aci-models/csv/<name>/`, where `<name>` is the last part of a list page's address, such as `static-bindings`. Cells that a spreadsheet could run as a formula are neutralized. Each file is limited to 5,000 rows. For more, use the REST API.
 
@@ -232,9 +194,9 @@ Create the records in this order, using the **Multi-Site** menu or the API:
 
 ## Clean up old data
 
-Plans, exports, old discovery results, and closed findings are removed only when cleanup runs. It is **not** scheduled for you. An administrator can:
+Old snapshots, closed findings, unused drafts, and fabric events older than a year are removed after each collection. If you do not collect on a schedule, an administrator can:
 
 - select **Run Retention Cleanup Now** on the [settings page](../admin/install.md#change-settings), or
 - enable and schedule the **ACI: Retention Cleanup** job.
 
-Cleanup never deletes fabric designs or core Nautobot records.
+Cleanup never deletes fabric designs, deployed changes, or core Nautobot records.

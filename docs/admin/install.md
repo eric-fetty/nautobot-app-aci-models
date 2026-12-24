@@ -9,7 +9,7 @@ This page is for the person who runs the Nautobot server.
 - Shell access to every server or container that runs Nautobot, its workers, and its scheduler.
 - A current database backup.
 
-You do not need a controller, credentials, or any other app. To import an existing fabric later, see [Populate From an APIC](../user/discovery.md).
+You do not need a controller, credentials, or any other app to install it. To read a fabric from APIC, or change one, Nautobot *and its workers* must be able to reach the APIC on HTTPS. See [Populate From an APIC](../user/discovery.md) and [Let People Deploy Changes](deployments.md).
 
 ## Install the app
 
@@ -73,13 +73,14 @@ Sign in as a superuser.
 
 ## Give people access
 
-Installing creates three permission profiles, assigned to nobody:
+Installing creates four permission profiles, assigned to nobody:
 
 | Profile | Allows |
 | --- | --- |
-| `ACI Models - Read Only (Viewer)` | View all ACI records, plans, findings, and exports |
-| `ACI Models - Operator (Read/Write)` | View, add, and change design records. Preview and commit plans. Open their own plans and exports |
-| `ACI Models - Administrator (Full Access)` | Everything, including deleting records and changing settings |
+| `ACI Models - Read Only (Viewer)` | View all ACI records, changes, findings, and what changed on the fabric |
+| `ACI Models - Operator (Read/Write)` | View, add, and change design records. Draft changes and save them in Nautobot. Open their own changes |
+| `ACI Models - Administrator (Full Access)` | Everything except deploying, including deleting records and changing settings |
+| `ACI Models - Deployer` | Deploy changes to fabrics and undo them. Give it in addition to Operator or Administrator. See [Who can do what](deployments.md#who-can-do-what) |
 
 To assign one:
 
@@ -87,11 +88,11 @@ To assign one:
 2. Under **Users**, open **Permissions** and select a profile.
 3. Add groups or users in the assignment section, then save. Groups are easier to maintain.
 
-Give operators the Viewer profile as well if they should see findings, discovery results, and other people's plans and exports.
+Give operators the Viewer profile as well if they should see findings, the What Changed page, and other people's changes.
 
 ### Limit access to certain fabrics
 
-Limits apply to lists, forms, record endpoints, and plans. A plan is blocked if it touches a record the user may not change, and the check is repeated at commit.
+Limits apply to lists, forms, record endpoints, and changes. A change is blocked if it touches a record the user may not change, and the check is repeated when it is saved or deployed.
 
 Create your own permission rather than editing a profile, and set a constraint. This one limits fabric records to `east`:
 
@@ -116,7 +117,10 @@ Open **Cisco ACI > ACI Settings**, or select the gear icon on the **ACI Overview
 | Setting | Default | Range | Purpose |
 | --- | --- | --- | --- |
 | Enable Read-Only Controller Collection | Off | | Allows the discovery jobs to connect to controllers. Leave off if you do not [read from a controller](../user/discovery.md) |
+| Allow Deploying Changes to Fabrics | Off | | Lets people with the Deployer profile change fabrics. See [Let People Deploy Changes](deployments.md) |
+| Require Approval Before Deploying | Off | | Deployments wait for somebody else's approval. See [Require approval](deployments.md#require-approval) |
 | Enable Operational Endpoint Sampling | Off | | Allows storing sampled endpoints. Leave off |
+| Keep Every Snapshot For (Hours) | 48 | 1-336 | After this, only one snapshot per day is kept |
 | Snapshot & Closed Finding Retention (Days) | 30 | 1-365 | Age at which cleanup removes old discovery results and closed findings |
 | Endpoint Sample Retention (Hours) | 24 | 1-24 | Lifetime of endpoint samples |
 | Dashboard Page Size | 50 | 10-100 | Rows shown in dashboard tables |
@@ -131,19 +135,17 @@ If a warning says a setting is pinned in `PLUGINS_CONFIG`, remove it from `nauto
 
 Nautobot installs jobs disabled. Enable only the ones you need.
 
-![Jobs list showing seven disabled ACI jobs](../images/job-list.png)
+![Jobs list showing the ACI jobs](../images/job-list.png)
 
 | Job | Enable it? |
 | --- | --- |
-| ACI: Export Intent or Vendor Plan | Yes, if people export from the UI |
-| ACI: Retention Cleanup | Yes. Schedule it daily |
-| ACI: Preview Intent Plan, ACI: Commit Reviewed Plan | Only to preview and commit documents through jobs instead of the API |
+| ACI: Deploy Change | Happens by itself when you [allow deploying](deployments.md) |
+| ACI: Retention Cleanup | Only if you do not collect on a schedule. Collection cleans up by itself |
+| ACI: Draft Change From Document | Only to draft changes from JSON documents through a job instead of the API |
 | ACI: Test Read-Only Discovery Source, ACI: Populate Fabric From Controller, ACI: Collect Read-Only Controller Snapshot | Only to [read from a controller](../user/discovery.md) |
 
 To enable one, go to **Jobs**, edit the job, select **Enabled**, and save. People also need Nautobot's permission to run jobs.
 
-Without a cleanup schedule, expired plans and exports stay in the database until someone selects **Run Retention Cleanup Now** on the settings page.
-
 ## Next step
 
-Send your users to [Getting Started](../user/app_getting_started.md).
+[Read your fabric from APIC](../user/discovery.md), or send your users to [Getting Started](../user/app_getting_started.md).

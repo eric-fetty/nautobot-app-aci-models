@@ -1,13 +1,13 @@
 # Automating with the REST API
 
-Everything the Design Wizard saves can also be created through the REST API, along with recipes and exports that have no form. The wizard shows the matching API request under **Technical details** on its review step.
+Scripts can do what the pages under **New Change** do: draft a change, read exactly what would be sent, deploy it, and undo it. The Design Wizard shows the matching API request under **Technical details** on its review step.
 
-The wizard's design warnings, such as a VLAN outside its pool, are not part of the API response. Use the [Mapping Checklist](app_use_cases.md#check-a-fabric-for-problems) after an API commit.
+The wizard's design warnings, such as a VLAN outside its pool, are not part of the API response. Use the [Mapping Checklist](app_use_cases.md#check-a-fabric-for-problems) as well.
 
 You need:
 
 - A Nautobot API token. Create one from your user profile.
-- Permissions. The Operator profile covers this workflow, including your own plans and exports. Reading other people's needs Viewer. See [Give people access](../admin/install.md#give-people-access).
+- Permissions. The Operator profile covers drafting and saving. Deploying also needs the Deployer profile. See [Who can do what](../admin/deployments.md#who-can-do-what).
 
 All paths on this page are relative to `/api/plugins/nautobot-aci-models/`.
 
@@ -17,15 +17,20 @@ All paths on this page are relative to `/api/plugins/nautobot-aci-models/`.
 sequenceDiagram
     participant You
     participant App as ACI Models API
-    You->>App: POST plans/preview/ (document or recipe)
-    App-->>You: plan_id, digest, operations, findings
-    Note over You: Review the operations
-    You->>App: POST plans/{plan_id}/commit/ (digest)
-    App-->>You: created, updated, and unchanged counts
-    You->>App: POST exports/
-    App-->>You: artifact_id, content_digest
-    You->>App: GET artifacts/{artifact_id}/
-    App-->>You: JSON file
+    participant APIC
+    You->>App: POST changes/ (document or recipe)
+    App-->>You: id, digest, operations, findings
+    alt Save in Nautobot only
+        You->>App: POST changes/{id}/save-design/ (digest)
+    else Deploy to the fabric
+        You->>App: POST changes/{id}/prepare/
+        App->>APIC: read
+        App-->>You: device_operations, blockers, deploy_digest
+        Note over You: Review what is sent
+        You->>App: POST changes/{id}/deploy/ (deploy_digest)
+        App->>APIC: send, then read back
+        You->>App: GET changes/{id}/ until it is done
+    end
 ```
 
 ## Example client
@@ -36,27 +41,27 @@ sequenceDiagram
 export NAUTOBOT_URL=https://nautobot.example.com
 export NAUTOBOT_TOKEN=<your API token>
 
-python aci_client.py preview east-foundation.json
-python aci_client.py commit  east-foundation.json
-python aci_client.py export  Fabric east intent-v1 east.json
+python aci_client.py draft  east-foundation.json
+python aci_client.py save   east-foundation.json
+python aci_client.py deploy <change ID>
+python aci_client.py design east east.json
 ```
 
-!!! danger "The `commit` command does not pause for review"
-    It previews and commits in one run. Run `preview` first and read the result.
+`save` drafts and saves in one run, so run `draft` first and read the result. `deploy` shows what would be sent, and asks before it sends anything.
 
 ??? example "Source of aci_client.py"
     ```python
     --8<-- "docs/examples/aci_client.py"
     ```
 
-## Preview
+## Draft a change
 
-Send exactly one of `document` or `recipe`. Previewing saves a review plan but does not change ACI inventory.
+Send exactly one of `document` or `recipe`. You can add `title`, `reason`, and `ticket_number`. No records are changed yet.
 
 === "Document"
 
     ```shell
-    curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/plans/preview/" \
+    curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/changes/" \
       -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
       -H "Content-Type: application/json" \
       -d '{
@@ -78,7 +83,7 @@ Send exactly one of `document` or `recipe`. Previewing saves a review plan but d
 === "Recipe"
 
     ```shell
-    curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/plans/preview/" \
+    curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/changes/" \
       -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
       -H "Content-Type: application/json" \
       -d '{
@@ -101,23 +106,22 @@ Important fields in the response:
 
 | Field | Meaning |
 | --- | --- |
-| `plan_id` | Use it to commit or look up the plan |
-| `digest` | Fingerprint of the plan. Send it back to commit |
-| `expires_at` | Last moment you can commit, 30 minutes after the preview |
-| `counts` | Totals for `create`, `update`, `noop` (no change), and `blocked` |
+| `id` | Use it in every later request |
+| `digest` | Fingerprint of the draft. Send it back to save |
+| `counts` | Totals for `create`, `update`, `delete`, `noop` (no change), and `blocked` |
 | `operations` | Each record, with its `before` and `after` values |
 | `findings` | Problems and notices. See [finding codes](troubleshooting.md#finding-codes) |
 
-A successful preview means the document is well formed and its references exist. It does not run design checks such as VLAN pool coverage. After you commit, open the [Mapping Checklist](app_use_cases.md#check-a-fabric-for-problems) or create a vendor plan export to run those.
+An accepted draft is well formed, and everything it refers to exists. Unused drafts are deleted after 24 hours.
 
 ### How documents work
 
 - `root` is the fabric or orchestrator the document describes. One document covers one root.
 - `key` identifies a record by its type, its parent, and its name. It is not a database ID.
 - `fields` holds values, and `refs` points to other records.
-- Documents **merge**. Fields you leave out keep their current value, and records you leave out are not deleted. No plan ever deletes anything.
+- Documents **merge**. Fields you leave out keep their current value, and records you leave out are not deleted. A document never deletes anything.
 - A `null` value clears a field or reference.
-- Links to core Nautobot records, such as a device or VRF, use an alias. If the alias is not mapped to a record here, the plan is blocked with `UNRESOLVED_ALIAS`. Add the mapping under **Cisco ACI > Core Aliases**.
+- Links to core Nautobot records, such as a device or VRF, use an alias. If the alias is not mapped to a record here, the change is blocked with `UNRESOLVED_ALIAS`. Add the mapping under **Cisco ACI > Core Aliases**.
 - Requests are limited to 10 MiB and 10,000 records.
 - An orchestrator document can refer to fabrics and tenants that already exist here.
 
@@ -138,94 +142,72 @@ Recipes do not create the physical side. The fabric, domain, and access paths mu
 
 For working inputs, see [application-tiers.json](../examples/application-tiers.json) and [multi_site.py](../examples/multi_site.py). In `place_template`, an object's `kind` must be a record type such as `Context`, `BridgeDomain`, or `EndpointGroup`, not an APIC class.
 
-## Commit
+## Deploy a change
+
+First, compare it with the fabric:
 
 ```shell
-curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/plans/<plan_id>/commit/" \
+curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/changes/<id>/prepare/" \
+  -H "Authorization: Token ${NAUTOBOT_TOKEN}"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `device_operations` | Every APIC object that would be added, changed, or deleted, with `was` and `set` values |
+| `blockers` | Reasons it cannot be deployed. Empty when it can |
+| `warnings` | Worth reading first, such as objects that another tool manages |
+| `deploy_digest` | Fingerprint of exactly what would be sent |
+
+Then deploy it:
+
+```shell
+curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/changes/<id>/deploy/" \
+  -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"digest": "<deploy_digest>", "start_time": "2027-01-15T22:00:00Z"}'
+```
+
+Leave out `start_time` to deploy now. The response arrives before the deployment finishes, with the status `scheduled` or `awaiting_approval`. Read the change until its `status` is something else. `result` then holds the outcome of each object, new faults, and the reason if it failed. [What the status means](changes.md#what-the-status-means) lists every status.
+
+To reverse it, send `POST changes/{id}/undo/`. This returns a new draft, which you prepare and deploy the same way.
+
+## Save a change in Nautobot only
+
+```shell
+curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/changes/<id>/save-design/" \
   -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"digest": "<digest>"}'
 ```
 
-- Only the user who created a plan can commit it. To have someone else approve, share the preview output and have them confirm the digest.
-- The commit is all or nothing. If one record fails, none are saved.
-- If a record in the plan changed after the preview, the commit fails with `STALE_REVISION`. Preview again.
+- Only the user who drafted a change can save it.
+- It is all or nothing. If one record fails, none are saved.
+- If a record changed after the draft, the request fails with `STALE_REVISION`. Draft it again.
+- Records that follow the APIC cannot be edited this way. Deploy the change instead.
 
 ### Retrying safely
 
-Add a `request_id` (any UUID you generate) to preview and commit requests. If a connection drops, resend the same request with the same ID. You get the original result, not a duplicate or an `ALREADY_COMMITTED` error.
+Add a `request_id` (any UUID you generate) to draft and save requests. If a connection drops, resend the same request with the same ID. You get the original result, not a duplicate. A deployment never runs twice: a second `deploy` request for the same change is refused.
 
-## Export and download
-
-```shell
-curl -sS -X POST "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/exports/" \
-  -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"root": ["Fabric", "east"], "format": "intent-v1"}'
-```
-
-Use the returned `artifact_id` to download the file:
+## Download a design
 
 ```shell
 curl -sS -o east.json \
   -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
-  "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/artifacts/<artifact_id>/"
+  "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/fabrics/<fabric ID>/design/"
 ```
 
-The `content_digest` in the first response is the SHA-256 of the file, so `sha256sum east.json` should match it. Files are available for 24 hours.
+The response is an intent document with every record that Nautobot is in charge of, plus anything those records rely on.
 
-Formats are `intent-v1`, `apic-plan-v1`, `ndo-plan-v1`, and `nd-plan-v1`. The first two take a `Fabric` root. For the orchestrator formats, use `["Orchestrator", "<key>"]`.
+| Parameter | Effect |
+| --- | --- |
+| `tenant=shop` | Only this ACI tenant |
+| `include_discovered=true` | Also include records that follow the APIC |
+
+For Multi-Site, use `orchestrators/<id>/design/`.
 
 !!! tip "Keep designs in Git"
-    `intent-v1` output is the same every time for an unchanged design, so a diff shows only real changes. A fabric export can be previewed again as a `document`, but links to core Nautobot records are not restored.
-
-### Export part of a fabric
-
-If one unsupported record blocks an APIC plan, list what you do want in `scoped_keys`:
-
-```json
-{
-  "root": ["Fabric", "east"],
-  "format": "apic-plan-v1",
-  "scoped_keys": [
-    ["EpgDomain",
-      ["EndpointGroup", ["ApplicationProfile", ["AciTenant", ["Fabric", "east"], "shop"], "store"], "epg-web"],
-      ["Domain", ["Fabric", "east"], "physical", "", "phys"]],
-    ["StaticBinding",
-      ["EndpointGroup", ["ApplicationProfile", ["AciTenant", ["Fabric", "east"], "shop"], "store"], "epg-web"],
-      ["AccessPath", ["Fabric", "east"], "topology/pod-1/paths-101/pathep-[eth1/7]"]]
-  ]
-}
-```
-
-The export adds everything these records *depend on*, such as the EPG, bridge domain, and VRF. It does not add records that point *at* them. List gateway subnets, domain associations, and contract bindings yourself if you need them. Copy keys from the `operations` of a preview or from an `intent-v1` export.
-
-### Reading an APIC plan
-
-Each entry in `operations` describes one APIC object:
-
-```json
-{
-  "key": "path:shop/store/epg-web/topology/pod-1/paths-101/pathep-[eth1/7]",
-  "depends_on": ["epg:shop/store/epg-web"],
-  "method": "POST",
-  "path": "/api/node/mo/uni/tn-shop/ap-store/epg-epg-web/rspathAtt-[topology/pod-1/paths-101/pathep-[eth1/7]].json",
-  "body": {
-    "fvRsPathAtt": {
-      "attributes": {
-        "tDn": "topology/pod-1/paths-101/pathep-[eth1/7]",
-        "encap": "vlan-120",
-        "mode": "regular",
-        "instrImedcy": "immediate"
-      }
-    }
-  }
-}
-```
-
-This excerpt leaves out the verification fields. The plan's `warnings` list names every setting it cannot express, so read that list before you use it.
-
-The plan contains no controller address or credentials, and it does not check what is on your APIC now. Review it and test it in a lab before you use it with your own tooling.
+    The output is the same every time for an unchanged design, so a diff shows only real changes. You can send the file back as a `document`. Links to core Nautobot records need core aliases to be restored.
 
 ## Manage individual records
 
@@ -238,8 +220,8 @@ curl -sS -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
 
 - Endpoint names match the list page addresses, such as `fabrics/`, `tenants/`, `contexts/`, `bridge-domains/`, `endpoint-groups/`, and `contracts/`. Nautobot's API browser at `/api/docs/` lists them all.
 - When you create a child record, you must also send its `fabric` or `orchestrator` ID.
-- These requests save immediately, with no preview.
-- `sync-runs/`, `observations/`, `ownerships/`, `findings/`, `review-plans/`, `artifacts/`, and `endpoint-samples/` are read-only.
+- These requests save to Nautobot immediately, with no review. They never change a fabric, and are refused for records that follow a controller.
+- `sync-runs/`, `observations/`, `ownerships/`, `findings/`, `fabric-events/`, and `endpoint-samples/` are read-only.
 
 ## Populate from an APIC
 
@@ -261,7 +243,7 @@ Leave out `tenants` to import all of them. Set `dryrun` to `false` to save. The 
 | `track` | Discovery takes over the record. It becomes read-only, and later population runs refresh it |
 | `adopt` | You take over the record. It becomes local, and later runs only report differences |
 
-Both take the values from a complete run and go through a reviewed plan:
+Both take the values from a complete run and go through a reviewed change:
 
 1. List what the run found with `POST runs/{id}/adoption-preview/` and the body `{"mode": "adopt"}`. Each candidate has an `intent_key`. The response shows the first 100.
 2. Send the same request with the keys you want:
@@ -273,18 +255,26 @@ Both take the values from a complete run and go through a reviewed plan:
     }
     ```
 
-3. Commit the plan it returns with `POST plans/{id}/commit/` and the plan's digest, like any other plan.
+3. Save the change it returns with `POST changes/{id}/save-design/` and its digest.
+
+To take over a whole tenant, it is easier to [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of it on its page.
 
 ## Workflow endpoints
 
 | Method and path | Purpose | Success |
 | --- | --- | --- |
 | `GET intent-schema/` | JSON Schema for documents | `200` |
-| `POST plans/preview/` | Preview a document or recipe | `200` |
-| `GET plans/{id}/` | Read a plan and its findings | `200` |
-| `POST plans/{id}/commit/` | Commit a reviewed plan | `200` |
-| `POST exports/` | Create an export | `201` |
-| `GET artifacts/{id}/` | Download an export | `200` |
+| `POST changes/` | Draft a change from a document or recipe | `200` |
+| `GET changes/`, `GET changes/{id}/` | List changes, or read one with its result | `200` |
+| `POST changes/{id}/prepare/` | Compare a draft with the fabric | `200` |
+| `POST changes/{id}/deploy/` | Queue the deployment, or request approval | `200` |
+| `POST changes/{id}/withdraw/` | Cancel a deployment that has not started | `200` |
+| `POST changes/{id}/check-outcome/` | Find out what happened after contact was lost | `200` |
+| `POST changes/{id}/undo/` | Draft the reverse of a deployed change | `200` |
+| `POST changes/{id}/save-design/` | Save a draft in Nautobot only | `200` |
+| `GET changes/{id}/ticket/` | Write-up for a ticket, in Markdown | `200` |
+| `GET fabric-events/` | What changed on the fabric, with filters | `200` |
+| `GET fabrics/{id}/design/`, `GET orchestrators/{id}/design/` | Download a design | `200` |
 | `POST sources/{id}/test/` | Test a discovery source | `200` |
 | `POST sources/{id}/collect/` | Read the controller and compare. Responds when finished | `202` |
 | `GET runs/{id}/` | Read a discovery run | `200` |
