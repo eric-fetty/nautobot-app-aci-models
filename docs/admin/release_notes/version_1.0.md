@@ -1,48 +1,17 @@
 # v1.0 Release Notes
 
-!!! warning "Developer Note - Remove Me!"
-    Guiding Principles:
-
-    - Changelogs are for humans, not machines.
-    - There should be an entry for every single version.
-    - The same types of changes should be grouped.
-    - Versions and sections should be linkable.
-    - The latest version comes first.
-    - The release date of each version is displayed.
-    - Mention whether you follow Semantic Versioning.
-
-    Types of changes:
-
-    - `Added` for new features.
-    - `Changed` for changes in existing functionality.
-    - `Deprecated` for soon-to-be removed features.
-    - `Removed` for now removed features.
-    - `Fixed` for any bug fixes.
-    - `Security` in case of vulnerabilities.
-
-
-This document describes all new features and changes in the release `1.0`. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+This document describes all features and changes in the `1.0` release line. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Release Overview
 
-- Major features or milestones
-- Achieved in this `x.y` release
-- Changes to compatibility with Nautobot and/or other apps, libraries etc.
+- Complete vendor-neutral Cisco ACI intent data model (103 intent models + 9 operational models) spanning Fabrics, Pods, Access Paths, Access Policies, Tenants/VRFs/BDs/EPGs, Contracts/ESGs/Workloads, L2Out/L3Out/Routing, Multi-Pod/Remote Leaf, Multi-Site (NDO 4.4 and Unified ND 4.2.1), Cloud/External Domains, and L4–L7 Services/FCoE/Fabric Policies.
+- Zero-ORM canonical JSON codec (`nautobot-aci/intent/v1`), Draft 2020-12 JSON Schema, deterministic topological sorter, bracket-aware APIC path DN parser, and four deterministic recipe compilers (`network_segment`, `application_tiers`, `segment_to_esg`, `place_template`).
+- Dry-run `ReviewPlan` previews with SHA-256 digest gates, transactional Nautobot commits, chunked streaming exports, and allowlisted vendor plan renderers (`apic-plan-v1`, `ndo-plan-v1`, `nd-plan-v1`).
+- Read-only controller discovery transport, staged observations, drift reporting, 2-miss stale marking, explicit `track` / `adopt` authority transitions, and batched Nautobot `ObjectMetadata` provenance stamping.
+- Constance runtime settings UI with RBAC enforcement, pre-seeded unassigned `ObjectPermission` profiles, core `TemplateExtension` detail panels, formula-safe CSV exports, and registered Nautobot Jobs.
 
-## [v1.0.1] - 2021-09-08
-
-### Added
-
-### Changed
-
-### Fixed
-
-- [#123](https://github.com/eric-fetty/nautobot-app-aci-models/issues/123) Fixed Tag filtering not working in job launch form
-
-## [v1.0.0] - 2021-08-03
+## [v1.0.0] - 2026-12-23
 
 ### Added
 
-### Changed
-
-### Fixed
+- Initial `1.0.0` release of Nautobot ACI Models for Nautobot `>=3.1.0,<4.0.0`.

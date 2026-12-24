@@ -112,14 +112,10 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
         "l3outs": l3outs,
         "contracts": {
             "direct": [
-                {"role": cb.role, "target": str(cb.contract or cb.contract_interface)}
-                for cb in direct_contracts
+                {"role": cb.role, "target": str(cb.contract or cb.contract_interface)} for cb in direct_contracts
             ],
             "inherited_from": inherited_masters,
-            "vzany": [
-                {"role": cb.role, "target": str(cb.contract or cb.contract_interface)}
-                for cb in vzany_contracts
-            ],
+            "vzany": [{"role": cb.role, "target": str(cb.contract or cb.contract_interface)} for cb in vzany_contracts],
         },
         "findings": [f.to_dict() for f in findings],
         "note": "Configured relationship trace only (not a hardware forwarding simulator).",
@@ -152,9 +148,7 @@ def trace_contract(user: Any, contract: Contract) -> dict[str, Any]:
             "view",
         )
     )
-    ifaces = list(
-        restrict_queryset(ContractInterface.objects.filter(source_contract_id=contract.pk), user, "view")
-    )
+    ifaces = list(restrict_queryset(ContractInterface.objects.filter(source_contract_id=contract.pk), user, "view"))
     iface_bindings = list(
         restrict_queryset(
             ContractBinding.objects.filter(contract_interface__in=ifaces).select_related("epg", "esg", "external_epg"),
@@ -280,9 +274,7 @@ def preview_esg_migration(user: Any, esg: SecurityGroup) -> dict[str, Any]:
         )
     )
     uncovered = [e.name for e in vrf_epgs if e.pk not in selected_epg_ids]
-    esg_contracts = set(
-        ContractBinding.objects.filter(esg_id=esg.pk).values_list("contract__name", "role")
-    )
+    esg_contracts = set(ContractBinding.objects.filter(esg_id=esg.pk).values_list("contract__name", "role"))
     epg_contracts = set(
         ContractBinding.objects.filter(epg_id__in=selected_epg_ids).values_list("contract__name", "role")
     )

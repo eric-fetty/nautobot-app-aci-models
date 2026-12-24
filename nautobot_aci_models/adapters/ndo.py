@@ -24,7 +24,9 @@ NDO_OPENAPI_OPERATIONS: dict[str, str] = {
     "deploy_preview": "/mso/api/v1/execute/schema/{schema_id}/template/{template_name}/preview",
 }
 
-_ALLOWLISTED_TEMPLATE_OBJECT_KINDS = frozenset({"Context", "BridgeDomain", "EndpointGroup", "Filter", "Contract", "Subject"})
+_ALLOWLISTED_TEMPLATE_OBJECT_KINDS = frozenset(
+    {"Context", "BridgeDomain", "EndpointGroup", "Filter", "Contract", "Subject"}
+)
 
 
 class NdoAdapter(BaseVendorAdapter):
@@ -299,7 +301,9 @@ class NdoAdapter(BaseVendorAdapter):
             "root": root_key,
             "baseline_digest": sha256_canonical(baseline),
             "operations": op_dicts,
-            "verification": [{"key": o["key"], "path": o["path"], "expected_result": o["expected_result"]} for o in op_dicts],
+            "verification": [
+                {"key": o["key"], "path": o["path"], "expected_result": o["expected_result"]} for o in op_dicts
+            ],
             "warnings": warnings,
         }
         return RenderResult(artifact=artifact, findings=findings, warnings=warnings)

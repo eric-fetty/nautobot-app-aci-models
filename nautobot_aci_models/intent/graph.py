@@ -15,6 +15,7 @@ class DependencyCycleError(ValueError):
     """Raised when a dependency graph contains a cycle."""
 
     def __init__(self, cycle_keys: list[list[Any]]) -> None:
+        """Initialize with the participating cycle keys."""
         self.cycle_keys = cycle_keys
         super().__init__(f"Dependency cycle detected involving {len(cycle_keys)} record(s): {cycle_keys}")
 

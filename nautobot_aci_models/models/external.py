@@ -61,6 +61,8 @@ class L2Out(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "L2Out"
         verbose_name_plural = "L2Outs"
@@ -127,6 +129,8 @@ class L2Attachment(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "l2out__name", "node_profile", "interface_profile"]
         verbose_name = "L2Out Attachment"
         verbose_name_plural = "L2Out Attachments"
@@ -211,6 +215,8 @@ class L3Out(AciFabricScopedModel):
     bgp_policy = models.CharField(max_length=255, blank=True, default="", verbose_name="BGP Policy Reference")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "L3Out"
         verbose_name_plural = "L3Outs"
@@ -269,6 +275,8 @@ class RouteProfile(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Route Profile Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "Route Control Profile"
         verbose_name_plural = "Route Control Profiles"
@@ -323,6 +331,8 @@ class BdOutside(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "bridge_domain__name", "l3out__name"]
         verbose_name = "BD-to-L3Out Association"
         verbose_name_plural = "BD-to-L3Out Associations"
@@ -375,6 +385,8 @@ class LogicalNodeProfile(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Logical Node Profile Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "l3out__name", "name"]
         verbose_name = "L3Out Logical Node Profile"
         verbose_name_plural = "L3Out Logical Node Profiles"
@@ -424,6 +436,8 @@ class RoutedNode(AciFabricScopedModel):
     loopbacks = models.JSONField(default=list, blank=True, verbose_name="Loopback IP Addresses")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "profile__name", "node__node_id"]
         verbose_name = "L3Out Routed Node"
         verbose_name_plural = "L3Out Routed Nodes"
@@ -490,6 +504,8 @@ class LogicalInterfaceProfile(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Logical Interface Profile Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "node_profile__name", "name"]
         verbose_name = "L3Out Logical Interface Profile"
         verbose_name_plural = "L3Out Logical Interface Profiles"
@@ -567,6 +583,8 @@ class RoutedAttachment(AciFabricScopedModel):
     eigrp_policy = models.CharField(max_length=255, blank=True, default="", verbose_name="EIGRP Interface Policy")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "profile__name", "target_key"]
         verbose_name = "L3Out Routed Attachment"
         verbose_name_plural = "L3Out Routed Attachments"
@@ -632,7 +650,9 @@ class RoutedAttachment(AciFabricScopedModel):
                 )
                 if required_nodes and not required_nodes.issubset(selected_nodes):
                     raise ValidationError(
-                        {"path": "All nodes referenced by this AccessPath must be configured as RoutedNodes in the LogicalNodeProfile."}
+                        {
+                            "path": "All nodes referenced by this AccessPath must be configured as RoutedNodes in the LogicalNodeProfile."
+                        }
                     )
 
         super().clean()
@@ -666,6 +686,8 @@ class RoutedAddress(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "side", "address_with_mask"]
         verbose_name = "L3Out Routed Address"
         verbose_name_plural = "L3Out Routed Addresses"
@@ -702,7 +724,9 @@ class RoutedAddress(AciFabricScopedModel):
             ).exclude(pk=self.pk):
                 if ipaddress.ip_interface(other.address_with_mask).version == iface.version:
                     raise ValidationError(
-                        {"address_kind": f"Only one primary IPv{iface.version} address is allowed per side '{self.side}'."}
+                        {
+                            "address_kind": f"Only one primary IPv{iface.version} address is allowed per side '{self.side}'."
+                        }
                     )
         if self.ip_address is not None and ipaddress.ip_interface(str(self.ip_address.address)) != iface:
             raise ValidationError({"ip_address": "CORE_MISMATCH: Linked IPAM IPAddress does not match RoutedAddress."})
@@ -750,6 +774,8 @@ class BgpPeer(AciFabricScopedModel):
     auth_required = models.BooleanField(default=False, verbose_name="Authentication Required (No Secret Stored)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "neighbor_prefix"]
         verbose_name = "BGP Peer"
         verbose_name_plural = "BGP Peers"
@@ -829,6 +855,8 @@ class StaticRoute(AciFabricScopedModel):
     track_policy = models.CharField(max_length=255, blank=True, default="", verbose_name="IP SLA Track Policy")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "prefix"]
         verbose_name = "L3Out Static Route"
         verbose_name_plural = "L3Out Static Routes"
@@ -877,6 +905,8 @@ class NextHop(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "address"]
         verbose_name = "Static Route Next Hop"
         verbose_name_plural = "Static Route Next Hops"
@@ -939,6 +969,8 @@ class ExternalEpg(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="External EPG Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "External EPG"
         verbose_name_plural = "External EPGs"
@@ -1024,6 +1056,8 @@ class ExternalSubnet(AciFabricScopedModel):
     aggregate_shared = models.BooleanField(default=False, verbose_name="Aggregate Shared Routes")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "prefix"]
         verbose_name = "External EPG Subnet"
         verbose_name_plural = "External EPG Subnets"
@@ -1059,7 +1093,9 @@ class ExternalSubnet(AciFabricScopedModel):
         if self.prefix_obj is not None:
             core_net = ipaddress.ip_network(str(self.prefix_obj.prefix), strict=False)
             if ipaddress.ip_network(self.prefix, strict=True) != core_net:
-                raise ValidationError({"prefix_obj": "CORE_MISMATCH: IPAM Prefix does not match ExternalSubnet prefix."})
+                raise ValidationError(
+                    {"prefix_obj": "CORE_MISMATCH: IPAM Prefix does not match ExternalSubnet prefix."}
+                )
         super().clean()
 
 
@@ -1090,6 +1126,8 @@ class RouteTerm(AciFabricScopedModel):
     as_prepends = models.JSONField(default=list, blank=True, verbose_name="AS Path Prepends")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "profile__name", "sequence"]
         verbose_name = "Route Control Term"
         verbose_name_plural = "Route Control Terms"
@@ -1158,6 +1196,8 @@ class RouteAssignment(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "direction"]
         verbose_name = "Route Profile Assignment"
         verbose_name_plural = "Route Profile Assignments"
@@ -1238,6 +1278,8 @@ class SharedService(AciFabricScopedModel):
     leak_policy = models.CharField(max_length=255, blank=True, default="", verbose_name="Route Leak Policy")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key"]
         verbose_name = "Shared Service"
         verbose_name_plural = "Shared Services"
@@ -1307,6 +1349,8 @@ class MulticastPolicy(AciFabricScopedModel):
     querier_enabled = models.BooleanField(default=False, verbose_name="IGMP / MLD Querier")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "context__name", "family", "name"]
         verbose_name = "Tenant Multicast Policy"
         verbose_name_plural = "Tenant Multicast Policies"

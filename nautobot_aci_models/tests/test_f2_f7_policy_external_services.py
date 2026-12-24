@@ -142,7 +142,9 @@ class F2F7AcceptanceTests(TestCase):
         ctr.validated_save()
         cif = ContractInterface(fabric=self.fab, tenant=tn_other, name="imp-web-api", source_contract=ctr)
         cif.validated_save()
-        ContractBinding(fabric=self.fab, epg=epg_other, role="consume_interface", contract_interface=cif).validated_save()
+        ContractBinding(
+            fabric=self.fab, epg=epg_other, role="consume_interface", contract_interface=cif
+        ).validated_save()
 
         # 3. ContractInheritance cycle rejected
         epg_web = EndpointGroup.objects.get(fabric=self.fab, name="web")
@@ -211,7 +213,13 @@ class F2F7AcceptanceTests(TestCase):
         l3_dom = Domain(fabric=self.fab, kind="l3_external", name="l3-ext")
         l3_dom.validated_save()
         l3out = L3Out(
-            fabric=self.fab, tenant=tn, name="l3-inet", context=ctx, domain=l3_dom, purpose="tenant", protocols=["bgp", "static"]
+            fabric=self.fab,
+            tenant=tn,
+            name="l3-inet",
+            context=ctx,
+            domain=l3_dom,
+            purpose="tenant",
+            protocols=["bgp", "static"],
         )
         l3out.validated_save()
         BdOutside(fabric=self.fab, bridge_domain=bd, l3out=l3out).validated_save()
@@ -233,11 +241,27 @@ class F2F7AcceptanceTests(TestCase):
             fabric=self.fab, profile=lifp, path=vpc_path, attachment_type="svi", encap_vid=600, mtu=9000
         )
         ratt.validated_save()
-        RoutedAddress(fabric=self.fab, attachment=ratt, side="A", address_with_mask="198.51.100.2/29", address_kind="primary").validated_save()
-        RoutedAddress(fabric=self.fab, attachment=ratt, side="B", address_with_mask="198.51.100.3/29", address_kind="primary").validated_save()
-        RoutedAddress(fabric=self.fab, attachment=ratt, side="virtual", address_with_mask="198.51.100.1/29", address_kind="secondary").validated_save()
+        RoutedAddress(
+            fabric=self.fab, attachment=ratt, side="A", address_with_mask="198.51.100.2/29", address_kind="primary"
+        ).validated_save()
+        RoutedAddress(
+            fabric=self.fab, attachment=ratt, side="B", address_with_mask="198.51.100.3/29", address_kind="primary"
+        ).validated_save()
+        RoutedAddress(
+            fabric=self.fab,
+            attachment=ratt,
+            side="virtual",
+            address_with_mask="198.51.100.1/29",
+            address_kind="secondary",
+        ).validated_save()
 
-        BgpPeer(fabric=self.fab, routed_attachment=ratt, neighbor_prefix="198.51.100.4/32", remote_asn=65500, address_families=["ipv4"]).validated_save()
+        BgpPeer(
+            fabric=self.fab,
+            routed_attachment=ratt,
+            neighbor_prefix="198.51.100.4/32",
+            remote_asn=65500,
+            address_families=["ipv4"],
+        ).validated_save()
         sr = StaticRoute(fabric=self.fab, routed_node=rn1, prefix="0.0.0.0/0")
         sr.validated_save()
         NextHop(fabric=self.fab, route=sr, hop_type="prefix", address="198.51.100.4").validated_save()
@@ -255,7 +279,12 @@ class F2F7AcceptanceTests(TestCase):
         rp.validated_save()
         RouteTerm(fabric=self.fab, profile=rp, sequence=10, action="permit").validated_save()
         MulticastPolicy(
-            fabric=self.fab, context=ctx, family="ipv4", name="mcast-v4", group_ranges=["239.0.0.0/16"], rp_addresses=["10.255.0.1"]
+            fabric=self.fab,
+            context=ctx,
+            family="ipv4",
+            name="mcast-v4",
+            group_ranges=["239.0.0.0/16"],
+            rp_addresses=["10.255.0.1"],
         ).validated_save()
 
         ctx2 = Context(fabric=self.fab, tenant=tn, name="shared-vrf")
@@ -266,7 +295,15 @@ class F2F7AcceptanceTests(TestCase):
         subj.validated_save()
         flt = Filter(fabric=self.fab, tenant=tn, name="flt-https")
         flt.validated_save()
-        FilterEntry(fabric=self.fab, aci_filter=flt, name="tcp-443", ether_type="ip", ip_protocol="tcp", dst_port_from=443, dst_port_to=443).validated_save()
+        FilterEntry(
+            fabric=self.fab,
+            aci_filter=flt,
+            name="tcp-443",
+            ether_type="ip",
+            ip_protocol="tcp",
+            dst_port_from=443,
+            dst_port_to=443,
+        ).validated_save()
         SubjectFilter(fabric=self.fab, subject=subj, direction="both", aci_filter=flt).validated_save()
 
         SharedService(fabric=self.fab, provider_context=ctx, consumer_context=ctx2, contract=ctr).validated_save()
@@ -281,7 +318,9 @@ class F2F7AcceptanceTests(TestCase):
         c_prov.validated_save()
         sg = ServiceGraph(fabric=self.fab, tenant=tn, name="sg-fw")
         sg.validated_save()
-        gn = GraphNode(fabric=self.fab, graph=sg, name="fw1", function="firewall", order=1, mode="redirect", service_cluster=sclus)
+        gn = GraphNode(
+            fabric=self.fab, graph=sg, name="fw1", function="firewall", order=1, mode="redirect", service_cluster=sclus
+        )
         gn.validated_save()
         GraphEdge(fabric=self.fab, graph=sg, source="consumer", destination="fw1").validated_save()
         GraphEdge(fabric=self.fab, graph=sg, source="fw1", destination="provider").validated_save()
@@ -290,9 +329,29 @@ class F2F7AcceptanceTests(TestCase):
 
         pbr = RedirectPolicy(fabric=self.fab, tenant=tn, name="pbr-fw", track_policy="ipsla-1")
         pbr.validated_save()
-        RedirectDestination(fabric=self.fab, policy=pbr, address="192.0.2.254", mac="00:50:56:00:00:01").validated_save()
-        GraphBinding(fabric=self.fab, subject=subj, graph=sg, node=gn, side="consumer", connector=c_cons, redirect_policy=pbr, context=ctx).validated_save()
-        GraphBinding(fabric=self.fab, subject=subj, graph=sg, node=gn, side="provider", connector=c_prov, redirect_policy=pbr, context=ctx).validated_save()
+        RedirectDestination(
+            fabric=self.fab, policy=pbr, address="192.0.2.254", mac="00:50:56:00:00:01"
+        ).validated_save()
+        GraphBinding(
+            fabric=self.fab,
+            subject=subj,
+            graph=sg,
+            node=gn,
+            side="consumer",
+            connector=c_cons,
+            redirect_policy=pbr,
+            context=ctx,
+        ).validated_save()
+        GraphBinding(
+            fabric=self.fab,
+            subject=subj,
+            graph=sg,
+            node=gn,
+            side="provider",
+            connector=c_prov,
+            redirect_policy=pbr,
+            context=ctx,
+        ).validated_save()
         tr = trace_contract(self.admin, ctr)
         self.assertEqual(len(tr["subjects"][0]["service_graphs"]), 2)
 
@@ -300,13 +359,19 @@ class F2F7AcceptanceTests(TestCase):
         fc_dom = Domain(fabric=self.fab, kind="fc", name="fc-san", encap_type="vsan")
         fc_dom.validated_save()
         VsanBlock(fabric=self.fab, domain=fc_dom, first=10, last=20).validated_save()
-        StorageAttachment(fabric=self.fab, epg=epg, path=path1, domain=fc_dom, vsan=10, mode="fcoe", fcoe_vlan=100).validated_save()
+        StorageAttachment(
+            fabric=self.fab, epg=epg, path=path1, domain=fc_dom, vsan=10, mode="fcoe", fcoe_vlan=100
+        ).validated_save()
         with self.assertRaises(ValidationError):
-            StorageAttachment(fabric=self.fab, epg=epg, path=path1, domain=fc_dom, vsan=99, mode="fcoe", fcoe_vlan=100).validated_save()
+            StorageAttachment(
+                fabric=self.fab, epg=epg, path=path1, domain=fc_dom, vsan=99, mode="fcoe", fcoe_vlan=100
+            ).validated_save()
         path_leaf2 = AccessPath(fabric=self.fab, pod=self.pod, kind="port", node=self.leaf2, module=1, port=1)
         path_leaf2.validated_save()
         with self.assertRaises(ValidationError):
-            StorageAttachment(fabric=self.fab, epg=epg, path=path_leaf2, domain=fc_dom, vsan=10, mode="fcoe", fcoe_vlan=100).validated_save()
+            StorageAttachment(
+                fabric=self.fab, epg=epg, path=path_leaf2, domain=fc_dom, vsan=10, mode="fcoe", fcoe_vlan=100
+            ).validated_save()
 
         # SR-MPLS ExternalDomain handoff + Management + FabricPolicy secret redaction
         ed = ExternalDomain(fabric=self.fab, key="wan-srmpls", kind="sr_mpls", external_identifier="as65000-core")
@@ -317,8 +382,14 @@ class F2F7AcceptanceTests(TestCase):
         tn_mgmt.validated_save()
         mepg = ManagementEpg(fabric=self.fab, tenant=tn_mgmt, kind="oob", name="default")
         mepg.validated_save()
-        ManagementAddress(fabric=self.fab, node=self.leaf1, kind="oob", family="ipv4", address="192.0.2.101/24", management_epg=mepg).validated_save()
+        ManagementAddress(
+            fabric=self.fab, node=self.leaf1, kind="oob", family="ipv4", address="192.0.2.101/24", management_epg=mepg
+        ).validated_save()
 
-        FabricPolicy(fabric=self.fab, kind="ntp", name="ntp-corp", parameters={"servers": ["192.0.2.123"]}).validated_save()
+        FabricPolicy(
+            fabric=self.fab, kind="ntp", name="ntp-corp", parameters={"servers": ["192.0.2.123"]}
+        ).validated_save()
         with self.assertRaises(ValidationError):
-            FabricPolicy(fabric=self.fab, kind="monitoring", name="bad-snmp", parameters={"community": "secret"}).validated_save()
+            FabricPolicy(
+                fabric=self.fab, kind="monitoring", name="bad-snmp", parameters={"community": "secret"}
+            ).validated_save()

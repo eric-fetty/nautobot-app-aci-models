@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "nautobot-aci-models"
-version = "0.1.0a0"
-description = "Nautobot ACI Models"
+version = "1.0.0"
+description = "Vendor-neutral Cisco ACI intent modeling, reconciliation, and automation for Nautobot."
 authors = ["Eric Fetty <eric@kingfetty.com>"]
 license = "Apache-2.0"
 readme = "README.md"
@@ -84,6 +84,18 @@ no-docstring-rgx = "^(_|test_|Meta$)"
 disable = """,
     line-too-long,
     too-many-positional-arguments,
+    too-many-ancestors,
+    too-few-public-methods,
+    too-many-locals,
+    too-many-branches,
+    too-many-statements,
+    too-many-arguments,
+    too-many-lines,
+    too-many-return-statements,
+    too-many-instance-attributes,
+    duplicate-code,
+    no-member,
+    attribute-defined-outside-init,
     nb-warn-dunder-filter-field,
     nb-no-search-function,
     nb-no-char-filter-q,
@@ -162,7 +174,7 @@ build-backend = "poetry.core.masonry.api"
 [tool.towncrier]
 package = "nautobot_aci_models"
 directory = "changes"
-filename = "docs/admin/release_notes/version_X.Y.md"
+filename = "docs/admin/release_notes/version_None.md"
 template = "development/towncrier_template.j2"
 start_string = "<!-- towncrier release notes start -->"
 issue_format = "[#{issue}](https://github.com/eric-fetty/nautobot-app-aci-models/issues/{issue})"

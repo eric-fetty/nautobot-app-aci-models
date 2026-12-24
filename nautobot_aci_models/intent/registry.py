@@ -874,7 +874,13 @@ RECORD_SCHEMAS: dict[str, RecordSchema] = {
     "Placement": _s(
         "Placement",
         ("ref:Template", "ref:Site"),
-        {"desired_revision": "int", "observed_revision": "int?", "status": "str", "last_result": "str?", "description": "str?"},
+        {
+            "desired_revision": "int",
+            "observed_revision": "int?",
+            "status": "str",
+            "last_result": "str?",
+            "description": "str?",
+        },
         {},
         root_type="Orchestrator",
         layer_hint=4,
@@ -930,7 +936,12 @@ RECORD_SCHEMAS: dict[str, RecordSchema] = {
         "Handoff",
         ("ref:Fabric", "ref:ExternalDomain", "str"),
         {"vni": "int?", "route_targets": "str_set", "external_mappings": "json_obj", "description": "str?"},
-        {"border_nodes": "ref_set:FabricNode", "l3out": "ref:L3Out?", "context": "ref:Context?", "bridge_domain": "ref:BridgeDomain?"},
+        {
+            "border_nodes": "ref_set:FabricNode",
+            "l3out": "ref:L3Out?",
+            "context": "ref:Context?",
+            "bridge_domain": "ref:BridgeDomain?",
+        },
         layer_hint=6,
     ),
     # T15: Services and fabric operations
@@ -952,7 +963,12 @@ RECORD_SCHEMAS: dict[str, RecordSchema] = {
         "ServiceConnector",
         ("ref:ServiceCluster", "str"),
         {"side": "str", "encap_vid": "int?", "description": "str?"},
-        {"bridge_domain": "ref:BridgeDomain?", "l3out": "ref:L3Out?", "path": "ref:AccessPath?", "domain": "ref:Domain?"},
+        {
+            "bridge_domain": "ref:BridgeDomain?",
+            "l3out": "ref:L3Out?",
+            "path": "ref:AccessPath?",
+            "domain": "ref:Domain?",
+        },
         layer_hint=6,
     ),
     "ServiceGraph": _s(
@@ -1146,9 +1162,13 @@ def _normalize_field_value(spec: str, value: Any, field_name: str) -> Any:
     if base in ("str_set", "ip_set", "prefix_set"):
         if not isinstance(value, list):
             raise CanonicalCodecError(f"Field '{field_name}' must be a list.")
-        norm_fn = {"str_set": lambda x: validate_aci_name(x, field_name), "ip_set": normalize_ip_address, "prefix_set": normalize_strict_prefix}[base]
+        norm_fn = {
+            "str_set": lambda x: validate_aci_name(x, field_name),
+            "ip_set": normalize_ip_address,
+            "prefix_set": normalize_strict_prefix,
+        }[base]
         normalized = [norm_fn(item) for item in value]
-        return sorted(set(normalized), key=lambda x: canonical_json_bytes(x))
+        return sorted(set(normalized), key=canonical_json_bytes)
     if base in ("str_list", "ip_list", "int_list", "json_list"):
         if not isinstance(value, list):
             raise CanonicalCodecError(f"Field '{field_name}' must be a list.")
@@ -1181,7 +1201,7 @@ def _normalize_ref_value(spec: str, value: Any, ref_name: str) -> Any:
     if base == "core":
         if not isinstance(value, dict) or set(value.keys()) != {"core", "alias"}:
             raise CanonicalCodecError(
-                f"Core reference '{ref_name}' must be {{\"core\": \"<app.model>\", \"alias\": \"<alias>\"}}."
+                f'Core reference \'{ref_name}\' must be {{"core": "<app.model>", "alias": "<alias>"}}.'
             )
         return {
             "core": validate_aci_name(value["core"], f"{ref_name}.core"),

@@ -160,8 +160,18 @@ SEEDED_PERMISSION_SPECS = (
 )
 
 METADATA_TYPE_SPECS = (
-    ("Discovered By", "select", "System that discovered this object.", ("ACI Models: APIC", "ACI Models: NDO", "ACI Models: ND")),
-    ("Managed By Discovery", "select", "Discovery source managing selected fields on this object.", ("ACI Models: APIC", "ACI Models: NDO", "ACI Models: ND")),
+    (
+        "Discovered By",
+        "select",
+        "System that discovered this object.",
+        ("ACI Models: APIC", "ACI Models: NDO", "ACI Models: ND"),
+    ),
+    (
+        "Managed By Discovery",
+        "select",
+        "Discovery source managing selected fields on this object.",
+        ("ACI Models: APIC", "ACI Models: NDO", "ACI Models: ND"),
+    ),
     ("Last Discovered", "datetime", "UTC timestamp when this object was last observed by discovery.", ()),
 )
 

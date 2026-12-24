@@ -64,8 +64,7 @@ def get_dashboard_metrics(
 
     # Query 1: Visible fabrics with per-fabric counts in one aggregated query
     visible_fabrics = list(
-        fabrics_qs.select_related("status", "controller")
-        .annotate(
+        fabrics_qs.select_related("status", "controller").annotate(
             pod_count=Count("pods", distinct=True),
             node_count=Count("fabricnodes", distinct=True),
             epg_count=Count("endpointgroups", distinct=True),
@@ -108,7 +107,9 @@ def get_dashboard_metrics(
 
     # Query 4 & 5: EPG and StaticBinding counts
     epg_count = restrict_queryset(EndpointGroup.objects.filter(fabric_id__in=visible_fabric_ids), user, "view").count()
-    binding_count = restrict_queryset(StaticBinding.objects.filter(fabric_id__in=visible_fabric_ids), user, "view").count()
+    binding_count = restrict_queryset(
+        StaticBinding.objects.filter(fabric_id__in=visible_fabric_ids), user, "view"
+    ).count()
 
     # Query 6: Findings aggregate (blocking, capability blocks, shared service gaps, invalid bindings)
     findings_qs = restrict_queryset(

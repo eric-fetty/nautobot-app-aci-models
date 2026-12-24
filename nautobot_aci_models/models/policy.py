@@ -49,6 +49,8 @@ class Filter(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Filter Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "Security Filter"
         verbose_name_plural = "Security Filters"
@@ -91,16 +93,28 @@ class FilterEntry(AciFabricScopedModel):
     ether_type = models.CharField(max_length=32, default="unspecified", verbose_name="EtherType")
     ip_protocol = models.CharField(max_length=32, blank=True, default="", verbose_name="IP Protocol")
     src_port_from = models.PositiveIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(65535)], verbose_name="Source Port From"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(65535)],
+        verbose_name="Source Port From",
     )
     src_port_to = models.PositiveIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(65535)], verbose_name="Source Port To"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(65535)],
+        verbose_name="Source Port To",
     )
     dst_port_from = models.PositiveIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(65535)], verbose_name="Destination Port From"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(65535)],
+        verbose_name="Destination Port From",
     )
     dst_port_to = models.PositiveIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(65535)], verbose_name="Destination Port To"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(65535)],
+        verbose_name="Destination Port To",
     )
     arp_opcode = models.CharField(max_length=32, blank=True, default="", verbose_name="ARP Opcode")
     icmp_type = models.CharField(max_length=32, blank=True, default="", verbose_name="ICMPv4 / ICMPv6 Type")
@@ -109,6 +123,8 @@ class FilterEntry(AciFabricScopedModel):
     apply_to_frag = models.BooleanField(default=False, verbose_name="Apply to Fragments")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "aci_filter__name", "name"]
         verbose_name = "Filter Entry"
         verbose_name_plural = "Filter Entries"
@@ -143,7 +159,9 @@ class FilterEntry(AciFabricScopedModel):
         )
         proto = (self.ip_protocol or "").lower()
         if has_ports and proto not in ("tcp", "udp"):
-            raise ValidationError({"ip_protocol": "Source/destination port intervals require IP protocol 'tcp' or 'udp'."})
+            raise ValidationError(
+                {"ip_protocol": "Source/destination port intervals require IP protocol 'tcp' or 'udp'."}
+            )
         if self.src_port_from is not None and self.src_port_to is not None and self.src_port_from > self.src_port_to:
             raise ValidationError({"src_port_to": "Source Port To must be >= Source Port From."})
         if self.dst_port_from is not None and self.dst_port_to is not None and self.dst_port_from > self.dst_port_to:
@@ -181,6 +199,8 @@ class Contract(AciFabricScopedModel):
     dscp = models.CharField(max_length=32, blank=True, default="", verbose_name="Target DSCP")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "kind", "name"]
         verbose_name = "ACI Contract"
         verbose_name_plural = "ACI Contracts"
@@ -231,6 +251,8 @@ class Subject(AciFabricScopedModel):
     priority = models.CharField(max_length=32, blank=True, default="", verbose_name="QoS Priority")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "contract__name", "name"]
         verbose_name = "Contract Subject"
         verbose_name_plural = "Contract Subjects"
@@ -291,6 +313,8 @@ class SubjectFilter(AciFabricScopedModel):
     log = models.BooleanField(default=False, verbose_name="Log Matches")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "subject__name", "direction"]
         verbose_name = "Subject Filter Attachment"
         verbose_name_plural = "Subject Filter Attachments"
@@ -318,8 +342,13 @@ class SubjectFilter(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.aci_filter, "aci_filter")
         if self.subject_id:
             if self.subject.direction == SubjectDirectionChoices.BOTH and self.direction != FilterDirectionChoices.BOTH:
-                raise ValidationError({"direction": "Subject mode 'both' only allows direction='both' filter attachments."})
-            if self.subject.direction == SubjectDirectionChoices.DIRECTIONAL and self.direction == FilterDirectionChoices.BOTH:
+                raise ValidationError(
+                    {"direction": "Subject mode 'both' only allows direction='both' filter attachments."}
+                )
+            if (
+                self.subject.direction == SubjectDirectionChoices.DIRECTIONAL
+                and self.direction == FilterDirectionChoices.BOTH
+            ):
                 raise ValidationError({"direction": "Directional subjects require direction='in' or 'out'."})
             existing_dirs = set(
                 SubjectFilter.objects.filter(subject_id=self.subject_id)
@@ -359,6 +388,8 @@ class ContractInterface(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "Contract Interface"
         verbose_name_plural = "Contract Interfaces"
@@ -469,6 +500,8 @@ class ContractBinding(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "role"]
         verbose_name = "Contract Binding"
         verbose_name_plural = "Contract Bindings"
@@ -587,6 +620,8 @@ class ContractInheritance(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "epg__name", "source_epg__name"]
         verbose_name = "Contract Inheritance"
         verbose_name_plural = "Contract Inheritances"
@@ -615,7 +650,9 @@ class ContractInheritance(AciFabricScopedModel):
         if self.epg_id == self.source_epg_id:
             raise ValidationError("An EPG cannot inherit contracts from itself.")
         if self.epg.bridge_domain.context_id != self.source_epg.bridge_domain.context_id:
-            raise ValidationError({"source_epg": "Contract inheritance requires both EPGs to share the same VRF Context."})
+            raise ValidationError(
+                {"source_epg": "Contract inheritance requires both EPGs to share the same VRF Context."}
+            )
         edges = list(
             ContractInheritance.objects.filter(fabric_id=self.fabric_id)
             .exclude(pk=self.pk)
@@ -666,6 +703,8 @@ class VmmController(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "domain__name", "name"]
         verbose_name = "VMM Controller"
         verbose_name_plural = "VMM Controllers"
@@ -737,6 +776,8 @@ class WorkloadBinding(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "epg__name", "interface_key"]
         verbose_name = "Workload Binding"
         verbose_name_plural = "Workload Bindings"
@@ -813,6 +854,8 @@ class ContainerMapping(AciFabricScopedModel):
     port_group_ref = models.CharField(max_length=255, blank=True, default="", verbose_name="Port Group / NAD Reference")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "cluster_key", "kind", "namespace", "resource"]
         verbose_name = "Container / VMM-Lite Mapping"
         verbose_name_plural = "Container / VMM-Lite Mappings"
@@ -874,6 +917,8 @@ class MicroCriterion(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "micro_epg__name", "group", "sequence"]
         verbose_name = "Micro-EPG Criterion"
         verbose_name_plural = "Micro-EPG Criteria"
@@ -898,7 +943,9 @@ class MicroCriterion(AciFabricScopedModel):
         """Require a micro-EPG with a valid base EPG."""
         self.sync_derived_scope()
         if self.micro_epg_id and (self.micro_epg.epg_type != EpgTypeChoices.MICRO or not self.micro_epg.base_epg_id):
-            raise ValidationError({"micro_epg": "MicroCriterion requires an EndpointGroup with epg_type='micro' and base_epg set."})
+            raise ValidationError(
+                {"micro_epg": "MicroCriterion requires an EndpointGroup with epg_type='micro' and base_epg set."}
+            )
         super().clean()
 
 
@@ -924,6 +971,8 @@ class SecurityGroup(AciFabricScopedModel):
     intra_esg_isolation = models.BooleanField(default=False, verbose_name="Intra-ESG Isolation")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "application__name", "name"]
         verbose_name = "Endpoint Security Group (ESG)"
         verbose_name_plural = "Endpoint Security Groups (ESGs)"
@@ -956,9 +1005,7 @@ class SecurityGroup(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.context, "context")
         if self.context_id and self.application_id:
             if self.context.tenant_id != self.application.tenant_id and self.context.tenant.name != "common":
-                raise ValidationError(
-                    {"context": "ESG Context must belong to the same ACI Tenant or tenant 'common'."}
-                )
+                raise ValidationError({"context": "ESG Context must belong to the same ACI Tenant or tenant 'common'."})
         super().clean()
 
 
@@ -997,6 +1044,8 @@ class SecuritySelector(AciFabricScopedModel):
     inherit_contracts = models.BooleanField(default=False, verbose_name="Inherit EPG Contracts")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "esg__name", "kind", "selector_key"]
         verbose_name = "ESG Selector"
         verbose_name_plural = "ESG Selectors"
@@ -1027,7 +1076,9 @@ class SecuritySelector(AciFabricScopedModel):
             if not self.epg_id or self.external_epg_id is not None:
                 raise ValidationError({"epg": "EPG selector requires 'epg' and must not set 'external_epg'."})
             if self.epg.bridge_domain.context_id != self.esg.context_id:
-                raise ValidationError({"epg": "Cross-VRF ESG EPG selector is prohibited; EPG must share the ESG's VRF Context."})
+                raise ValidationError(
+                    {"epg": "Cross-VRF ESG EPG selector is prohibited; EPG must share the ESG's VRF Context."}
+                )
         elif self.kind == EsgSelectorKindChoices.EXTERNAL_EPG:
             if not self.external_epg_id or self.epg_id is not None:
                 raise ValidationError({"external_epg": "External EPG selector requires 'external_epg'."})
@@ -1066,6 +1117,8 @@ class EndpointSample(PrimaryModel):
     expires_at = models.DateTimeField(db_index=True, verbose_name="Expires At (UTC)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "mac"]
         verbose_name = "Endpoint Sample (Operational Cache)"
         verbose_name_plural = "Endpoint Samples (Operational Cache)"

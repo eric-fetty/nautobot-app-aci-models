@@ -30,6 +30,7 @@ class TransportError(RuntimeError):
     """Sanitized transport failure with stable machine error code."""
 
     def __init__(self, code: str, message: str) -> None:
+        """Initialize transport error with code and redacted message."""
         self.code = code
         self.message = redact_text(message)
         super().__init__(self.message)
@@ -137,6 +138,7 @@ class FixtureTransport(BaseControllerTransport):
         error_by_dataset: dict[str, Exception] | None = None,
         expected_identity: str = "",
     ) -> None:
+        """Initialize offline synthetic fixture transport."""
         self.identity = identity
         self.version = version
         self.pages_by_dataset = pages_by_dataset or {}
@@ -214,6 +216,7 @@ class BoundedHttpsTransport(BaseControllerTransport):
         expected_identity: str = "",
         verify_ssl: bool | str = True,
     ) -> None:
+        """Initialize bounded HTTPS client with approved integrations."""
         if not integrations:
             raise TransportError("MISSING_INTEGRATION", "No ExternalIntegration configured for this Source.")
         self.integrations = integrations
@@ -299,7 +302,9 @@ class BoundedHttpsTransport(BaseControllerTransport):
                     identity = str(attrs.get("fabricDomain") or attrs.get("name") or "")
                     version = str(attrs.get("version") or "")
                     if self.expected_identity and identity and identity != self.expected_identity:
-                        raise TransportError("IDENTITY_MISMATCH", "Remote cluster identity did not match expected source identity.")
+                        raise TransportError(
+                            "IDENTITY_MISMATCH", "Remote cluster identity did not match expected source identity."
+                        )
                     return {"verified": True, "identity": identity, "version": version, "transport": "https"}
             except TransportError as exc:
                 last_error = exc

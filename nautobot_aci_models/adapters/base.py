@@ -40,7 +40,9 @@ def redact_text(text: str, extra_sentinels: tuple[str, ...] = ()) -> str:
         return ""
     out = text
     for pattern in _SENSITIVE_VALUE_PATTERNS:
-        out = pattern.sub(lambda m: f"{m.group(1)}{REDACTED_PLACEHOLDER}{m.group(2) if m.lastindex and m.lastindex >= 2 else ''}", out)
+        out = pattern.sub(
+            lambda m: f"{m.group(1)}{REDACTED_PLACEHOLDER}{m.group(2) if m.lastindex and m.lastindex >= 2 else ''}", out
+        )
     for sentinel in extra_sentinels:
         if sentinel and len(sentinel) >= 4:
             out = out.replace(sentinel, REDACTED_PLACEHOLDER)
@@ -197,7 +199,9 @@ class BaseVendorAdapter:
             expected = op.get("expected_result", {})
             observed = observed_by_path.get(target)
             if observed is None:
-                results.append({"key": op["key"], "path": target, "status": "missing", "expected": expected, "observed": None})
+                results.append(
+                    {"key": op["key"], "path": target, "status": "missing", "expected": expected, "observed": None}
+                )
             elif canonical_json_bytes(observed) == canonical_json_bytes(expected):
                 results.append({"key": op["key"], "path": target, "status": "verified"})
             else:

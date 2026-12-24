@@ -133,7 +133,7 @@ def resolve_effective_policy_groups_for_path(path: AccessPath) -> tuple[list[Pol
 
 def _coord_in_port_block(module: int, port: int, subport: int | None, blk: PortBlock) -> bool:
     """Return True if ``(module, port, subport)`` falls within ``blk``."""
-    if not ((blk.from_module, blk.from_port) <= (module, port) <= (blk.to_module, blk.to_port)):
+    if not (blk.from_module, blk.from_port) <= (module, port) <= (blk.to_module, blk.to_port):
         return False
     if blk.from_subport is not None and blk.to_subport is not None:
         if subport is None:
@@ -424,11 +424,15 @@ def validate_fabric(fabric: Fabric) -> list[FindingItem]:
             )
 
     # 7. SharedService gap checks (provider & consumer contract bindings + shared subnet flag)
-    for ss in SharedService.objects.filter(fabric_id=fabric.pk).select_related(
-        "provider_context__tenant", "consumer_context__tenant", "contract"
-    ).prefetch_related("provider_subnets"):
+    for ss in (
+        SharedService.objects.filter(fabric_id=fabric.pk)
+        .select_related("provider_context__tenant", "consumer_context__tenant", "contract")
+        .prefetch_related("provider_subnets")
+    ):
         has_prov = ContractBinding.objects.filter(contract_id=ss.contract_id, role="provide").exists()
-        has_cons = ContractBinding.objects.filter(contract_id=ss.contract_id, role__in=["consume", "consume_interface"]).exists()
+        has_cons = ContractBinding.objects.filter(
+            contract_id=ss.contract_id, role__in=["consume", "consume_interface"]
+        ).exists()
         if not (has_prov and has_cons):
             findings.append(
                 FindingItem(

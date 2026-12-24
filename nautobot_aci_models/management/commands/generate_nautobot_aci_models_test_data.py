@@ -103,7 +103,9 @@ class Command(BaseCommand):
         tn, _ = AciTenant.objects.using(db).get_or_create(fabric=fab, name="shop")
         ctx, _ = Context.objects.using(db).get_or_create(tenant=tn, name="blue", defaults={"fabric": fab})
         bd, _ = BridgeDomain.objects.using(db).get_or_create(
-            tenant=tn, name="bd-web", defaults={"fabric": fab, "context": ctx, "unicast_routing": False, "arp_flooding": True}
+            tenant=tn,
+            name="bd-web",
+            defaults={"fabric": fab, "context": ctx, "unicast_routing": False, "arp_flooding": True},
         )
         ap, _ = ApplicationProfile.objects.using(db).get_or_create(tenant=tn, name="store", defaults={"fabric": fab})
         epg, _ = EndpointGroup.objects.using(db).get_or_create(
@@ -113,7 +115,13 @@ class Command(BaseCommand):
         StaticBinding.objects.using(db).get_or_create(
             epg=epg,
             path=path,
-            defaults={"fabric": fab, "domain": dom, "encap_vid": 120, "mode": "regular", "deployment_immediacy": "immediate"},
+            defaults={
+                "fabric": fab,
+                "domain": dom,
+                "encap_vid": 120,
+                "mode": "regular",
+                "deployment_immediacy": "immediate",
+            },
         )
 
     def handle(self, *args: Any, **options: Any) -> None:

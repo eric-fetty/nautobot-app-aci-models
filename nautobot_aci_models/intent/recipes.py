@@ -515,7 +515,11 @@ def compile_place_template(args: dict[str, Any]) -> tuple[dict[str, Any] | None,
         if not sites:
             raise CanonicalCodecError("At least one target site is required.")
         schema_name = validate_aci_name(args["schema"], "schema") if args.get("schema") else None
-        otenant_key_slug = validate_slug_key(args["orchestrated_tenant"], "orchestrated_tenant") if args.get("orchestrated_tenant") else None
+        otenant_key_slug = (
+            validate_slug_key(args["orchestrated_tenant"], "orchestrated_tenant")
+            if args.get("orchestrated_tenant")
+            else None
+        )
         if family == "application" and (not schema_name or not otenant_key_slug):
             raise CanonicalCodecError("Application templates require both 'schema' and 'orchestrated_tenant'.")
     except (KeyError, TypeError, ValueError, CanonicalCodecError) as exc:

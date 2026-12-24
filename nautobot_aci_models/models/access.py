@@ -45,6 +45,8 @@ class VlanPool(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name", "allocation"]
         verbose_name = "VLAN Pool"
         verbose_name_plural = "VLAN Pools"
@@ -100,6 +102,8 @@ class VlanBlock(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "pool__name", "first", "last"]
         verbose_name = "VLAN Block"
         verbose_name_plural = "VLAN Blocks"
@@ -135,10 +139,9 @@ class VlanBlock(AciFabricScopedModel):
         if self.first > self.last:
             raise ValidationError({"last": "Last VLAN ID must be greater than or equal to First VLAN ID."})
         if self.pool_id:
-            overlap = (
-                VlanBlock.objects.filter(pool_id=self.pool_id, first__lte=self.last, last__gte=self.first)
-                .exclude(pk=self.pk)
-            )
+            overlap = VlanBlock.objects.filter(
+                pool_id=self.pool_id, first__lte=self.last, last__gte=self.first
+            ).exclude(pk=self.pk)
             if overlap.exists():
                 raise ValidationError("VLAN Block overlaps an existing block in the same VLAN Pool.")
         super().clean()
@@ -179,6 +182,8 @@ class Domain(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "provider", "name"]
         verbose_name = "ACI Domain"
         verbose_name_plural = "ACI Domains"
@@ -226,6 +231,8 @@ class AttachableEntityProfile(AciFabricScopedModel):
     infra_vlan_enabled = models.BooleanField(default=False, verbose_name="Infrastructure VLAN Enabled")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "Attachable Access Entity Profile (AAEP)"
         verbose_name_plural = "Attachable Access Entity Profiles (AAEPs)"
@@ -302,6 +309,8 @@ class InterfacePolicy(AciFabricScopedModel):
     storm_rate = models.PositiveIntegerField(null=True, blank=True, verbose_name="Storm Control Rate")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "name"]
         verbose_name = "Interface Policy"
         verbose_name_plural = "Interface Policies"
@@ -330,9 +339,7 @@ class InterfacePolicy(AciFabricScopedModel):
         for fname in sorted(all_discriminated - allowed):
             val = getattr(self, fname)
             if val not in (None, ""):
-                raise ValidationError(
-                    {fname: f"Field '{fname}' is not valid for InterfacePolicy kind '{self.kind}'."}
-                )
+                raise ValidationError({fname: f"Field '{fname}' is not valid for InterfacePolicy kind '{self.kind}'."})
         if self.min_links is not None and self.max_links is not None and self.min_links > self.max_links:
             raise ValidationError({"max_links": "Maximum Links must be >= Minimum Links."})
         super().clean()
@@ -367,6 +374,8 @@ class PolicyGroup(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "name"]
         verbose_name = "Interface Policy Group"
         verbose_name_plural = "Interface Policy Groups"
@@ -393,14 +402,11 @@ class PolicyGroup(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.aaep, "aaep")
         if self.kind in (PolicyGroupKindChoices.PC, PolicyGroupKindChoices.VPC):
             # APIC shares the infraAccBndlGrp namespace across PC and vPC bundles.
-            conflict = (
-                PolicyGroup.objects.filter(
-                    fabric_id=self.fabric_id,
-                    kind__in=[PolicyGroupKindChoices.PC, PolicyGroupKindChoices.VPC],
-                    name=self.name,
-                )
-                .exclude(pk=self.pk)
-            )
+            conflict = PolicyGroup.objects.filter(
+                fabric_id=self.fabric_id,
+                kind__in=[PolicyGroupKindChoices.PC, PolicyGroupKindChoices.VPC],
+                name=self.name,
+            ).exclude(pk=self.pk)
             if conflict.exists():
                 raise ValidationError(
                     {"name": f"Bundle PolicyGroup name '{self.name}' already exists across PC/vPC in this Fabric."}
@@ -418,6 +424,8 @@ class InterfaceProfile(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Interface Profile Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "Interface Profile"
         verbose_name_plural = "Interface Profiles"
@@ -454,6 +462,8 @@ class SwitchProfile(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "Switch Profile"
         verbose_name_plural = "Switch Profiles"
@@ -490,6 +500,8 @@ class SwitchSelector(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Selector Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "profile__name", "name"]
         verbose_name = "Switch Selector"
         verbose_name_plural = "Switch Selectors"
@@ -532,6 +544,8 @@ class NodeBlock(AciFabricScopedModel):
     last = models.PositiveIntegerField(validators=[MinValueValidator(1)], verbose_name="To Node ID")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "selector__name", "first", "last"]
         verbose_name = "Node Block"
         verbose_name_plural = "Node Blocks"
@@ -593,6 +607,8 @@ class PortSelector(AciFabricScopedModel):
     is_generated = models.BooleanField(default=False, verbose_name="Generated by Direct Port")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "interface_profile__name", "name"]
         verbose_name = "Port Selector"
         verbose_name_plural = "Port Selectors"
@@ -647,6 +663,8 @@ class PortBlock(AciFabricScopedModel):
     to_subport = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="To Subport")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "selector__name", "name"]
         verbose_name = "Port Block"
         verbose_name_plural = "Port Blocks"
@@ -716,6 +734,8 @@ class DirectPort(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "node__node_id", "coordinates"]
         verbose_name = "Direct Port Configuration"
         verbose_name_plural = "Direct Port Configurations"

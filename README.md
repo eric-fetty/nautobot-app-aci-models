@@ -1,66 +1,29 @@
 # Nautobot ACI Models
 
-<!--
-Developer Note - Remove Me!
+An unofficial, Apache-2.0 open-source [Nautobot](https://nautobot.com/) App for vendor-neutral **Cisco ACI** intent modeling, read-only reconciliation, drift reporting, and deterministic automation artifact rendering.
 
-The README will have certain links/images broken until the PR is merged into `develop`. Update the GitHub links with whichever branch you're using (main etc.) if different.
-
-The logo of the project is a placeholder (docs/images/icon-nautobot-aci-models.png) - please replace it with your app icon, making sure it's at least 200x200px and has a transparent background!
-
-To avoid extra work and temporary links, make sure that publishing docs (or merging a PR) is done at the same time as setting up the docs site on RTD, then test everything.
--->
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/eric-fetty/nautobot-app-aci-models/develop/docs/images/icon-nautobot-aci-models.png" class="logo" height="200px">
-  <br>
-  <a href="https://github.com/eric-fetty/nautobot-app-aci-models/actions"><img src="https://github.com/eric-fetty/nautobot-app-aci-models/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/"><img src="https://readthedocs.org/projects/nautobot-app-nautobot-aci-models/badge/"></a>
-  <a href="https://pypi.org/project/nautobot-aci-models/"><img src="https://img.shields.io/pypi/v/nautobot-aci-models"></a>
-  <a href="https://pypi.org/project/nautobot-aci-models/"><img src="https://img.shields.io/pypi/dm/nautobot-aci-models"></a>
-  <br>
-  An <a href="https://networktocode.com/nautobot-apps/">App</a> for <a href="https://nautobot.com/">Nautobot</a>.
-</p>
+> **Trademarks:** Cisco, APIC, Nexus Dashboard, and Nexus Dashboard Orchestrator are trademarks of Cisco Systems, Inc. This project is an independent community app and is not affiliated with or endorsed by Cisco.
 
 ## Overview
 
-> Developer Note: Add a long (2-3 paragraphs) description of what the App does, what problems it solves, what functionality it adds to Nautobot, what external systems it works with etc.
+Nautobot ACI Models lets network engineers model planned and existing Cisco ACI fabrics directly inside Nautobot 3.1+ with zero external controller, credential, or plugin prerequisites:
 
-### Screenshots
+- **Multi-Fabric & Multi-Pod Modeling:** Model independent APIC policy domains with overlapping names, VLANs, and address spaces, plus Multi-Pod IPN, Back-to-Back Multi-Pod (APIC 5.2(3)+), and Remote Leaf topologies.
+- **Composable Network-Centric & Application-Centric Recipes:** Start with one port, one VLAN, one EPG, one Bridge Domain, and one VRF (`network_segment`), then layer multi-tier contracts (`application_tiers`), micro-EPGs, ESGs (`segment_to_esg`), L2Out/L3Out routing, L4–L7 service graphs with PBR, FCoE, and Multi-Site templates (`place_template`).
+- **Deterministic Intent & Safe Workflows:** Portable JSON intent (`nautobot-aci/intent/v1` with Draft 2020-12 schema), dry-run `ReviewPlan` previews with SHA-256 digest gates, transactional Nautobot commits, and allowlisted vendor plan renderers (`apic-plan-v1`, `ndo-plan-v1`, `nd-plan-v1`).
+- **Read-Only Controller Discovery & Drift:** Administrator-bound `ExternalIntegration` + `SecretsGroup` collection with staged observations, normalized drift classification, 2-miss stale marking (never auto-pruning), and explicit field-scoped `track` / `adopt` transitions.
+- **Nautobot Core Bridging:** Optional links and `TemplateExtension` panels on `dcim.Controller`, `dcim.Device`, `dcim.Interface`, `tenancy.Tenant`, `ipam.VRF`, `ipam.VLAN`, `ipam.Prefix`, and `virtualization.VirtualMachine`.
 
-> Developer Note: Add any representative screenshots of the App in action. These images should also be added to the `docs/user/app_use_cases.md` section.
+## Quick Start
 
-> Developer Note: Place the files in the `docs/images/` folder and link them using only full URLs from GitHub, for example: `![Overview](https://raw.githubusercontent.com/eric-fetty/nautobot-app-aci-models/develop/docs/images/app-overview.png)`. This absolute static linking is required to ensure the README renders properly in GitHub, the docs site, and any other external sites like PyPI.
-
-More screenshots can be found in the [Using the App](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/user/app_use_cases/) page in the documentation. Here's a quick overview of some of the app's added functionality:
-
-![](https://raw.githubusercontent.com/eric-fetty/nautobot-app-aci-models/develop/docs/images/placeholder.png)
-
-## Try it out!
-
-> Developer Note: Only keep this section if appropriate. Update link to correct sandbox.
-
-This App is installed in the Nautobot Community Sandbox found over at [demo.nautobot.com](https://demo.nautobot.com/)!
-
-> For a full list of all the available always-on sandbox environments, head over to the main page on [networktocode.com](https://www.networktocode.com/nautobot/sandbox-environments/).
+1. Install and enable `"nautobot_aci_models"` in `PLUGINS` (no `PLUGINS_CONFIG` required).
+2. Run `nautobot-server post_upgrade` and restart Nautobot web, worker, and scheduler services.
+3. Assign one of the pre-seeded unassigned `ObjectPermission` profiles (`ACI Models - Read Only (Viewer)`, `Operator`, or `Administrator`).
+4. Open **Cisco ACI -> ACI Overview** to create a fabric offline, run the **Design Wizard**, or connect a read-only discovery source.
 
 ## Documentation
 
-Full documentation for this App can be found over on the [Nautobot Docs](https://docs.nautobot.com) website:
-
-- [User Guide](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/user/app_overview/) - Overview, Using the App, Getting Started.
-- [Administrator Guide](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/admin/install/) - How to Install, Configure, Upgrade, or Uninstall the App.
-- [Developer Guide](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/dev/contributing/) - Extending the App, Code Reference, Contribution Guide.
-- [Release Notes / Changelog](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/admin/release_notes/).
-- [Frequently Asked Questions](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/user/faq/).
-
-### Contributing to the Documentation
-
-You can find all the Markdown source for the App documentation under the [`docs`](https://github.com/eric-fetty/nautobot-app-aci-models/tree/develop/docs) folder in this repository. For simple edits, a Markdown capable editor is sufficient: clone the repository and edit away.
-
-If you need to view the fully-generated documentation site, you can build it with [MkDocs](https://www.mkdocs.org/). A container hosting the documentation can be started using the `invoke` commands (details in the [Development Environment Guide](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/dev/dev_environment/#docker-development-environment)) on [http://localhost:8001](http://localhost:8001). Using this container, as your changes to the documentation are saved, they will be automatically rebuilt and any pages currently being viewed will be reloaded in your browser.
-
-Any PRs with fixes or improvements are very welcome!
-
-## Questions
-
-For any questions or comments, please check the [FAQ](https://docs.nautobot.com/projects/nautobot-aci-models/en/latest/user/faq/) first. Feel free to also swing by the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`), sign up [here](http://slack.networktocode.com/) if you don't have an account.
+- [User Guide](user/app_overview.md) — Architecture overview, zero-to-first-fabric tutorial, and common workflows.
+- [Administrator Guide](admin/install.md) — Installation, Constance settings, compatibility matrix, upgrade, and uninstall.
+- [Developer Guide](dev/aci-plan.md) — Data model invariants, automation contract, acceptance fixtures, and contribution workflow.
+- [Release Notes](admin/release_notes/index.md) — Version history and changelog.

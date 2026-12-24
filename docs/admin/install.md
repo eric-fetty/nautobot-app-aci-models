@@ -1,81 +1,54 @@
-# Installing the App in Nautobot
-
-Here you will find detailed instructions on how to **install** and **configure** the App within your Nautobot environment.
-
-!!! warning "Developer Note - Remove Me!"
-    Detailed instructions on installing the App. You will need to update this section based on any additional dependencies or prerequisites.
+# Installing and Configuring Nautobot ACI Models
 
 ## Prerequisites
 
-- The app is compatible with Nautobot 3.1.0 and higher.
-- Databases supported: PostgreSQL, MySQL
+- Nautobot `>=3.1.0,<4.0.0` on Python `3.10` – `3.14`.
+- Supported database backends: PostgreSQL and MySQL.
+- No external controller, API credential, third-party plugin, or sample inventory is required to install or model fabrics offline.
 
-!!! note
-    Please check the [dedicated page](compatibility_matrix.md) for a full compatibility matrix and the deprecation policy.
-
-### Access Requirements
-
-!!! warning "Developer Note - Remove Me!"
-    What external systems (if any) it needs access to in order to work.
+Please review the [Compatibility Matrix](compatibility_matrix.md) for feature and controller profile evidence.
 
 ## Install Guide
 
-!!! note
-    Apps can be installed from the [Python Package Index](https://pypi.org/) or locally. See the [Nautobot documentation](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/installation/app-install/) for more details. The pip package name for this app is [`nautobot-aci-models`](https://pypi.org/project/nautobot-aci-models/).
-
-The app is available as a Python package via PyPI and can be installed with `pip`:
+Install from PyPI (or an internal artifact registry):
 
 ```shell
 pip install nautobot-aci-models
 ```
 
-To ensure Nautobot ACI Models is automatically re-installed during future upgrades, create a file named `local_requirements.txt` (if not already existing) in the Nautobot root directory (alongside `requirements.txt`) and list the `nautobot-aci-models` package:
-
-```shell
-echo nautobot-aci-models >> local_requirements.txt
-```
-
-Once installed, the app needs to be enabled in your Nautobot configuration. The following block of code below shows the additional configuration required to be added to your `nautobot_config.py` file:
-
-- Append `"nautobot_aci_models"` to the `PLUGINS` list.
-- Append the `"nautobot_aci_models"` dictionary to the `PLUGINS_CONFIG` dictionary and override any defaults.
+Enable the app in `nautobot_config.py` (no `PLUGINS_CONFIG` entries are required; runtime settings are managed in Nautobot Constance):
 
 ```python
-# In your nautobot_config.py
 PLUGINS = ["nautobot_aci_models"]
-
-# PLUGINS_CONFIG = {
-#   "nautobot_aci_models": {
-#     ADD YOUR SETTINGS HERE
-#   }
-# }
 ```
 
-Once the Nautobot configuration is updated, run the Post Upgrade command (`nautobot-server post_upgrade`) to run migrations and clear any cache:
+Run Nautobot post-upgrade and restart services:
 
 ```shell
 nautobot-server post_upgrade
-```
-
-Then restart (if necessary) the Nautobot services which may include:
-
-- Nautobot
-- Nautobot Workers
-- Nautobot Scheduler
-
-```shell
 sudo systemctl restart nautobot nautobot-worker nautobot-scheduler
 ```
 
-## App Configuration
+## Permissions
 
-!!! warning "Developer Note - Remove Me!"
-    Any configuration required to get the App set up. Edit the table below as per the examples provided.
+The initial data migration creates three **unassigned** `ObjectPermission` records:
 
-The app behavior can be controlled with the following list of settings:
+| Permission Profile | Capabilities |
+| --- | --- |
+| `ACI Models - Read Only (Viewer)` | View visible ACI topology, policy, redacted findings, and permitted exports. |
+| `ACI Models - Operator (Read/Write)` | Create and update local design records and `CoreAlias` mappings without modifying global settings or sources. |
+| `ACI Models - Administrator (Full Access)` | Full CRUD access and administrative source/settings/plan operations. |
 
-| Key     | Example | Default | Description                          |
-| ------- | ------ | -------- | ------------------------------------- |
-| `enable_backup` | `True` | `True` | A boolean to represent whether or not to run backup configurations within the app. |
-| `platform_slug_map` | `{"cisco_wlc": "cisco_aireos"}` | `None` | A dictionary in which the key is the platform slug and the value is what netutils uses in any "network_os" parameter. |
-| `per_feature_bar_width` | `0.15` | `0.15` | The width of the table bar within the overview report |
+Assign permissions to users or groups explicitly in Nautobot Admin. Staff status alone never grants write access to settings or sources.
+
+## Runtime Configuration (Constance)
+
+Open **Apps -> Installed Apps -> Nautobot ACI Models** (gear icon) or navigate to `/plugins/nautobot-aci-models/settings/`.
+
+| Setting | Default | Bounds | Description |
+| --- | --- | --- | --- |
+| `collection_enabled` | `False` | Boolean | Enable read-only controller collection jobs. |
+| `endpoint_sampling` | `False` | Boolean | Opt-in bounded operational endpoint sample cache (excluded from intent exports). |
+| `snapshot_retention_days` | `30` | `1–365` | Days to retain superseded observation snapshots and resolved findings. |
+| `sample_retention_hours` | `24` | `1–24` | Hours to retain optional endpoint samples before expiration. |
+| `dashboard_page_size` | `50` | `10–100` | Default page size for dashboard previews and paginated lists. |

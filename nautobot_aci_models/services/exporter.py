@@ -72,7 +72,7 @@ def serialize_model_instance(
             continue
         if isinstance(val, list):
             if spec.endswith("_set"):
-                fields_out[fname] = sorted(set(val), key=lambda x: canonical_json_bytes(x))
+                fields_out[fname] = sorted(set(val), key=canonical_json_bytes)
             else:
                 fields_out[fname] = list(val)
         elif isinstance(val, dict):
@@ -102,7 +102,7 @@ def serialize_model_instance(
                 alias = alias_lookup.get((core_label, str(rel.pk))) or f"{rel._meta.model_name}-{str(rel.pk)[:8]}"
                 items.append({"core": core_label, "alias": alias})
             if items or not optional:
-                refs_out[rname] = sorted(items, key=lambda x: canonical_json_bytes(x))
+                refs_out[rname] = sorted(items, key=canonical_json_bytes)
         elif base.startswith("ref:"):
             rel = getattr(obj, attr_name)
             if rel is not None:
@@ -110,7 +110,7 @@ def serialize_model_instance(
         elif base.startswith("ref_set:"):
             rels = list(getattr(obj, attr_name).all())
             keys = [rel.get_intent_key() for rel in rels]
-            refs_out[rname] = sorted(keys, key=lambda x: canonical_json_bytes(x))
+            refs_out[rname] = sorted(keys, key=canonical_json_bytes)
 
     return {
         "key": obj.get_intent_key(),
@@ -163,8 +163,15 @@ def iter_intent_records_chunked(
 
     yield [serialize_model_instance(root, core_aliases=core_aliases)]
 
+    expected_root_type = "Fabric" if is_fabric else "Orchestrator"
     for rtype, model_cls in INTENT_MODEL_REGISTRY.items():
         if rtype in ("Fabric", "Orchestrator"):
+            continue
+        if RECORD_SCHEMAS[rtype].root_type != expected_root_type and rtype not in (
+            "Transport",
+            "TepPool",
+            "TepAddress",
+        ):
             continue
         if is_fabric and not hasattr(model_cls, "fabric_id"):
             continue
@@ -298,9 +305,9 @@ def create_export_artifact(
 
         orchestrated_keys: set[bytes] = set()
         if isinstance(root, Fabric):
-            owned_keys = Realization.objects.filter(
-                site__fabric_id=root.pk, role="owned"
-            ).values_list("local_key", flat=True)
+            owned_keys = Realization.objects.filter(site__fabric_id=root.pk, role="owned").values_list(
+                "local_key", flat=True
+            )
             orchestrated_keys = {k.encode("utf-8") for k in owned_keys}
 
         adapter = get_adapter(profile)

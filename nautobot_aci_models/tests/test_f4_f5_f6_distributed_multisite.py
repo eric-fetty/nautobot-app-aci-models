@@ -52,7 +52,11 @@ class F4F5F6AcceptanceTests(TestCase):
 
     def test_f4_multipod_ipn_remote_leaf_and_back_to_back_gates(self) -> None:
         fab = Fabric(
-            key="east-mp", display_name="East Multi-Pod", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned
+            key="east-mp",
+            display_name="East Multi-Pod",
+            raw_release="6.1(1f)",
+            cluster_kind="physical",
+            status=self.planned,
         )
         fab.validated_save()
         pod1 = Pod(fabric=fab, number=1, name="Pod 1")
@@ -102,11 +106,15 @@ class F4F5F6AcceptanceTests(TestCase):
         self.assertFalse(any(f.code == FindingCode.UNSUPPORTED_PROFILE for f in validate_fabric(b2b)))
 
     def test_f5_multisite_ndo_and_unified_nd_ownership_and_stretch(self) -> None:
-        east = Fabric(key="east-ms", display_name="East", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned)
+        east = Fabric(
+            key="east-ms", display_name="East", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned
+        )
         east.validated_save()
         Pod(fabric=east, number=1, name="Pod 1").validated_save()
         Pod(fabric=east, number=2, name="Pod 2").validated_save()
-        west = Fabric(key="west-ms", display_name="West", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned)
+        west = Fabric(
+            key="west-ms", display_name="West", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned
+        )
         west.validated_save()
         Pod(fabric=west, number=1, name="Pod 1").validated_save()
 
@@ -115,15 +123,23 @@ class F4F5F6AcceptanceTests(TestCase):
         tn_west = AciTenant(fabric=west, name="shop")
         tn_west.validated_save()
 
-        orch = Orchestrator(key="ndo-prod", display_name="NDO Prod", manager="ndo", version="4.4(1)", status=self.planned)
+        orch = Orchestrator(
+            key="ndo-prod", display_name="NDO Prod", manager="ndo", version="4.4(1)", status=self.planned
+        )
         orch.validated_save()
-        site_e = Site(orchestrator=orch, key="east", display_name="East", kind="aci", fabric=east, connectivity_enabled=True)
+        site_e = Site(
+            orchestrator=orch, key="east", display_name="East", kind="aci", fabric=east, connectivity_enabled=True
+        )
         site_e.validated_save()
-        site_w = Site(orchestrator=orch, key="west", display_name="West", kind="aci", fabric=west, connectivity_enabled=True)
+        site_w = Site(
+            orchestrator=orch, key="west", display_name="West", kind="aci", fabric=west, connectivity_enabled=True
+        )
         site_w.validated_save()
 
         # Cannot register a second active orchestrator site writer for the same Fabric
-        orch2 = Orchestrator(key="nd-other", display_name="ND Other", manager="nd", version="4.2.1", status=self.planned)
+        orch2 = Orchestrator(
+            key="nd-other", display_name="ND Other", manager="nd", version="4.2.1", status=self.planned
+        )
         orch2.validated_save()
         with self.assertRaises(ValidationError):
             Site(orchestrator=orch2, key="east-dup", display_name="Dup", kind="aci", fabric=east).validated_save()
@@ -136,11 +152,21 @@ class F4F5F6AcceptanceTests(TestCase):
         schema = Schema(orchestrator=orch, name="commerce")
         schema.validated_save()
         t_routing = Template(
-            orchestrator=orch, family="application", schema=schema, orchestrated_tenant=oten, name="routing", mode="autonomous"
+            orchestrator=orch,
+            family="application",
+            schema=schema,
+            orchestrated_tenant=oten,
+            name="routing",
+            mode="autonomous",
         )
         t_routing.validated_save()
         t_store = Template(
-            orchestrator=orch, family="application", schema=schema, orchestrated_tenant=oten, name="store", mode="multi_fabric"
+            orchestrator=orch,
+            family="application",
+            schema=schema,
+            orchestrated_tenant=oten,
+            name="store",
+            mode="multi_fabric",
         )
         t_store.validated_save()
         TemplateDependency(orchestrator=orch, template=t_store, requires=t_routing).validated_save()
@@ -167,12 +193,24 @@ class F4F5F6AcceptanceTests(TestCase):
         self.assertEqual(validate_orchestrator(orch), [])
 
         # TemplateObject + allowed site override (encap_vid) vs prohibited global identity override
-        tobj = TemplateObject(orchestrator=orch, template=t_store, kind="EndpointGroup", relative_key="epg-web", definition={"name": "epg-web"})
+        tobj = TemplateObject(
+            orchestrator=orch,
+            template=t_store,
+            kind="EndpointGroup",
+            relative_key="epg-web",
+            definition={"name": "epg-web"},
+        )
         tobj.validated_save()
-        SiteOverride(orchestrator=orch, template_object=tobj, site=site_e, field="encap_vid", override_value=120).validated_save()
-        SiteOverride(orchestrator=orch, template_object=tobj, site=site_w, field="encap_vid", override_value=220).validated_save()
+        SiteOverride(
+            orchestrator=orch, template_object=tobj, site=site_e, field="encap_vid", override_value=120
+        ).validated_save()
+        SiteOverride(
+            orchestrator=orch, template_object=tobj, site=site_w, field="encap_vid", override_value=220
+        ).validated_save()
         with self.assertRaises(ValidationError):
-            SiteOverride(orchestrator=orch, template_object=tobj, site=site_w, field="name", override_value="renamed").validated_save()
+            SiteOverride(
+                orchestrator=orch, template_object=tobj, site=site_w, field="name", override_value="renamed"
+            ).validated_save()
 
         # Render both NDO 4.4 and Unified ND 4.2.1 artifacts separately!
         ndo_art, ndo_f = create_export_artifact(self.admin, orch, export_format=ExportFormatChoices.NDO_PLAN_V1)
@@ -197,7 +235,9 @@ class F4F5F6AcceptanceTests(TestCase):
 
     def test_f6_mini_virtual_legacy_vpod_and_cloud_only(self) -> None:
         # Mini ACI: 1 physical + 2 virtual members
-        mini = Fabric(key="mini-fab", display_name="Mini", raw_release="6.1(1f)", cluster_kind="mini", status=self.planned)
+        mini = Fabric(
+            key="mini-fab", display_name="Mini", raw_release="6.1(1f)", cluster_kind="mini", status=self.planned
+        )
         mini.validated_save()
         ControllerMember(fabric=mini, member_id=1, form_factor="physical", role="active").validated_save()
         ControllerMember(fabric=mini, member_id=2, form_factor="virtual", role="active").validated_save()
@@ -205,17 +245,29 @@ class F4F5F6AcceptanceTests(TestCase):
         self.assertEqual(validate_fabric(mini), [])
 
         # Legacy Virtual Pod blocked on 6.x
-        vpod_fab = Fabric(key="vpod-fab", display_name="Legacy VPod", raw_release="6.1(1f)", cluster_kind="physical", status=self.planned)
+        vpod_fab = Fabric(
+            key="vpod-fab",
+            display_name="Legacy VPod",
+            raw_release="6.1(1f)",
+            cluster_kind="physical",
+            status=self.planned,
+        )
         vpod_fab.validated_save()
         Pod(fabric=vpod_fab, number=1, name="Pod 1", kind="physical").validated_save()
         Pod(fabric=vpod_fab, number=2, name="VPod 2", kind="legacy_virtual").validated_save()
         self.assertTrue(any(f.code == FindingCode.MIGRATION_ADVISORY for f in validate_fabric(vpod_fab)))
 
         # Cloud-only orchestrator without any fabricated physical pods or switches
-        orch_cloud = Orchestrator(key="cloud-nd", display_name="Cloud ND", manager="nd", version="4.2.1", status=self.planned)
+        orch_cloud = Orchestrator(
+            key="cloud-nd", display_name="Cloud ND", manager="nd", version="4.2.1", status=self.planned
+        )
         orch_cloud.validated_save()
         cs = CloudSite(orchestrator=orch_cloud, key="aws-east", provider="aws", account_ref="123456789012")
         cs.validated_save()
-        CloudMapping(orchestrator=orch_cloud, cloud_site=cs, region="us-east-1", network_key="vpc-prod").validated_save()
-        Site(orchestrator=orch_cloud, key="aws-site", display_name="AWS East", kind="cloud", cloud_site=cs).validated_save()
+        CloudMapping(
+            orchestrator=orch_cloud, cloud_site=cs, region="us-east-1", network_key="vpc-prod"
+        ).validated_save()
+        Site(
+            orchestrator=orch_cloud, key="aws-site", display_name="AWS East", kind="cloud", cloud_site=cs
+        ).validated_save()
         self.assertEqual(validate_orchestrator(orch_cloud), [])

@@ -32,7 +32,7 @@ _NORMALIZED_FIELD_FNS = {
 }
 
 
-class AciBaseModelSerializer(NautobotModelSerializer):
+class AciBaseModelSerializer(NautobotModelSerializer):  # pylint: disable=nb-no-model-found
     """Base serializer normalizing constrained network fields before DRF max_length validation."""
 
     def to_internal_value(self, data: Any) -> Any:
@@ -60,8 +60,25 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
     """
     model_cls = spec.model
     read_only_names = ["id", "created", "last_updated"]
-    for hidden in ("canonical_key", "key_digest", "path_key", "endpoint_a", "endpoint_b", "target_key", "scope_key", "kind"):
-        if hasattr(model_cls, hidden) and hidden in ("canonical_key", "key_digest", "path_key", "endpoint_a", "endpoint_b", "target_key", "scope_key"):
+    for hidden in (
+        "canonical_key",
+        "key_digest",
+        "path_key",
+        "endpoint_a",
+        "endpoint_b",
+        "target_key",
+        "scope_key",
+        "kind",
+    ):
+        if hasattr(model_cls, hidden) and hidden in (
+            "canonical_key",
+            "key_digest",
+            "path_key",
+            "endpoint_a",
+            "endpoint_b",
+            "target_key",
+            "scope_key",
+        ):
             read_only_names.append(hidden)
 
     meta_cls = type(
@@ -91,7 +108,20 @@ for _spec in MODEL_ROUTE_SPECS:
     globals()[_ser_cls.__name__] = _ser_cls
 
 
-class PlanPreviewRequestSerializer(serializers.Serializer):
+class _ReadOnlyRequestSerializer(serializers.Serializer):
+    """Base input-only DRF serializer for workflow POST bodies."""
+
+    def create(self, validated_data: Any) -> Any:
+        """Return validated data for input-only workflow serializers."""
+        return validated_data
+
+    def update(self, instance: Any, validated_data: Any) -> Any:
+        """Return validated data for input-only workflow serializers."""
+        del instance
+        return validated_data
+
+
+class PlanPreviewRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST plans/preview/``."""
 
     document = serializers.JSONField(required=False, allow_null=True)
@@ -101,14 +131,14 @@ class PlanPreviewRequestSerializer(serializers.Serializer):
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class PlanCommitRequestSerializer(serializers.Serializer):
+class PlanCommitRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST plans/{id}/commit/``."""
 
     digest = serializers.CharField(max_length=64)
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class ExportRequestSerializer(serializers.Serializer):
+class ExportRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST exports/``."""
 
     root = serializers.ListField(child=serializers.CharField(), min_length=2, max_length=2)
@@ -121,13 +151,13 @@ class ExportRequestSerializer(serializers.Serializer):
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class SourceTestRequestSerializer(serializers.Serializer):
+class SourceTestRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST sources/{id}/test/``."""
 
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class SourceCollectRequestSerializer(serializers.Serializer):
+class SourceCollectRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST sources/{id}/collect/``."""
 
     datasets = serializers.ListField(child=serializers.CharField(), required=False, default=list)
@@ -135,7 +165,7 @@ class SourceCollectRequestSerializer(serializers.Serializer):
     request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class AdoptionPreviewRequestSerializer(serializers.Serializer):
+class AdoptionPreviewRequestSerializer(_ReadOnlyRequestSerializer):
     """Input serializer for ``POST runs/{id}/adoption-preview/``."""
 
     record_keys = serializers.ListField(required=False, default=list)

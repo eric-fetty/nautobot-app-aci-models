@@ -50,7 +50,9 @@ class IntentCodecTests(TestCase):
             parse_strict_json(deep)
 
     def test_case_sensitivity_and_ip_normalization(self) -> None:
-        self.assertNotEqual(compute_key_digest(["AciTenant", "east", "Shop"]), compute_key_digest(["AciTenant", "east", "shop"]))
+        self.assertNotEqual(
+            compute_key_digest(["AciTenant", "east", "Shop"]), compute_key_digest(["AciTenant", "east", "shop"])
+        )
         self.assertEqual(normalize_ip_interface("192.0.2.1/24"), "192.0.2.1/24")
         self.assertEqual(normalize_ip_interface("2001:db8:0001::0001/64"), "2001:db8:1::1/64")
         self.assertEqual(normalize_strict_prefix("2001:db8:0001::/64"), "2001:db8:1::/64")
@@ -114,7 +116,9 @@ class IntentCodecTests(TestCase):
         self.assertTrue(len(cycles) >= 1)
 
         # Dependency closure detects missing target
-        _, miss_findings = resolve_dependency_closure(forward, target_keys=[["AciTenant", ["Fabric", "east"], "missing"]])
+        _, miss_findings = resolve_dependency_closure(
+            forward, target_keys=[["AciTenant", ["Fabric", "east"], "missing"]]
+        )
         self.assertEqual(miss_findings[0].code, FindingCode.MISSING_REFERENCE)
 
     def test_recipes_and_intent_schema(self) -> None:

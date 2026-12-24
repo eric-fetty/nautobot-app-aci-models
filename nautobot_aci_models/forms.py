@@ -63,7 +63,13 @@ def _build_filter_form(spec: ModelRouteSpec) -> type[NautobotFilterForm]:
         attrs["authority"] = forms.ChoiceField(
             required=False,
             label="Authority",
-            choices=[("", "---------"), ("local", "Local"), ("discovered", "Discovered"), ("orchestrated", "Orchestrated"), ("system", "System")],
+            choices=[
+                ("", "---------"),
+                ("local", "Local"),
+                ("discovered", "Discovered"),
+                ("orchestrated", "Orchestrated"),
+                ("system", "System"),
+            ],
         )
     return type(f"{model_cls.__name__}FilterForm", (NautobotFilterForm,), attrs)
 

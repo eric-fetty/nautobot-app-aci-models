@@ -128,9 +128,7 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
     ),
 }
 
-ALL_KNOWN_APIC_CLASSES: frozenset[str] = frozenset(
-    cls for classes in APIC_DATASET_CLASSES.values() for cls in classes
-)
+ALL_KNOWN_APIC_CLASSES: frozenset[str] = frozenset(cls for classes in APIC_DATASET_CLASSES.values() for cls in classes)
 
 # Operational / generated APIC attributes stripped during normalized intent comparison.
 _STRIPPED_OPERATIONAL_ATTRS = frozenset(
@@ -246,6 +244,7 @@ class ApicAdapter(BaseVendorAdapter):
     schema_name = "nautobot-aci/apic-plan/v1"
 
     def __init__(self, profile_id: str = "apic-6.1") -> None:
+        """Initialize adapter for the requested APIC release profile."""
         self.profile_id = profile_id
 
     def decode(
@@ -446,7 +445,25 @@ class ApicAdapter(BaseVendorAdapter):
             refs = rec.get("refs", {})
             kb = canonical_json_bytes(key)
 
-            if rtype in ("Fabric", "Pod", "FabricNode", "AccessPath", "Domain", "VlanPool", "VlanBlock", "AttachableEntityProfile", "PolicyGroup", "SwitchProfile", "SwitchSelector", "NodeBlock", "InterfaceProfile", "PortSelector", "PortBlock", "DirectPort", "PathMember"):
+            if rtype in (
+                "Fabric",
+                "Pod",
+                "FabricNode",
+                "AccessPath",
+                "Domain",
+                "VlanPool",
+                "VlanBlock",
+                "AttachableEntityProfile",
+                "PolicyGroup",
+                "SwitchProfile",
+                "SwitchSelector",
+                "NodeBlock",
+                "InterfaceProfile",
+                "PortSelector",
+                "PortBlock",
+                "DirectPort",
+                "PathMember",
+            ):
                 # Existing topology & access underlay are prerequisites, never rendered by v1 APIC allowlist.
                 continue
 
@@ -477,7 +494,9 @@ class ApicAdapter(BaseVendorAdapter):
                 if tn in _SYSTEM_TENANTS:
                     warnings.append(f"Skipped built-in system tenant '{tn}'.")
                     continue
-                _add_op(f"tn:{tn}", [], f"uni/tn-{tn}", "fvTenant", {"name": tn, "descr": fields.get("description", "")})
+                _add_op(
+                    f"tn:{tn}", [], f"uni/tn-{tn}", "fvTenant", {"name": tn, "descr": fields.get("description", "")}
+                )
 
             elif rtype == "Context":
                 tn, ctx = key[1][2], key[2]
@@ -570,7 +589,13 @@ class ApicAdapter(BaseVendorAdapter):
                 tn, ap = key[1][2], key[2]
                 if tn in _SYSTEM_TENANTS:
                     continue
-                _add_op(f"ap:{tn}/{ap}", [f"tn:{tn}"], f"uni/tn-{tn}/ap-{ap}", "fvAp", {"name": ap, "descr": fields.get("description", "")})
+                _add_op(
+                    f"ap:{tn}/{ap}",
+                    [f"tn:{tn}"],
+                    f"uni/tn-{tn}/ap-{ap}",
+                    "fvAp",
+                    {"name": ap, "descr": fields.get("description", "")},
+                )
 
             elif rtype == "EndpointGroup":
                 tn, ap, epg = key[1][1][2], key[1][2], key[2]
@@ -688,7 +713,9 @@ class ApicAdapter(BaseVendorAdapter):
                 if fields.get("src_port_from") is not None:
                     attrs["sFromPort"] = str(fields["src_port_from"])
                     attrs["sToPort"] = str(fields.get("src_port_to", fields["src_port_from"]))
-                _add_op(f"fent:{tn}/{flt}/{ent}", [f"flt:{tn}/{flt}"], f"uni/tn-{tn}/flt-{flt}/e-{ent}", "vzEntry", attrs)
+                _add_op(
+                    f"fent:{tn}/{flt}/{ent}", [f"flt:{tn}/{flt}"], f"uni/tn-{tn}/flt-{flt}/e-{ent}", "vzEntry", attrs
+                )
 
             elif rtype == "Contract":
                 tn, kind, ctr = key[1][2], key[2], key[3]
@@ -797,7 +824,9 @@ class ApicAdapter(BaseVendorAdapter):
             "root": root_key,
             "baseline_digest": sha256_canonical(baseline),
             "operations": op_dicts,
-            "verification": [{"key": o["key"], "path": o["path"], "expected_result": o["expected_result"]} for o in op_dicts],
+            "verification": [
+                {"key": o["key"], "path": o["path"], "expected_result": o["expected_result"]} for o in op_dicts
+            ],
             "warnings": warnings,
         }
         return RenderResult(artifact=artifact, findings=findings, warnings=warnings)

@@ -81,10 +81,10 @@ from nautobot_aci_models.models import (
     RemoteLocation,
     ResiliencyGroup,
     ReviewPlan,
+    RouteAssignment,
     RoutedAddress,
     RoutedAttachment,
     RoutedNode,
-    RouteAssignment,
     RouteProfile,
     RouteTerm,
     Schema,
@@ -138,10 +138,16 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     # Fabrics & Paths
     ModelRouteSpec(Fabric, "fabrics", "Fabrics & Paths", False, ("key", "display_name", "raw_release", "description")),
     ModelRouteSpec(Pod, "pods", "Fabrics & Paths", False, ("name", "fabric__key", "description")),
-    ModelRouteSpec(ControllerMember, "controller-members", "Fabrics & Paths", False, ("fabric__key", "role", "description")),
-    ModelRouteSpec(FabricNode, "fabric-nodes", "Fabrics & Paths", False, ("name", "fabric__key", "planned_serial", "tep")),
+    ModelRouteSpec(
+        ControllerMember, "controller-members", "Fabrics & Paths", False, ("fabric__key", "role", "description")
+    ),
+    ModelRouteSpec(
+        FabricNode, "fabric-nodes", "Fabrics & Paths", False, ("name", "fabric__key", "planned_serial", "tep")
+    ),
     ModelRouteSpec(NodeLink, "node-links", "Fabrics & Paths", False, ("endpoint_a", "endpoint_b", "role")),
-    ModelRouteSpec(ProtectionGroup, "protection-groups", "Fabrics & Paths", False, ("name", "fabric__key", "virtual_tep")),
+    ModelRouteSpec(
+        ProtectionGroup, "protection-groups", "Fabrics & Paths", False, ("name", "fabric__key", "virtual_tep")
+    ),
     ModelRouteSpec(FabricExtender, "fabric-extenders", "Fabrics & Paths", False, ("name", "fabric__key")),
     ModelRouteSpec(AccessPath, "access-paths", "Fabrics & Paths", False, ("path_key", "bundle_name", "fabric__key")),
     ModelRouteSpec(PathMember, "path-members", "Fabrics & Paths", False, ("path__path_key", "fabric__key")),
@@ -164,22 +170,30 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     ModelRouteSpec(Context, "contexts", "Tenants & Policy", False, ("name", "tenant__name", "fabric__key")),
     ModelRouteSpec(BridgeDomain, "bridge-domains", "Tenants & Policy", False, ("name", "tenant__name", "fabric__key")),
     ModelRouteSpec(ApplicationProfile, "application-profiles", "Tenants & Policy", False, ("name", "tenant__name")),
-    ModelRouteSpec(EndpointGroup, "endpoint-groups", "Tenants & Policy", False, ("name", "application__name", "fabric__key")),
+    ModelRouteSpec(
+        EndpointGroup, "endpoint-groups", "Tenants & Policy", False, ("name", "application__name", "fabric__key")
+    ),
     ModelRouteSpec(GatewaySubnet, "gateway-subnets", "Tenants & Policy", False, ("address_with_mask", "fabric__key")),
     ModelRouteSpec(EpgDomain, "epg-domains", "Tenants & Policy", False, ("epg__name", "domain__name")),
     ModelRouteSpec(StaticBinding, "static-bindings", "Tenants & Policy", False, ("epg__name", "path__path_key")),
     ModelRouteSpec(AaepBinding, "aaep-bindings", "Tenants & Policy", False, ("aaep__name", "epg__name")),
     ModelRouteSpec(Filter, "filters", "Tenants & Policy", False, ("name", "tenant__name")),
-    ModelRouteSpec(FilterEntry, "filter-entries", "Tenants & Policy", False, ("name", "aci_filter__name", "ip_protocol")),
+    ModelRouteSpec(
+        FilterEntry, "filter-entries", "Tenants & Policy", False, ("name", "aci_filter__name", "ip_protocol")
+    ),
     ModelRouteSpec(Contract, "contracts", "Tenants & Policy", False, ("name", "kind", "scope", "tenant__name")),
     ModelRouteSpec(Subject, "subjects", "Tenants & Policy", False, ("name", "contract__name")),
     ModelRouteSpec(SubjectFilter, "subject-filters", "Tenants & Policy", False, ("subject__name", "aci_filter__name")),
     ModelRouteSpec(ContractInterface, "contract-interfaces", "Tenants & Policy", False, ("name", "tenant__name")),
     ModelRouteSpec(ContractBinding, "contract-bindings", "Tenants & Policy", False, ("role", "fabric__key")),
-    ModelRouteSpec(ContractInheritance, "contract-inheritances", "Tenants & Policy", False, ("epg__name", "source_epg__name")),
+    ModelRouteSpec(
+        ContractInheritance, "contract-inheritances", "Tenants & Policy", False, ("epg__name", "source_epg__name")
+    ),
     ModelRouteSpec(VmmController, "vmm-controllers", "Tenants & Policy", False, ("name", "vendor", "domain__name")),
     ModelRouteSpec(WorkloadBinding, "workload-bindings", "Tenants & Policy", False, ("interface_key", "port_group_id")),
-    ModelRouteSpec(ContainerMapping, "container-mappings", "Tenants & Policy", False, ("cluster_key", "namespace", "resource")),
+    ModelRouteSpec(
+        ContainerMapping, "container-mappings", "Tenants & Policy", False, ("cluster_key", "namespace", "resource")
+    ),
     ModelRouteSpec(MicroCriterion, "micro-criteria", "Tenants & Policy", False, ("group", "attribute_type", "value")),
     ModelRouteSpec(SecurityGroup, "security-groups", "Tenants & Policy", False, ("name", "application__name")),
     ModelRouteSpec(SecuritySelector, "security-selectors", "Tenants & Policy", False, ("kind", "selector_key")),
@@ -191,8 +205,16 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     ModelRouteSpec(BdOutside, "bd-outsides", "External Networks", False, ("bridge_domain__name", "l3out__name")),
     ModelRouteSpec(LogicalNodeProfile, "logical-node-profiles", "External Networks", False, ("name", "l3out__name")),
     ModelRouteSpec(RoutedNode, "routed-nodes", "External Networks", False, ("router_id", "profile__name")),
-    ModelRouteSpec(LogicalInterfaceProfile, "logical-interface-profiles", "External Networks", False, ("name", "node_profile__name")),
-    ModelRouteSpec(RoutedAttachment, "routed-attachments", "External Networks", False, ("target_key", "attachment_type")),
+    ModelRouteSpec(
+        LogicalInterfaceProfile,
+        "logical-interface-profiles",
+        "External Networks",
+        False,
+        ("name", "node_profile__name"),
+    ),
+    ModelRouteSpec(
+        RoutedAttachment, "routed-attachments", "External Networks", False, ("target_key", "attachment_type")
+    ),
     ModelRouteSpec(RoutedAddress, "routed-addresses", "External Networks", False, ("address_with_mask", "side")),
     ModelRouteSpec(BgpPeer, "bgp-peers", "External Networks", False, ("neighbor_prefix",)),
     ModelRouteSpec(StaticRoute, "static-routes", "External Networks", False, ("prefix",)),
@@ -216,10 +238,14 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     ModelRouteSpec(Site, "sites", "Multi-Site", False, ("key", "display_name", "external_id", "kind")),
     ModelRouteSpec(SiteConnection, "site-connections", "Multi-Site", False, ("routing", "readiness")),
     ModelRouteSpec(OrchestratedTenant, "orchestrated-tenants", "Multi-Site", False, ("key", "policy_name")),
-    ModelRouteSpec(TenantPlacement, "tenant-placements", "Multi-Site", False, ("orchestrated_tenant__key", "site__key")),
+    ModelRouteSpec(
+        TenantPlacement, "tenant-placements", "Multi-Site", False, ("orchestrated_tenant__key", "site__key")
+    ),
     ModelRouteSpec(Schema, "schemas", "Multi-Site", False, ("name", "external_id")),
     ModelRouteSpec(Template, "templates", "Multi-Site", False, ("name", "family", "mode", "scope_key")),
-    ModelRouteSpec(TemplateDependency, "template-dependencies", "Multi-Site", False, ("template__name", "requires__name")),
+    ModelRouteSpec(
+        TemplateDependency, "template-dependencies", "Multi-Site", False, ("template__name", "requires__name")
+    ),
     ModelRouteSpec(Placement, "placements", "Multi-Site", False, ("template__name", "site__key", "status")),
     ModelRouteSpec(TemplateObject, "template-objects", "Multi-Site", False, ("kind", "relative_key")),
     ModelRouteSpec(SiteOverride, "site-overrides", "Multi-Site", False, ("field", "site__key")),
@@ -249,7 +275,9 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     ModelRouteSpec(CoreAlias, "core-aliases", "Drift & Plans", False, ("core_model", "alias")),
     ModelRouteSpec(Source, "sources", "Drift & Plans", False, ("name", "adapter_profile")),
     ModelRouteSpec(SyncRun, "sync-runs", "Drift & Plans", True, ("scope_key", "status", "error_code")),
-    ModelRouteSpec(Observation, "observations", "Drift & Plans", True, ("vendor_class", "external_key", "drift_status")),
+    ModelRouteSpec(
+        Observation, "observations", "Drift & Plans", True, ("vendor_class", "external_key", "drift_status")
+    ),
     ModelRouteSpec(Ownership, "ownerships", "Drift & Plans", True, ("model_label", "external_key")),
     ModelRouteSpec(ReviewPlan, "review-plans", "Drift & Plans", True, ("plan_kind", "status", "digest")),
     ModelRouteSpec(Artifact, "artifacts", "Drift & Plans", True, ("export_format", "content_digest")),
@@ -259,4 +287,5 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
 SPECS_BY_MODEL: dict[type[Model], ModelRouteSpec] = {spec.model: spec for spec in MODEL_ROUTE_SPECS}
 
 # Guarantee 100% route coverage for all concrete models at import time.
-assert set(SPECS_BY_MODEL.keys()) == set(ALL_MODELS), "MODEL_ROUTE_SPECS must cover every model in ALL_MODELS."
+if set(SPECS_BY_MODEL.keys()) != set(ALL_MODELS):
+    raise RuntimeError("MODEL_ROUTE_SPECS must cover every model in ALL_MODELS.")

@@ -55,6 +55,8 @@ class AciTenant(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "ACI Tenant"
         verbose_name_plural = "ACI Tenants"
@@ -125,6 +127,8 @@ class Context(AciFabricScopedModel):
     route_targets = models.JSONField(default=list, blank=True, verbose_name="Route Targets")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "ACI VRF (Context)"
         verbose_name_plural = "ACI VRFs (Contexts)"
@@ -209,6 +213,8 @@ class BridgeDomain(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "Bridge Domain (BD)"
         verbose_name_plural = "Bridge Domains (BDs)"
@@ -269,6 +275,8 @@ class ApplicationProfile(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Application Profile Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "Application Profile"
         verbose_name_plural = "Application Profiles"
@@ -333,6 +341,8 @@ class EndpointGroup(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "application__tenant__name", "application__name", "name"]
         verbose_name = "Endpoint Group (EPG)"
         verbose_name_plural = "Endpoint Groups (EPGs)"
@@ -433,6 +443,8 @@ class GatewaySubnet(AciFabricScopedModel):
     is_virtual = models.BooleanField(default=False, verbose_name="Virtual Gateway")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "address_with_mask"]
         verbose_name = "Gateway Subnet"
         verbose_name_plural = "Gateway Subnets"
@@ -563,6 +575,8 @@ class EpgDomain(AciFabricScopedModel):
     switching_mode = models.CharField(max_length=32, blank=True, default="", verbose_name="VMM Switching Mode")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "epg__name", "domain__name"]
         verbose_name = "EPG Domain Binding"
         verbose_name_plural = "EPG Domain Bindings"
@@ -648,6 +662,8 @@ class StaticBinding(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "epg__name", "path__path_key"]
         verbose_name = "Static Path Binding"
         verbose_name_plural = "Static Path Bindings"
@@ -692,23 +708,17 @@ class StaticBinding(AciFabricScopedModel):
 
         if self.path_id:
             # Same path + same VID cannot bind to two competing EPGs.
-            same_tag = (
-                StaticBinding.objects.filter(path_id=self.path_id, encap_vid=self.encap_vid)
-                .exclude(pk=self.pk)
-            )
+            same_tag = StaticBinding.objects.filter(path_id=self.path_id, encap_vid=self.encap_vid).exclude(pk=self.pk)
             if same_tag.exists():
                 raise ValidationError(
                     {"encap_vid": f"VLAN {self.encap_vid} is already bound to another EPG on this AccessPath."}
                 )
             # Only one native or untagged mapping per path.
             if self.mode in (BindingModeChoices.NATIVE, BindingModeChoices.UNTAGGED):
-                native_conflict = (
-                    StaticBinding.objects.filter(
-                        path_id=self.path_id,
-                        mode__in=[BindingModeChoices.NATIVE, BindingModeChoices.UNTAGGED],
-                    )
-                    .exclude(pk=self.pk)
-                )
+                native_conflict = StaticBinding.objects.filter(
+                    path_id=self.path_id,
+                    mode__in=[BindingModeChoices.NATIVE, BindingModeChoices.UNTAGGED],
+                ).exclude(pk=self.pk)
                 if native_conflict.exists():
                     raise ValidationError(
                         {"mode": "An AccessPath cannot have multiple native or untagged EPG bindings."}
@@ -758,6 +768,8 @@ class AaepBinding(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "aaep__name", "epg__name"]
         verbose_name = "AAEP EPG Binding"
         verbose_name_plural = "AAEP EPG Bindings"

@@ -20,7 +20,7 @@ from nautobot_aci_models.choices import (
     SyncRunStatusChoices,
 )
 from nautobot_aci_models.intent.canonical import compute_key_digest
-from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSeverity
+from nautobot_aci_models.intent.codes import FindingCode, FindingItem
 from nautobot_aci_models.models import (
     INTENT_MODEL_REGISTRY,
     Artifact,
@@ -44,6 +44,7 @@ class MetadataStamper:
     """
 
     def __init__(self, source_label: str) -> None:
+        """Preload Nautobot MetadataType rows and allowed ContentType PKs once."""
         self.source_label = source_label
         self.types: dict[str, MetadataType] = {
             mt.name: mt
@@ -81,7 +82,11 @@ class MetadataStamper:
                 defaults={"_value": self.source_label, "scoped_fields": []},
             )
 
-        if managed_fields is not None and "Managed By Discovery" in self.types and ct.pk in self.allowed_cts["Managed By Discovery"]:
+        if (
+            managed_fields is not None
+            and "Managed By Discovery" in self.types
+            and ct.pk in self.allowed_cts["Managed By Discovery"]
+        ):
             existing = ObjectMetadata.objects.filter(
                 metadata_type=self.types["Managed By Discovery"],
                 assigned_object_type=ct,
@@ -96,7 +101,7 @@ class MetadataStamper:
                     _value=self.source_label,
                     scoped_fields=desired_fields,
                 )
-            elif existing._value != self.source_label or list(existing.scoped_fields) != desired_fields:
+            elif existing.value != self.source_label or list(existing.scoped_fields) != desired_fields:
                 ObjectMetadata.objects.filter(pk=existing.pk).update(
                     _value=self.source_label,
                     scoped_fields=desired_fields,
@@ -455,11 +460,7 @@ def purge_expired_data() -> dict[str, int]:
 
     # Retain the latest complete baseline per (source, scope_key), purge older runs beyond retention window.
     latest_baseline_ids: set[Any] = set()
-    for pair in (
-        SyncRun.objects.filter(is_complete_baseline=True)
-        .values("source_id", "scope_key")
-        .distinct()
-    ):
+    for pair in SyncRun.objects.filter(is_complete_baseline=True).values("source_id", "scope_key").distinct():
         latest = (
             SyncRun.objects.filter(
                 source_id=pair["source_id"],

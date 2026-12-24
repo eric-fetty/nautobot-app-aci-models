@@ -1,19 +1,25 @@
-# Getting Started with the App
-
-This document provides a step-by-step tutorial on how to get the App going and how to use it.
+# Getting Started with Nautobot ACI Models
 
 ## Install the App
 
-To install the App, please follow the instructions detailed in the [Installation Guide](../admin/install.md).
+Follow the [Installation Guide](../admin/install.md) to install the package, run `nautobot-server post_upgrade`, and assign one of the pre-seeded `ObjectPermission` profiles.
 
-## First steps with the App
+## Zero-to-First-Fabric Quickstart (Offline)
 
-!!! warning "Developer Note - Remove Me!"
-    What (with screenshots preferably) does it look like to perform the simplest workflow within the App once installed?
+No APIC, Nexus Dashboard, credentials, or pre-existing DCIM/IPAM inventory are required:
 
-## What are the next steps?
+1. Open **Cisco ACI -> ACI Overview** (`/plugins/nautobot-aci-models/`).
+2. Click **Create Fabric** and provide a slug key (e.g., `east`), display name (`East`), and optional APIC release (`6.1(1f)`).
+3. Create **Pod 1**, Leaf **101**, VLAN Pool `pool-static` (block `100-199`), Physical Domain `phys`, AAEP `servers`, Policy Group `edge`, Switch/Port Selectors, and Access Path `topology/pod-1/paths-101/pathep-[eth1/7]`.
+4. Open **Design Wizard** (`/plugins/nautobot-aci-models/wizard/`) to compile and preview the `network_segment` recipe for tenant `shop`, VRF `blue`, application `store`, segment `web`, VLAN `120`.
+5. Commit the reviewed SHA-256 digest to Nautobot, then open the Fabric's **Mapping Checklist** to link optional DCIM/IPAM records when ready.
 
-!!! warning "Developer Note - Remove Me!"
-    After taking the first steps, what else could the users look at doing.
+## Synthetic Lab Data (Development Only)
 
-You can check out the [Use Cases](app_use_cases.md) section for more examples.
+In a disposable development or lab database (never production), you can load the synthetic F1 fabric with:
+
+```shell
+nautobot-server generate_nautobot_aci_models_test_data
+```
+
+See [Using the App](app_use_cases.md) for REST, Python, and Multi-Site workflows.

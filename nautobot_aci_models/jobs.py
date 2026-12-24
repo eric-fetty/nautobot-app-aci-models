@@ -27,12 +27,15 @@ class AciPreviewPlanJob(Job):
     document_json = StringVar(description="Canonical nautobot-aci/intent/v1 JSON document.")
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Preview Intent Plan"
         description = "Validate and diff a nautobot-aci/intent/v1 document without modifying Nautobot inventory."
         has_sensitive_variables = False
 
-    def run(self, document_json: str = "") -> dict[str, Any]:
+    def run(self, *args: Any, document_json: str = "", **kwargs: Any) -> dict[str, Any]:
         """Execute preview_plan with current user's permissions."""
+        del args, kwargs
         doc = parse_strict_json(document_json)
         plan, findings = preview_plan(self.user, document=doc)
         if plan is None:
@@ -49,12 +52,15 @@ class AciCommitPlanJob(Job):
     digest = StringVar(description="Exact reviewed SHA-256 digest.")
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Commit Reviewed Plan"
         description = "Apply an approved ReviewPlan transactionally to Nautobot (never writes to APIC/NDO)."
         has_sensitive_variables = False
 
-    def run(self, plan_id: str = "", digest: str = "") -> dict[str, Any]:
+    def run(self, *args: Any, plan_id: str = "", digest: str = "", **kwargs: Any) -> dict[str, Any]:
         """Commit the plan after rechecking user authorization and base revision."""
+        del args, kwargs
         plan = ReviewPlan.objects.get(pk=plan_id)
         committed = commit_plan(self.user, plan, digest=digest)
         self.logger.info("Committed ReviewPlan %s (%s).", committed.pk, committed.commit_result)
@@ -73,17 +79,22 @@ class AciExportArtifactJob(Job):
     )
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Export Intent or Vendor Plan"
         description = "Resolve dependency closure and export a canonical native or allowlisted vendor plan artifact."
         has_sensitive_variables = False
 
     def run(
         self,
+        *args: Any,
         fabric: Fabric | None = None,
         orchestrator: Orchestrator | None = None,
         export_format: str = ExportFormatChoices.INTENT_V1,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         """Export artifact strictly scoped to the requesting user's permissions."""
+        del args, kwargs
         root = fabric or orchestrator
         if root is None:
             raise ValueError("Specify either a Fabric or an Orchestrator to export.")
@@ -93,8 +104,17 @@ class AciExportArtifactJob(Job):
         if artifact is None:
             self.logger.error("Export blocked with %d finding(s).", len(findings))
             return {"artifact_id": None, "findings": [f.to_dict() for f in findings]}
-        self.logger.info("Exported artifact %s (%d bytes, sha256=%s).", artifact.pk, artifact.byte_length, artifact.content_digest[:12])
-        return {"artifact_id": str(artifact.pk), "content_digest": artifact.content_digest, "byte_length": artifact.byte_length}
+        self.logger.info(
+            "Exported artifact %s (%d bytes, sha256=%s).",
+            artifact.pk,
+            artifact.byte_length,
+            artifact.content_digest[:12],
+        )
+        return {
+            "artifact_id": str(artifact.pk),
+            "content_digest": artifact.content_digest,
+            "byte_length": artifact.byte_length,
+        }
 
 
 class AciTestSourceJob(Job):
@@ -103,12 +123,19 @@ class AciTestSourceJob(Job):
     source = ObjectVar(model=Source, description="Configured Discovery Source.")
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Test Read-Only Discovery Source"
-        description = "Authenticate read-only against a configured Source and verify cluster identity without importing."
+        description = (
+            "Authenticate read-only against a configured Source and verify cluster identity without importing."
+        )
         has_sensitive_variables = False
 
-    def run(self, source: Source) -> dict[str, Any]:
+    def run(self, *args: Any, source: Source | None = None, **kwargs: Any) -> dict[str, Any]:
         """Test source connection with RBAC enforcement."""
+        del args, kwargs
+        if source is None:
+            raise ValueError("Source is required.")
         if not can_manage_source(self.user, source):
             raise PermissionError("User lacks change permission on Source or view permission on its root.")
         integrations = [i for i in [source.primary_integration, *source.peer_integrations.all()] if i is not None]
@@ -125,13 +152,18 @@ class AciCollectSourceJob(Job):
     scope_key = StringVar(default="all", description="Logical collection scope key.")
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Collect Read-Only Controller Snapshot"
         description = "Stage controller observations and compute drift without altering local ACI intent."
         is_singleton = True
         has_sensitive_variables = False
 
-    def run(self, source: Source, scope_key: str = "all") -> dict[str, Any]:
+    def run(self, *args: Any, source: Source | None = None, scope_key: str = "all", **kwargs: Any) -> dict[str, Any]:
         """Execute bounded read-only collection."""
+        del args, kwargs
+        if source is None:
+            raise ValueError("Source is required.")
         if not can_manage_source(self.user, source):
             raise PermissionError("User lacks change permission on Source or view permission on its root.")
         if not get_setting("collection_enabled"):
@@ -143,7 +175,9 @@ class AciCollectSourceJob(Job):
             self.logger.error("Transport setup failed (%s): %s", exc.code, exc.message)
             raise
         run = collect_source_snapshot(source, transport, user=self.user, scope_key=scope_key)
-        self.logger.info("Collection run %s completed with status=%s (%d objects).", run.pk, run.status, run.object_count)
+        self.logger.info(
+            "Collection run %s completed with status=%s (%d objects).", run.pk, run.status, run.object_count
+        )
         return {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
 
 
@@ -153,13 +187,16 @@ class AciRetentionCleanupJob(Job):
     dry_run = BooleanVar(default=False, description="Log retention configuration without deleting rows.")
 
     class Meta:
+        """Meta attributes."""
+
         name = "ACI: Retention Cleanup"
         description = "Purge expired ACI snapshots, closed findings, review plans, artifacts, and endpoint samples."
         is_singleton = True
         has_sensitive_variables = False
 
-    def run(self, dry_run: bool = False) -> dict[str, int]:
+    def run(self, *args: Any, dry_run: bool = False, **kwargs: Any) -> dict[str, int]:
         """Run retention cleanup without touching intent or core inventory."""
+        del args, kwargs
         if dry_run:
             self.logger.info(
                 "Dry run: snapshot_retention_days=%s, sample_retention_hours=%s.",

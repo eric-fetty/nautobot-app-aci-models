@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import ProtectedError
 from nautobot.apps.testing import TestCase
 from nautobot.extras.models import MetadataType, Status
-from nautobot.ipam.models import Namespace, Prefix, VRF
+from nautobot.ipam.models import VRF, Namespace, Prefix
 from nautobot.users.models import ObjectPermission
 
 from nautobot_aci_models.choices import ExportFormatChoices
@@ -117,7 +117,9 @@ class F0F1F3AcceptanceTests(TestCase):
         exported_2, _ = export_intent_document(self.admin, fab)
         self.assertEqual(canonical_json_bytes(exported_1), canonical_json_bytes(exported_2))
 
-    def _build_f1_underlay(self) -> tuple[Fabric, Pod, FabricNode, Domain, AttachableEntityProfile, PolicyGroup, AccessPath]:
+    def _build_f1_underlay(
+        self,
+    ) -> tuple[Fabric, Pod, FabricNode, Domain, AttachableEntityProfile, PolicyGroup, AccessPath]:
         fab = Fabric(
             key="east",
             display_name="East",
@@ -204,9 +206,7 @@ class F0F1F3AcceptanceTests(TestCase):
         self.assertEqual(plan_repeat.counts["update"], 0)
 
         # 2. Export apic-plan-v1 and assert exact target DN & fvRsPathAtt body!
-        artifact, exp_findings = create_export_artifact(
-            self.admin, fab, export_format=ExportFormatChoices.APIC_PLAN_V1
-        )
+        artifact, exp_findings = create_export_artifact(self.admin, fab, export_format=ExportFormatChoices.APIC_PLAN_V1)
         self.assertIsNotNone(artifact, exp_findings)
         rendered = json.loads(artifact.payload)
         path_ops = [op for op in rendered["operations"] if "rspathAtt" in op["path"]]
@@ -290,7 +290,7 @@ class F0F1F3AcceptanceTests(TestCase):
             b_nat2.validated_save()
 
     def test_f3_physical_paths_fex_vpc_direct_port_and_port_local_vlan_reuse(self) -> None:
-        fab, pod1, leaf101, dom1, aaep1, pg1, path1 = self._build_f1_underlay()
+        fab, pod1, leaf101, dom1, _aaep1, pg1, path1 = self._build_f1_underlay()
         pod2 = Pod(fabric=fab, number=2, name="Pod 2")
         pod2.validated_save()
         leaf102 = FabricNode(fabric=fab, pod=pod1, node_id=102, name="leaf-102", role="leaf", tier=1)
@@ -301,7 +301,9 @@ class F0F1F3AcceptanceTests(TestCase):
         leaf301.validated_save()
 
         # Tier-2 leaf uplink to tier-1 leaf passes
-        tier_link = NodeLink(fabric=fab, node_a=leaf101, port_a="eth1/49", node_b=leaf111, port_b="eth1/49", role="tier")
+        tier_link = NodeLink(
+            fabric=fab, node_a=leaf101, port_a="eth1/49", node_b=leaf111, port_b="eth1/49", role="tier"
+        )
         tier_link.validated_save()
 
         # FEX 110 may repeat on both leaf 101 and leaf 102

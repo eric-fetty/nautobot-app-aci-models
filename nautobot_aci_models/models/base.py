@@ -186,6 +186,8 @@ class AciIntentModel(PrimaryModel):
     intent_type: str = ""
 
     class Meta:
+        """Meta attributes."""
+
         abstract = True
 
     def get_intent_key(self) -> list[Any]:
@@ -249,16 +251,18 @@ class AciIntentModel(PrimaryModel):
         super().save(*args, **kwargs)
 
 
-class AciRootModel(AciIntentModel):
+class AciRootModel(AciIntentModel):  # pylint: disable=abstract-method
     """Abstract base for root intent models (``Fabric`` and ``Orchestrator``) carrying Status."""
 
     status = StatusField(null=True, blank=True, verbose_name="Status")
 
     class Meta:
+        """Meta attributes."""
+
         abstract = True
 
 
-class AciFabricScopedModel(AciIntentModel):
+class AciFabricScopedModel(AciIntentModel):  # pylint: disable=abstract-method
     """Abstract base for every Fabric-scoped intent record."""
 
     fabric = models.ForeignKey(
@@ -270,10 +274,12 @@ class AciFabricScopedModel(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         abstract = True
 
 
-class AciOrchestratorScopedModel(AciIntentModel):
+class AciOrchestratorScopedModel(AciIntentModel):  # pylint: disable=abstract-method
     """Abstract base for every Orchestrator-scoped intent record."""
 
     orchestrator = models.ForeignKey(
@@ -285,4 +291,6 @@ class AciOrchestratorScopedModel(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         abstract = True

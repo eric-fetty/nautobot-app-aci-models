@@ -92,6 +92,8 @@ class Fabric(AciRootModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["key"]
         verbose_name = "ACI Fabric"
         verbose_name_plural = "ACI Fabrics"
@@ -124,9 +126,7 @@ class Fabric(AciRootModel):
         """Enforce controller/managed-group compatibility and key immutability."""
         if self.managed_group is not None and self.controller is not None:
             if self.managed_group.controller_id != self.controller_id:
-                raise ValidationError(
-                    {"managed_group": "Managed Device Group must belong to the linked Controller."}
-                )
+                raise ValidationError({"managed_group": "Managed Device Group must belong to the linked Controller."})
         super().clean()
 
 
@@ -165,6 +165,8 @@ class Pod(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "number"]
         verbose_name = "ACI Pod"
         verbose_name_plural = "ACI Pods"
@@ -257,6 +259,8 @@ class ControllerMember(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "member_id"]
         verbose_name = "APIC Controller Member"
         verbose_name_plural = "APIC Controller Members"
@@ -354,6 +358,8 @@ class FabricNode(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "node_id"]
         verbose_name = "ACI Fabric Node"
         verbose_name_plural = "ACI Fabric Nodes"
@@ -441,6 +447,8 @@ class NodeLink(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "endpoint_a", "endpoint_b"]
         verbose_name = "ACI Node Link"
         verbose_name_plural = "ACI Node Links"
@@ -536,6 +544,8 @@ class ProtectionGroup(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "group_id"]
         verbose_name = "vPC Protection Group"
         verbose_name_plural = "vPC Protection Groups"
@@ -619,6 +629,8 @@ class FabricExtender(AciFabricScopedModel):
     upstream_ports = models.JSONField(default=list, blank=True, verbose_name="Upstream Leaf Ports")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "leaf__node_id", "fex_id"]
         verbose_name = "Fabric Extender (FEX)"
         verbose_name_plural = "Fabric Extenders (FEX)"
@@ -707,9 +719,13 @@ class AccessPath(AciFabricScopedModel):
     port = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Port")
     subport = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Subport")
     bundle_name = models.CharField(max_length=255, blank=True, default="", verbose_name="Bundle Policy Group Name")
-    path_key = models.CharField(max_length=255, editable=False, db_index=True, default="", verbose_name="Target Path DN")
+    path_key = models.CharField(
+        max_length=255, editable=False, db_index=True, default="", verbose_name="Target Path DN"
+    )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "path_key"]
         verbose_name = "Access Path"
         verbose_name_plural = "Access Paths"
@@ -793,9 +809,7 @@ class AccessPath(AciFabricScopedModel):
                 pod_number=self.pod.number,
                 kind=self.kind,
                 node_id=(
-                    self.protection_group.node_a.node_id
-                    if self.kind == PathKindChoices.VPC
-                    else self.node.node_id
+                    self.protection_group.node_a.node_id if self.kind == PathKindChoices.VPC else self.node.node_id
                 ),
                 peer_node_id=self.protection_group.node_b.node_id if self.kind == PathKindChoices.VPC else None,
                 fex_id=self.fex.fex_id if self.fex_id else None,
@@ -851,6 +865,8 @@ class PathMember(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "path__path_key", "node__node_id", "module", "port", "subport"]
         verbose_name = "Access Path Member"
         verbose_name_plural = "Access Path Members"

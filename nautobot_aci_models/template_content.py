@@ -37,6 +37,7 @@ class _AciRelatedObjectsPanel(Panel):
     weight = 150
 
     def __init__(self, *, label: str, context_keys: tuple[str, ...], fetcher: Any) -> None:
+        """Initialize panel with label, context keys, and row fetcher."""
         self.context_keys = context_keys
         self.fetcher = fetcher
         super().__init__(label=label, section=SectionChoices.RIGHT_HALF, weight=150)
@@ -128,56 +129,74 @@ class ControllerAciExtension(TemplateExtension):  # pylint: disable=abstract-met
     """ACI panel on ``dcim.Controller`` detail views."""
 
     model = "dcim.controller"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Associations", context_keys=("controller",), fetcher=_fetch_controller),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(
+            label="Cisco ACI Associations", context_keys=("controller",), fetcher=_fetch_controller
+        ),
+    )
 
 
 class DeviceAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``dcim.Device`` detail views."""
 
     model = "dcim.device"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Node / APIC", context_keys=("device",), fetcher=_fetch_device),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Node / APIC", context_keys=("device",), fetcher=_fetch_device),
+    )
 
 
 class InterfaceAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``dcim.Interface`` detail views."""
 
     model = "dcim.interface"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Access Paths", context_keys=("interface",), fetcher=_fetch_interface),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Access Paths", context_keys=("interface",), fetcher=_fetch_interface),
+    )
 
 
 class TenantAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``tenancy.Tenant`` detail views."""
 
     model = "tenancy.tenant"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Tenants", context_keys=("tenant",), fetcher=_fetch_tenant),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Tenants", context_keys=("tenant",), fetcher=_fetch_tenant),
+    )
 
 
 class VrfAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``ipam.VRF`` detail views."""
 
     model = "ipam.vrf"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI VRF Contexts", context_keys=("vrf",), fetcher=_fetch_vrf),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI VRF Contexts", context_keys=("vrf",), fetcher=_fetch_vrf),
+    )
 
 
 class VlanAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``ipam.VLAN`` detail views."""
 
     model = "ipam.vlan"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Bindings", context_keys=("vlan",), fetcher=_fetch_vlan),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Bindings", context_keys=("vlan",), fetcher=_fetch_vlan),
+    )
 
 
 class PrefixAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``ipam.Prefix`` detail views."""
 
     model = "ipam.prefix"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Gateway Subnets", context_keys=("prefix",), fetcher=_fetch_prefix),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Gateway Subnets", context_keys=("prefix",), fetcher=_fetch_prefix),
+    )
 
 
 class VirtualMachineAciExtension(TemplateExtension):  # pylint: disable=abstract-method
     """ACI panel on ``virtualization.VirtualMachine`` detail views."""
 
     model = "virtualization.virtualmachine"
-    object_detail_panels = (_AciRelatedObjectsPanel(label="Cisco ACI Virtual APIC", context_keys=("virtualmachine",), fetcher=_fetch_vm),)
+    object_detail_panels = (
+        _AciRelatedObjectsPanel(label="Cisco ACI Virtual APIC", context_keys=("virtualmachine",), fetcher=_fetch_vm),
+    )
 
 
 template_extensions = [

@@ -46,6 +46,8 @@ class CoreAlias(PrimaryModel):
     target_uuid = models.UUIDField(null=True, blank=True, verbose_name="Local Core Object UUID")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["core_model", "alias"]
         verbose_name = "Core Object Alias"
         verbose_name_plural = "Core Object Aliases"
@@ -105,7 +107,10 @@ class Source(PrimaryModel):
         verbose_name="Orchestrator",
     )
     adapter_profile = models.CharField(
-        max_length=32, choices=AdapterProfileChoices, default=AdapterProfileChoices.APIC_6_1, verbose_name="Adapter Profile"
+        max_length=32,
+        choices=AdapterProfileChoices,
+        default=AdapterProfileChoices.APIC_6_1,
+        verbose_name="Adapter Profile",
     )
     primary_integration = models.ForeignKey(
         to="extras.ExternalIntegration",
@@ -127,13 +132,20 @@ class Source(PrimaryModel):
     enabled_datasets = models.JSONField(default=list, blank=True, verbose_name="Enabled Datasets")
     active = models.BooleanField(default=True, verbose_name="Active")
     schedule_preset = models.CharField(
-        max_length=16, choices=SchedulePresetChoices, default=SchedulePresetChoices.DISABLED, verbose_name="Collection Schedule"
+        max_length=16,
+        choices=SchedulePresetChoices,
+        default=SchedulePresetChoices.DISABLED,
+        verbose_name="Collection Schedule",
     )
     last_success_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Successful Collection (UTC)")
     last_tested_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Connection Test (UTC)")
-    last_verified_version = models.CharField(max_length=64, blank=True, default="", verbose_name="Last Verified Release")
+    last_verified_version = models.CharField(
+        max_length=64, blank=True, default="", verbose_name="Last Verified Release"
+    )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["name"]
         verbose_name = "Discovery Source"
         verbose_name_plural = "Discovery Sources"
@@ -217,7 +229,11 @@ class SyncRun(PrimaryModel):
     scope_key = models.CharField(max_length=255, default="all", db_index=True, verbose_name="Collection Scope")
     datasets = models.JSONField(default=list, blank=True, verbose_name="Requested Datasets")
     status = models.CharField(
-        max_length=16, choices=SyncRunStatusChoices, default=SyncRunStatusChoices.QUEUED, db_index=True, verbose_name="Run Status"
+        max_length=16,
+        choices=SyncRunStatusChoices,
+        default=SyncRunStatusChoices.QUEUED,
+        db_index=True,
+        verbose_name="Run Status",
     )
     adapter_version = models.CharField(max_length=64, blank=True, default="", verbose_name="Adapter Profile Version")
     started_at = models.DateTimeField(null=True, blank=True, verbose_name="Started At (UTC)")
@@ -229,6 +245,8 @@ class SyncRun(PrimaryModel):
     summary = models.JSONField(default=dict, blank=True, verbose_name="Run Summary Counts")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["-created"]
         verbose_name = "Collection Sync Run"
         verbose_name_plural = "Collection Sync Runs"
@@ -284,11 +302,17 @@ class Observation(PrimaryModel):
     normalized_fields = models.JSONField(default=dict, blank=True, verbose_name="Allowlisted Normalized Fields")
     content_digest = models.CharField(max_length=64, db_index=True, verbose_name="Content Digest")
     drift_status = models.CharField(
-        max_length=24, choices=DriftStatusChoices, default=DriftStatusChoices.UNKNOWN, db_index=True, verbose_name="Drift Status"
+        max_length=24,
+        choices=DriftStatusChoices,
+        default=DriftStatusChoices.UNKNOWN,
+        db_index=True,
+        verbose_name="Drift Status",
     )
     is_unknown_class = models.BooleanField(default=False, verbose_name="Unrecognized Vendor Class")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["vendor_class", "external_key"]
         verbose_name = "Controller Observation"
         verbose_name_plural = "Controller Observations"
@@ -333,13 +357,17 @@ class Ownership(PrimaryModel):
     )
     external_key = models.CharField(max_length=512, verbose_name="External DN / ID")
     managed_fields = models.JSONField(default=list, blank=True, verbose_name="Managed Field Mask")
-    baseline_digest = models.CharField(max_length=64, blank=True, default="", verbose_name="Last Approved Baseline Digest")
+    baseline_digest = models.CharField(
+        max_length=64, blank=True, default="", verbose_name="Last Approved Baseline Digest"
+    )
     scope_key = models.CharField(max_length=255, default="all", verbose_name="Last Baseline Scope")
     consecutive_misses = models.PositiveSmallIntegerField(default=0, verbose_name="Consecutive Complete Misses")
     is_stale = models.BooleanField(default=False, db_index=True, verbose_name="Marked Stale")
     last_seen_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Seen (UTC)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["model_label", "external_key"]
         verbose_name = "Discovery Field Ownership"
         verbose_name_plural = "Discovery Field Ownerships"
@@ -385,7 +413,11 @@ class ReviewPlan(PrimaryModel):
     input_digest = models.CharField(max_length=64, verbose_name="Input Digest")
     digest = models.CharField(max_length=64, db_index=True, verbose_name="Reviewed Plan Digest")
     status = models.CharField(
-        max_length=16, choices=PlanStatusChoices, default=PlanStatusChoices.PREVIEW, db_index=True, verbose_name="Plan Status"
+        max_length=16,
+        choices=PlanStatusChoices,
+        default=PlanStatusChoices.PREVIEW,
+        db_index=True,
+        verbose_name="Plan Status",
     )
     expires_at = models.DateTimeField(db_index=True, verbose_name="Commit Expiry (UTC)")
     purge_at = models.DateTimeField(db_index=True, verbose_name="Retention Purge At (UTC)")
@@ -396,6 +428,8 @@ class ReviewPlan(PrimaryModel):
     committed_at = models.DateTimeField(null=True, blank=True, verbose_name="Committed At (UTC)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["-created"]
         verbose_name = "Review Plan"
         verbose_name_plural = "Review Plans"
@@ -439,6 +473,8 @@ class Artifact(PrimaryModel):
     expires_at = models.DateTimeField(db_index=True, verbose_name="Expires At (UTC)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["-created"]
         verbose_name = "Export Artifact"
         verbose_name_plural = "Export Artifacts"
@@ -487,7 +523,11 @@ class Finding(PrimaryModel):
     field_name = models.CharField(max_length=128, blank=True, default="", verbose_name="Field")
     code = models.CharField(max_length=64, db_index=True, verbose_name="Finding Code")
     severity = models.CharField(
-        max_length=16, choices=FindingSeverityChoices, default=FindingSeverityChoices.WARNING, db_index=True, verbose_name="Severity"
+        max_length=16,
+        choices=FindingSeverityChoices,
+        default=FindingSeverityChoices.WARNING,
+        db_index=True,
+        verbose_name="Severity",
     )
     message = models.TextField(verbose_name="Message")
     remediation = models.TextField(blank=True, default="", verbose_name="Remediation")
@@ -497,6 +537,8 @@ class Finding(PrimaryModel):
     resolved_at = models.DateTimeField(null=True, blank=True, verbose_name="Resolved At (UTC)")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["-created"]
         verbose_name = "Validation / Drift Finding"
         verbose_name_plural = "Validation / Drift Findings"

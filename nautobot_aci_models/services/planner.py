@@ -11,11 +11,10 @@ from django.db import transaction
 from django.utils import timezone
 from nautobot.extras.models import Status
 
-from nautobot_aci_models.choices import AuthorityChoices, FindingSeverityChoices, PlanStatusChoices
+from nautobot_aci_models.choices import AuthorityChoices, PlanStatusChoices
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     canonical_json_bytes,
-    canonical_json_str,
     compute_key_digest,
     sha256_canonical,
 )
@@ -41,6 +40,7 @@ class PlanConflictError(Exception):
     """Raised on HTTP 409 conflicts (stale base revision, digest mismatch, or request_id payload conflict)."""
 
     def __init__(self, code: str, message: str) -> None:
+        """Initialize plan conflict error with code and sanitized message."""
         self.code = code
         self.message = message
         super().__init__(message)
@@ -192,8 +192,15 @@ def preview_plan(
     if existing_root is not None:
         external_keys.add(canonical_json_bytes(existing_root.get_intent_key()))
         is_fabric = isinstance(existing_root, Fabric)
+        expected_root_type = "Fabric" if is_fabric else "Orchestrator"
         for rtype, model_cls in INTENT_MODEL_REGISTRY.items():
             if rtype in ("Fabric", "Orchestrator"):
+                continue
+            if RECORD_SCHEMAS[rtype].root_type != expected_root_type and rtype not in (
+                "Transport",
+                "TepPool",
+                "TepAddress",
+            ):
                 continue
             if is_fabric and not hasattr(model_cls, "fabric_id"):
                 continue
@@ -252,7 +259,9 @@ def preview_plan(
                     message=f"User lacks '{action}' permission for {rtype}.",
                 )
             )
-            operations.append({"op": "blocked", "key": key, "before": None, "after": rec, "depends_on": [], "target": rtype})
+            operations.append(
+                {"op": "blocked", "key": key, "before": None, "after": rec, "depends_on": [], "target": rtype}
+            )
             continue
 
         if existing is not None:
@@ -281,13 +290,33 @@ def preview_plan(
             after_rec = _merge_record(before_rec, rec)
             if canonical_json_bytes(before_rec) == canonical_json_bytes(after_rec):
                 counts["noop"] += 1
-                operations.append({"op": "noop", "key": key, "before": before_rec, "after": after_rec, "depends_on": [], "target": rtype})
+                operations.append(
+                    {
+                        "op": "noop",
+                        "key": key,
+                        "before": before_rec,
+                        "after": after_rec,
+                        "depends_on": [],
+                        "target": rtype,
+                    }
+                )
             else:
                 counts["update"] += 1
-                operations.append({"op": "update", "key": key, "before": before_rec, "after": after_rec, "depends_on": [], "target": rtype})
+                operations.append(
+                    {
+                        "op": "update",
+                        "key": key,
+                        "before": before_rec,
+                        "after": after_rec,
+                        "depends_on": [],
+                        "target": rtype,
+                    }
+                )
         else:
             counts["create"] += 1
-            operations.append({"op": "create", "key": key, "before": None, "after": rec, "depends_on": [], "target": rtype})
+            operations.append(
+                {"op": "create", "key": key, "before": None, "after": rec, "depends_on": [], "target": rtype}
+            )
 
     digest = sha256_canonical(
         {
@@ -572,7 +601,11 @@ def _assign_key_parts_to_model(obj: Any, rtype: str, parts: list[Any], get_ref: 
         setattr(obj, tgt_field, tgt)
         obj.direction, obj.profile = parts[1], get_ref(parts[2])
     elif rtype == "SharedService":
-        obj.provider_context, obj.consumer_context, obj.contract = get_ref(parts[0]), get_ref(parts[1]), get_ref(parts[2])
+        obj.provider_context, obj.consumer_context, obj.contract = (
+            get_ref(parts[0]),
+            get_ref(parts[1]),
+            get_ref(parts[2]),
+        )
     elif rtype == "MulticastPolicy":
         obj.context, obj.family, obj.name = get_ref(parts[0]), parts[1], parts[2]
     elif rtype in ("RemoteLocation", "ExternalDomain"):
@@ -596,7 +629,12 @@ def _assign_key_parts_to_model(obj: Any, rtype: str, parts: list[Any], get_ref: 
     elif rtype == "TransportEnd":
         obj.transport, obj.node, obj.port, obj.encap_vid = get_ref(parts[0]), get_ref(parts[1]), parts[2], parts[3]
     elif rtype == "OverlayPeer":
-        obj.transport, obj.local_node, obj.remote_address, obj.af = get_ref(parts[0]), get_ref(parts[1]), parts[2], parts[3]
+        obj.transport, obj.local_node, obj.remote_address, obj.af = (
+            get_ref(parts[0]),
+            get_ref(parts[1]),
+            parts[2],
+            parts[3],
+        )
     elif rtype in ("Site", "OrchestratedTenant", "CloudSite"):
         obj.orchestrator, obj.key = get_ref(parts[0]), parts[1]
     elif rtype == "SiteConnection":
@@ -692,7 +730,9 @@ def commit_plan(
     if timezone.now() > plan.expires_at:
         plan.status = PlanStatusChoices.EXPIRED
         plan.save(update_fields=["status", "last_updated"])
-        raise PlanConflictError("PLAN_EXPIRED", "ReviewPlan commit window (30 minutes) has expired; generate a new preview.")
+        raise PlanConflictError(
+            "PLAN_EXPIRED", "ReviewPlan commit window (30 minutes) has expired; generate a new preview."
+        )
 
     if any(op["op"] == "blocked" for op in plan.operations):
         raise PlanConflictError("PLAN_BLOCKED", "ReviewPlan contains blocked operations and cannot be committed.")
@@ -757,8 +797,6 @@ def commit_plan(
             locked_plan.save()
             return locked_plan
 
-    except (PlanConflictError, PlanPermissionError):
-        raise
     except (ValidationError, CanonicalCodecError, ValueError) as exc:
         # Persist failure status outside the rolled-back atomic block.
         ReviewPlan.objects.filter(pk=plan.pk).update(

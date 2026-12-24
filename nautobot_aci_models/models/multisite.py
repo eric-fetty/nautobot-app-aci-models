@@ -70,6 +70,8 @@ class RemoteLocation(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "key"]
         verbose_name = "Remote Leaf Location"
         verbose_name_plural = "Remote Leaf Locations"
@@ -120,6 +122,8 @@ class ResiliencyGroup(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "name"]
         verbose_name = "Remote Leaf Resiliency Group"
         verbose_name_plural = "Remote Leaf Resiliency Groups"
@@ -179,6 +183,8 @@ class Orchestrator(AciRootModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["key"]
         verbose_name = "Multi-Site Orchestrator (NDO / ND)"
         verbose_name_plural = "Multi-Site Orchestrators (NDO / ND)"
@@ -231,6 +237,8 @@ class CloudSite(AciOrchestratorScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "key"]
         verbose_name = "Cloud Site"
         verbose_name_plural = "Cloud Sites"
@@ -279,6 +287,8 @@ class CloudMapping(AciOrchestratorScopedModel):
     policy_refs = models.JSONField(default=list, blank=True, verbose_name="Policy References")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "cloud_site__key", "region", "network_key"]
         verbose_name = "Cloud Network Mapping"
         verbose_name_plural = "Cloud Network Mappings"
@@ -323,6 +333,8 @@ class ExternalDomain(AciFabricScopedModel):
     external_identifier = models.CharField(max_length=255, verbose_name="External Domain Identifier")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "key"]
         verbose_name = "External Handoff Domain"
         verbose_name_plural = "External Handoff Domains"
@@ -397,6 +409,8 @@ class Handoff(AciFabricScopedModel):
     external_mappings = models.JSONField(default=dict, blank=True, verbose_name="External VN / SGT Mappings")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "external_domain__key", "name"]
         verbose_name = "External Domain Handoff"
         verbose_name_plural = "External Domain Handoffs"
@@ -442,7 +456,9 @@ class Site(AciOrchestratorScopedModel):
     external_id = models.CharField(max_length=128, blank=True, default="", verbose_name="Orchestrator External Site ID")
     site_number = models.PositiveIntegerField(null=True, blank=True, verbose_name="Numeric Site ID")
     connectivity_enabled = models.BooleanField(default=False, verbose_name="Multi-Site Connectivity Enabled")
-    kind = models.CharField(max_length=16, choices=SiteKindChoices, default=SiteKindChoices.ACI, verbose_name="Site Kind")
+    kind = models.CharField(
+        max_length=16, choices=SiteKindChoices, default=SiteKindChoices.ACI, verbose_name="Site Kind"
+    )
     fabric = models.OneToOneField(
         to="nautobot_aci_models.Fabric",
         on_delete=models.PROTECT,
@@ -469,6 +485,8 @@ class Site(AciOrchestratorScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "key"]
         verbose_name = "Orchestrator Site"
         verbose_name_plural = "Orchestrator Sites"
@@ -570,6 +588,8 @@ class TepPool(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["kind", "cidr"]
         verbose_name = "TEP Pool"
         verbose_name_plural = "TEP Pools"
@@ -664,7 +684,10 @@ class TepAddress(AciIntentModel):
         verbose_name="Orchestrator",
     )
     kind = models.CharField(
-        max_length=24, choices=TepAddressKindChoices, default=TepAddressKindChoices.POD_UNICAST, verbose_name="TEP Address Kind"
+        max_length=24,
+        choices=TepAddressKindChoices,
+        default=TepAddressKindChoices.POD_UNICAST,
+        verbose_name="TEP Address Kind",
     )
     address = models.CharField(max_length=64, verbose_name="TEP IP Address")
     ip_address = models.ForeignKey(
@@ -677,6 +700,8 @@ class TepAddress(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["kind", "address"]
         verbose_name = "TEP Address"
         verbose_name_plural = "TEP Addresses"
@@ -749,7 +774,10 @@ class Transport(AciIntentModel):
     name = models.CharField(max_length=255, verbose_name="Transport Name")
     kind = models.CharField(max_length=20, choices=TransportKindChoices, verbose_name="Transport Kind")
     mtu = models.PositiveIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(1500), MaxValueValidator(9216)], verbose_name="Transport MTU"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1500), MaxValueValidator(9216)],
+        verbose_name="Transport MTU",
     )
     routing_protocol = models.CharField(max_length=32, blank=True, default="", verbose_name="Underlay Routing Protocol")
     multicast_mode = models.CharField(max_length=32, blank=True, default="", verbose_name="Transport Multicast Mode")
@@ -773,6 +801,8 @@ class Transport(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["kind", "name"]
         verbose_name = "Inter-Pod / Inter-Site Transport"
         verbose_name_plural = "Inter-Pod / Inter-Site Transports"
@@ -866,6 +896,8 @@ class TransportEnd(AciIntentModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["transport__name", "node__node_id", "port"]
         verbose_name = "Transport Endpoint"
         verbose_name_plural = "Transport Endpoints"
@@ -905,7 +937,9 @@ class TransportEnd(AciIntentModel):
                 if not Site.objects.filter(
                     orchestrator_id=self.transport.orchestrator_id, fabric_id=self.fabric_id
                 ).exists():
-                    raise ValidationError({"node": "ISN TransportEnd node must belong to a Site registered in the Orchestrator."})
+                    raise ValidationError(
+                        {"node": "ISN TransportEnd node must belong to a Site registered in the Orchestrator."}
+                    )
         super().clean()
 
 
@@ -937,13 +971,18 @@ class OverlayPeer(AciIntentModel):
         max_length=16, choices=AddressFamilyChoices, default=AddressFamilyChoices.IPV4, verbose_name="Address Family"
     )
     remote_asn = models.PositiveBigIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(4294967295)], verbose_name="Remote ASN"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(4294967295)],
+        verbose_name="Remote ASN",
     )
     ospf_area = models.CharField(max_length=64, blank=True, default="", verbose_name="OSPF Area")
     is_route_reflector = models.BooleanField(default=False, verbose_name="Route Reflector")
     is_evpn_speaker = models.BooleanField(default=False, verbose_name="EVPN Speaker")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["transport__name", "local_node__node_id", "remote_address"]
         verbose_name = "Overlay / Underlay Peer"
         verbose_name_plural = "Overlay / Underlay Peers"
@@ -962,7 +1001,13 @@ class OverlayPeer(AciIntentModel):
 
     def get_intent_key(self) -> list[Any]:
         """Return canonical OverlayPeer key."""
-        return ["OverlayPeer", self.transport.get_intent_key(), self.local_node.get_intent_key(), self.remote_address, self.af]
+        return [
+            "OverlayPeer",
+            self.transport.get_intent_key(),
+            self.local_node.get_intent_key(),
+            self.remote_address,
+            self.af,
+        ]
 
     def clean_fields(self, exclude: Any = None) -> None:
         """Normalize remote address."""
@@ -1003,6 +1048,8 @@ class SiteConnection(AciOrchestratorScopedModel):
     source_evidence = models.CharField(max_length=255, blank=True, default="", verbose_name="Evidence Reference")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "site_a__key", "site_b__key"]
         verbose_name = "Site Connection"
         verbose_name_plural = "Site Connections"
@@ -1050,6 +1097,8 @@ class OrchestratedTenant(AciOrchestratorScopedModel):
     policy_name = models.CharField(max_length=255, verbose_name="Policy Tenant Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "key"]
         verbose_name = "Orchestrated Tenant"
         verbose_name_plural = "Orchestrated Tenants"
@@ -1110,6 +1159,8 @@ class TenantPlacement(AciOrchestratorScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "orchestrated_tenant__key", "site__key"]
         verbose_name = "Tenant Site Placement"
         verbose_name_plural = "Tenant Site Placements"
@@ -1150,6 +1201,8 @@ class Schema(AciOrchestratorScopedModel):
     external_id = models.CharField(max_length=128, blank=True, default="", verbose_name="External Schema ID")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "name"]
         verbose_name = "Orchestrator Schema"
         verbose_name_plural = "Orchestrator Schemas"
@@ -1178,7 +1231,10 @@ class Template(AciOrchestratorScopedModel):
     intent_type = "Template"
 
     family = models.CharField(
-        max_length=24, choices=TemplateFamilyChoices, default=TemplateFamilyChoices.APPLICATION, verbose_name="Template Family"
+        max_length=24,
+        choices=TemplateFamilyChoices,
+        default=TemplateFamilyChoices.APPLICATION,
+        verbose_name="Template Family",
     )
     schema = models.ForeignKey(
         to="nautobot_aci_models.Schema",
@@ -1199,12 +1255,17 @@ class Template(AciOrchestratorScopedModel):
     scope_key = models.CharField(max_length=255, editable=False, default="", verbose_name="Template Scope Key")
     name = models.CharField(max_length=255, verbose_name="Template Name")
     mode = models.CharField(
-        max_length=20, choices=TemplateModeChoices, default=TemplateModeChoices.MULTI_FABRIC, verbose_name="Distribution Mode"
+        max_length=20,
+        choices=TemplateModeChoices,
+        default=TemplateModeChoices.MULTI_FABRIC,
+        verbose_name="Distribution Mode",
     )
     revision = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name="Revision")
     external_id = models.CharField(max_length=128, blank=True, default="", verbose_name="External Template ID")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "scope_key", "name"]
         verbose_name = "Orchestrator Template"
         verbose_name_plural = "Orchestrator Templates"
@@ -1267,6 +1328,8 @@ class TemplateDependency(AciOrchestratorScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key"]
         verbose_name = "Template Dependency"
         verbose_name_plural = "Template Dependencies"
@@ -1322,14 +1385,21 @@ class Placement(AciOrchestratorScopedModel):
         related_name="template_placements",
         verbose_name="Target Site",
     )
-    desired_revision = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name="Desired Revision")
+    desired_revision = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)], verbose_name="Desired Revision"
+    )
     observed_revision = models.PositiveIntegerField(null=True, blank=True, verbose_name="Observed Revision")
     status = models.CharField(
-        max_length=16, choices=PlacementStatusChoices, default=PlacementStatusChoices.PLANNED, verbose_name="Deployment Status"
+        max_length=16,
+        choices=PlacementStatusChoices,
+        default=PlacementStatusChoices.PLANNED,
+        verbose_name="Deployment Status",
     )
     last_result = models.CharField(max_length=255, blank=True, default="", verbose_name="Last Deployment Result")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "template__name", "site__key"]
         verbose_name = "Template Site Placement"
         verbose_name_plural = "Template Site Placements"
@@ -1381,6 +1451,8 @@ class TemplateObject(AciOrchestratorScopedModel):
     definition = models.JSONField(default=dict, blank=True, verbose_name="Typed Definition")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "template__name", "kind", "relative_key"]
         verbose_name = "Template Object"
         verbose_name_plural = "Template Objects"
@@ -1414,7 +1486,17 @@ class TemplateObject(AciOrchestratorScopedModel):
 
 
 ALLOWED_SITE_OVERRIDE_FIELDS: frozenset[str] = frozenset(
-    {"path", "domain", "encap_vid", "mode", "deployment_immediacy", "subnets", "external_attachment", "l3out", "vlan_pool"}
+    {
+        "path",
+        "domain",
+        "encap_vid",
+        "mode",
+        "deployment_immediacy",
+        "subnets",
+        "external_attachment",
+        "l3out",
+        "vlan_pool",
+    }
 )
 
 
@@ -1439,6 +1521,8 @@ class SiteOverride(AciOrchestratorScopedModel):
     override_value = models.JSONField(default=dict, verbose_name="Site Override Value")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "site__key", "field"]
         verbose_name = "Template Site Override"
         verbose_name_plural = "Template Site Overrides"
@@ -1494,12 +1578,17 @@ class Realization(AciOrchestratorScopedModel):
     )
     local_key = models.CharField(max_length=512, verbose_name="Site-Local Canonical Key")
     role = models.CharField(
-        max_length=16, choices=RealizationRoleChoices, default=RealizationRoleChoices.OWNED, verbose_name="Realization Role"
+        max_length=16,
+        choices=RealizationRoleChoices,
+        default=RealizationRoleChoices.OWNED,
+        verbose_name="Realization Role",
     )
     external_dn = models.CharField(max_length=512, blank=True, default="", verbose_name="Observed External DN")
     deployment_revision = models.PositiveIntegerField(null=True, blank=True, verbose_name="Deployment Revision")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["orchestrator__key", "site__key", "local_key"]
         verbose_name = "Template Site Realization"
         verbose_name_plural = "Template Site Realizations"
@@ -1525,14 +1614,11 @@ class Realization(AciOrchestratorScopedModel):
         self.sync_derived_scope()
         ensure_same_orchestrator(self.orchestrator_id, self.site, "site")
         if self.role == RealizationRoleChoices.OWNED:
-            conflict = (
-                Realization.objects.filter(
-                    site_id=self.site_id,
-                    local_key=self.local_key,
-                    role=RealizationRoleChoices.OWNED,
-                )
-                .exclude(pk=self.pk)
-            )
+            conflict = Realization.objects.filter(
+                site_id=self.site_id,
+                local_key=self.local_key,
+                role=RealizationRoleChoices.OWNED,
+            ).exclude(pk=self.pk)
             if conflict.exists():
                 raise ValidationError(
                     {"local_key": "Another active TemplateObject already owns this site-local object."}

@@ -63,7 +63,9 @@ class NdAdapter(NdoAdapter):
                     vendor_class="ndFabric",
                     external_key=f"fabric:{ext_id}",
                     parent_key="",
-                    normalized_fields=redact_structure({"fabricId": ext_id, "fabricName": name, "type": fab.get("type", "aci")}),
+                    normalized_fields=redact_structure(
+                        {"fabricId": ext_id, "fabricName": name, "type": fab.get("type", "aci")}
+                    ),
                     resolved_intent_key=["Site", root_key, name.lower().replace(" ", "-")],
                 )
             )

@@ -7,9 +7,11 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
-from nautobot.apps.testing import TestCase, run_job_for_testing
+from nautobot.apps.testing import TestCase, TransactionTestCase, run_job_for_testing
 from nautobot.apps.utils import refresh_job_model_from_job_class
 from nautobot.extras.models import Job, ObjectMetadata, Status
 from nautobot.users.models import ObjectPermission
@@ -35,7 +37,6 @@ from nautobot_aci_models.services.planner import PlanConflictError, PlanPermissi
 from nautobot_aci_models.services.reconciliation import (
     adopt_or_track_object,
     collect_source_snapshot,
-    purge_expired_data,
     test_source_connection,
 )
 from nautobot_aci_models.services.transport import FixtureTransport, TransportError
@@ -268,11 +269,15 @@ class F8F9ReconciliationAndRbacTests(TestCase):
         resp_get = self.client.get(reverse("plugins:nautobot_aci_models:settings"))
         self.assertEqual(resp_get.status_code, 200)
         self.assertContains(resp_get, "Read-only mode")
-        resp_post_viewer = self.client.post(reverse("plugins:nautobot_aci_models:settings"), {"collection_enabled": "on"})
+        resp_post_viewer = self.client.post(
+            reverse("plugins:nautobot_aci_models:settings"), {"collection_enabled": "on"}
+        )
         self.assertEqual(resp_post_viewer.status_code, 403)
 
         self.client.force_login(self.staff_only)
-        resp_post_staff = self.client.post(reverse("plugins:nautobot_aci_models:settings"), {"collection_enabled": "on"})
+        resp_post_staff = self.client.post(
+            reverse("plugins:nautobot_aci_models:settings"), {"collection_enabled": "on"}
+        )
         self.assertEqual(resp_post_staff.status_code, 403)
 
         # 3. Restricted user on 'east' cannot see 'west' anywhere (dashboard, HTMX list, CSV)
@@ -302,9 +307,6 @@ class F8F9ReconciliationAndRbacTests(TestCase):
         self.assertEqual(sanitize_csv_cell("@SUM(A1)"), "'@SUM(A1)")
 
         # 5. Dashboard query budget <= 12 queries!
-        from django.db import connection
-        from django.test.utils import CaptureQueriesContext
-
         with CaptureQueriesContext(connection) as ctx_queries:
             metrics = get_dashboard_metrics(self.admin)
         self.assertLessEqual(len(ctx_queries), 12)
@@ -314,27 +316,51 @@ class F8F9ReconciliationAndRbacTests(TestCase):
         chunks = list(iter_intent_records_chunked(self.admin, self.east, chunk_size=1))
         self.assertGreaterEqual(len(chunks), 2)
         self.assertTrue(all(len(c) <= 1 for c in chunks))
+        set_setting("dashboard_page_size", 50)
 
-        # 7. Nautobot Jobs run cleanly via run_job_for_testing
+
+class AciJobsExecutionTests(TransactionTestCase):
+    """Run registered Nautobot Jobs outside atomic TestCase blocks so job_logs DB writes succeed."""
+
+    databases = ("default", "job_logs")
+    serialized_rollback = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        reset_all_settings()
+        self.admin, _ = User.objects.get_or_create(
+            username="aci_job_admin", defaults={"email": "j@example.com", "is_superuser": True, "is_staff": True}
+        )
+        self.admin.is_superuser = True
+        self.admin.save()
+        self.planned, _ = Status.objects.get_or_create(name="Planned")
+        self.east, _ = Fabric.objects.get_or_create(
+            key="job-east",
+            defaults={
+                "display_name": "Job East",
+                "raw_release": "6.1(1f)",
+                "cluster_kind": "physical",
+                "status": self.planned,
+            },
+        )
+
+    def test_export_and_retention_cleanup_jobs(self) -> None:
         refresh_job_model_from_job_class(Job, AciExportArtifactJob)
         export_job = Job.objects.get(job_class_name="AciExportArtifactJob")
         export_job.enabled = True
         export_job.validated_save()
         job_res = run_job_for_testing(
             export_job,
-            user=self.admin,
-            fabric=self.east,
+            username=self.admin.username,
+            fabric=self.east.pk,
             export_format="intent-v1",
         )
-        self.assertEqual(job_res.status, "SUCCESS")
+        self.assertEqual(job_res.status, "SUCCESS", job_res.traceback)
 
-        # 8. Retention cleanup purges expired EndpointSample & ReviewPlan without touching Fabric
-        tn = AciTenant(fabric=self.east, name="tmp")
-        tn.validated_save()
         past = timezone.now() - timedelta(days=60)
         ReviewPlan.objects.create(
             fabric=self.east,
-            root_key=["Fabric", "east"],
+            root_key=["Fabric", "job-east"],
             created_by=self.admin,
             base_revision="a" * 64,
             input_digest="b" * 64,
@@ -346,8 +372,7 @@ class F8F9ReconciliationAndRbacTests(TestCase):
         clean_job = Job.objects.get(job_class_name="AciRetentionCleanupJob")
         clean_job.enabled = True
         clean_job.validated_save()
-        res_clean = run_job_for_testing(clean_job, user=self.admin, dry_run=False)
-        self.assertEqual(res_clean.status, "SUCCESS")
+        res_clean = run_job_for_testing(clean_job, username=self.admin.username, dry_run=False)
+        self.assertEqual(res_clean.status, "SUCCESS", res_clean.traceback)
         self.assertTrue(Fabric.objects.filter(pk=self.east.pk).exists())
         self.assertEqual(EndpointSample.objects.count(), 0)
-        set_setting("dashboard_page_size", 50)

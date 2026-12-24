@@ -10,7 +10,7 @@ from django.core.management import call_command
 from django.urls import reverse
 from nautobot.apps.testing import APITestCase, TestCase
 from nautobot.extras.models import Status
-from nautobot.ipam.models import Namespace, VRF
+from nautobot.ipam.models import VRF, Namespace
 
 from nautobot_aci_models.models import AciTenant, Context, Fabric, Pod
 from nautobot_aci_models.template_content import VrfAciExtension
@@ -39,7 +39,12 @@ class RestWorkflowAndApiTests(APITestCase):
             "records": [
                 {
                     "key": ["Fabric", "api-fab"],
-                    "fields": {"display_name": "API Fabric", "cluster_kind": "physical", "deployment": "standard", "raw_release": "6.1(1f)"},
+                    "fields": {
+                        "display_name": "API Fabric",
+                        "cluster_kind": "physical",
+                        "deployment": "standard",
+                        "raw_release": "6.1(1f)",
+                    },
                     "refs": {},
                 },
                 {

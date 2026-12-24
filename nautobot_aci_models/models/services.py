@@ -47,7 +47,10 @@ class ServiceCluster(AciFabricScopedModel):
     )
     name = models.CharField(max_length=255, verbose_name="Service Cluster Name")
     function = models.CharField(
-        max_length=16, choices=ServiceFunctionChoices, default=ServiceFunctionChoices.FIREWALL, verbose_name="Service Function"
+        max_length=16,
+        choices=ServiceFunctionChoices,
+        default=ServiceFunctionChoices.FIREWALL,
+        verbose_name="Service Function",
     )
     management_mode = models.CharField(
         max_length=16,
@@ -68,6 +71,8 @@ class ServiceCluster(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "L4-L7 Service Cluster"
         verbose_name_plural = "L4-L7 Service Clusters"
@@ -125,6 +130,8 @@ class ServiceMember(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "cluster__name", "name"]
         verbose_name = "L4-L7 Service Member"
         verbose_name_plural = "L4-L7 Service Members"
@@ -176,7 +183,10 @@ class ServiceConnector(AciFabricScopedModel):
     )
     name = models.CharField(max_length=255, verbose_name="Connector Name")
     side = models.CharField(
-        max_length=16, choices=ConnectorSideChoices, default=ConnectorSideChoices.CONSUMER, verbose_name="Connector Side"
+        max_length=16,
+        choices=ConnectorSideChoices,
+        default=ConnectorSideChoices.CONSUMER,
+        verbose_name="Connector Side",
     )
     bridge_domain = models.ForeignKey(
         to="nautobot_aci_models.BridgeDomain",
@@ -211,10 +221,15 @@ class ServiceConnector(AciFabricScopedModel):
         verbose_name="Domain",
     )
     encap_vid = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(4094)], verbose_name="Encapsulation VLAN ID"
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(4094)],
+        verbose_name="Encapsulation VLAN ID",
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "cluster__name", "name"]
         verbose_name = "L4-L7 Service Connector"
         verbose_name_plural = "L4-L7 Service Connectors"
@@ -267,6 +282,8 @@ class ServiceGraph(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="Service Graph Name")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "L4-L7 Service Graph"
         verbose_name_plural = "L4-L7 Service Graphs"
@@ -311,7 +328,10 @@ class GraphNode(AciFabricScopedModel):
     )
     order = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name="Chain Order")
     mode = models.CharField(
-        max_length=16, choices=GraphNodeModeChoices, default=GraphNodeModeChoices.REDIRECT, verbose_name="Insertion Mode"
+        max_length=16,
+        choices=GraphNodeModeChoices,
+        default=GraphNodeModeChoices.REDIRECT,
+        verbose_name="Insertion Mode",
     )
     service_cluster = models.ForeignKey(
         to="nautobot_aci_models.ServiceCluster",
@@ -323,6 +343,8 @@ class GraphNode(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "graph__name", "order", "name"]
         verbose_name = "Service Graph Node"
         verbose_name_plural = "Service Graph Nodes"
@@ -373,6 +395,8 @@ class GraphEdge(AciFabricScopedModel):
     destination_connector = models.CharField(max_length=128, default="provider", verbose_name="Destination Connector")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "graph__name", "source", "destination"]
         verbose_name = "Service Graph Edge"
         verbose_name_plural = "Service Graph Edges"
@@ -399,9 +423,7 @@ class GraphEdge(AciFabricScopedModel):
         if self.source == self.destination:
             raise ValidationError("GraphEdge cannot connect a node to itself.")
         edges = list(
-            GraphEdge.objects.filter(graph_id=self.graph_id)
-            .exclude(pk=self.pk)
-            .values_list("source", "destination")
+            GraphEdge.objects.filter(graph_id=self.graph_id).exclude(pk=self.pk).values_list("source", "destination")
         )
         edges.append((self.source, self.destination))
         if detect_graph_cycles(edges):
@@ -423,9 +445,13 @@ class RedirectPolicy(AciFabricScopedModel):
     name = models.CharField(max_length=255, verbose_name="PBR Redirect Policy Name")
     track_policy = models.CharField(max_length=255, blank=True, default="", verbose_name="IP SLA Track Policy")
     hashing = models.CharField(max_length=64, blank=True, default="sip-dip-prototype", verbose_name="Hashing Algorithm")
-    failure_action = models.CharField(max_length=32, blank=True, default="permit", verbose_name="Threshold Failure Action")
+    failure_action = models.CharField(
+        max_length=32, blank=True, default="permit", verbose_name="Threshold Failure Action"
+    )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "PBR Redirect Policy"
         verbose_name_plural = "PBR Redirect Policies"
@@ -477,6 +503,8 @@ class RedirectDestination(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "policy__name", "address"]
         verbose_name = "PBR Redirect Destination"
         verbose_name_plural = "PBR Redirect Destinations"
@@ -561,6 +589,8 @@ class GraphBinding(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "subject__name", "side"]
         verbose_name = "Service Graph Binding"
         verbose_name_plural = "Service Graph Bindings"
@@ -604,7 +634,9 @@ class GraphBinding(AciFabricScopedModel):
         if self.context_id and self.connector_id and self.connector.bridge_domain_id:
             if self.connector.bridge_domain.context_id != self.context_id:
                 raise ValidationError(
-                    {"connector": "Cross-context service redirection is prohibited; connector BD must match VRF Context."}
+                    {
+                        "connector": "Cross-context service redirection is prohibited; connector BD must match VRF Context."
+                    }
                 )
         super().clean()
 
@@ -628,6 +660,8 @@ class VsanBlock(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "domain__name", "first", "last"]
         verbose_name = "VSAN Block"
         verbose_name_plural = "VSAN Blocks"
@@ -695,10 +729,14 @@ class StorageAttachment(AciFabricScopedModel):
     port_role = models.CharField(
         max_length=8, choices=StoragePortRoleChoices, default=StoragePortRoleChoices.F_PORT, verbose_name="FC Port Role"
     )
-    interface_policy_name = models.CharField(max_length=255, blank=True, default="", verbose_name="FC Interface Policy Name")
+    interface_policy_name = models.CharField(
+        max_length=255, blank=True, default="", verbose_name="FC Interface Policy Name"
+    )
     upstream_san_ref = models.CharField(max_length=255, blank=True, default="", verbose_name="Upstream SAN Reference")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "epg__name", "vsan"]
         verbose_name = "FC / FCoE Storage Attachment"
         verbose_name_plural = "FC / FCoE Storage Attachments"
@@ -732,13 +770,17 @@ class StorageAttachment(AciFabricScopedModel):
             if not VsanBlock.objects.filter(
                 domain_id=self.domain_id, first__lte=self.vsan, last__gte=self.vsan
             ).exists():
-                raise ValidationError({"vsan": f"VSAN {self.vsan} is outside the configured VSAN blocks of Domain '{self.domain.name}'."})
+                raise ValidationError(
+                    {"vsan": f"VSAN {self.vsan} is outside the configured VSAN blocks of Domain '{self.domain.name}'."}
+                )
 
         if self.mode == StorageModeChoices.FCOE and self.fcoe_vlan is None:
             raise ValidationError({"fcoe_vlan": "FCoE StorageAttachment requires an FCoE VLAN ID."})
 
         if self.path_id and self.path.protection_group_id is not None:
-            raise ValidationError({"path": "FC / FCoE storage path must remain local to a single leaf (no vPC/spine traversal)."})
+            raise ValidationError(
+                {"path": "FC / FCoE storage path must remain local to a single leaf (no vPC/spine traversal)."}
+            )
 
         if self.epg_id:
             # Reject competing VSAN on the same BD in the FCoE profile and cross-leaf FCoE on the same EPG.
@@ -749,7 +791,9 @@ class StorageAttachment(AciFabricScopedModel):
                 .exclude(pk=self.pk)
             )
             if competing_vsan.exists():
-                raise ValidationError({"vsan": "Competing VSAN on the same BridgeDomain is prohibited in the FCoE profile."})
+                raise ValidationError(
+                    {"vsan": "Competing VSAN on the same BridgeDomain is prohibited in the FCoE profile."}
+                )
             if self.path_id and self.path.node_id:
                 other_leaf = (
                     StorageAttachment.objects.filter(epg_id=self.epg_id, vsan=self.vsan)
@@ -757,7 +801,11 @@ class StorageAttachment(AciFabricScopedModel):
                     .exclude(pk=self.pk)
                 )
                 if other_leaf.exists():
-                    raise ValidationError({"path": "FCoE host and upstream ports for one EPG/VSAN must stay on the same leaf (never across spines)."})
+                    raise ValidationError(
+                        {
+                            "path": "FCoE host and upstream ports for one EPG/VSAN must stay on the same leaf (never across spines)."
+                        }
+                    )
         super().clean()
 
 
@@ -787,6 +835,8 @@ class ManagementEpg(AciFabricScopedModel):
     external_prefixes = models.JSONField(default=list, blank=True, verbose_name="External Management Prefixes")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "name"]
         verbose_name = "Management EPG"
         verbose_name_plural = "Management EPGs"
@@ -819,7 +869,9 @@ class ManagementEpg(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.bridge_domain, "bridge_domain")
         if self.tenant_id and self.tenant.name != "mgmt":
             raise ValidationError({"tenant": "ManagementEpg must belong to the fabric-local 'mgmt' tenant."})
-        self.external_prefixes = sorted({clean_strict_prefix(p, "external_prefixes") for p in (self.external_prefixes or [])})
+        self.external_prefixes = sorted(
+            {clean_strict_prefix(p, "external_prefixes") for p in (self.external_prefixes or [])}
+        )
         super().clean()
 
 
@@ -870,6 +922,8 @@ class ManagementAddress(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "family", "address"]
         verbose_name = "Management Address"
         verbose_name_plural = "Management Addresses"
@@ -923,7 +977,9 @@ class ManagementAddress(AciFabricScopedModel):
         super().clean()
 
 
-_FORBIDDEN_SECRET_KEYS = frozenset({"password", "secret", "token", "private_key", "community", "psk", "passphrase", "auth_key"})
+_FORBIDDEN_SECRET_KEYS = frozenset(
+    {"password", "secret", "token", "private_key", "community", "psk", "passphrase", "auth_key"}
+)
 
 
 class FabricPolicy(AciFabricScopedModel):
@@ -936,6 +992,8 @@ class FabricPolicy(AciFabricScopedModel):
     parameters = models.JSONField(default=dict, blank=True, verbose_name="Typed Policy Parameters")
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "kind", "name"]
         verbose_name = "Fabric Operational Policy"
         verbose_name_plural = "Fabric Operational Policies"
@@ -1006,6 +1064,8 @@ class PolicyAssignment(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "policy__name"]
         verbose_name = "Fabric Policy Assignment"
         verbose_name_plural = "Fabric Policy Assignments"
@@ -1063,6 +1123,8 @@ class RelayPolicy(AciFabricScopedModel):
     )
 
     class Meta:
+        """Meta attributes."""
+
         ordering = ["fabric__key", "tenant__name", "name"]
         verbose_name = "DHCP Relay Policy"
         verbose_name_plural = "DHCP Relay Policies"

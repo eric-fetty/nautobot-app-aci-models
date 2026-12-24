@@ -94,9 +94,7 @@ class AciReadOnlyCheckMixin:
     def perform_destroy(self, instance: Any) -> None:
         """Prevent direct REST deletes of non-local authority records."""
         if getattr(instance, "authority", AuthorityChoices.LOCAL) != AuthorityChoices.LOCAL:
-            raise DjangoValidationError(
-                f"Records with authority='{instance.authority}' cannot be deleted directly."
-            )
+            raise DjangoValidationError(f"Records with authority='{instance.authority}' cannot be deleted directly.")
         super().perform_destroy(instance)  # type: ignore[misc]
 
 
@@ -150,7 +148,9 @@ class PlanPreviewAPIView(APIView):
     def post(self, request: Request) -> Response:
         """Preview an inline intent document or recipe."""
         if request.body and len(request.body) > MAX_INTERACTIVE_BYTES:
-            return _workflow_error(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Request exceeds 10 MiB limit.")
+            return _workflow_error(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Request exceeds 10 MiB limit."
+            )
         try:
             if request.body:
                 parse_strict_json(request.body)
@@ -177,7 +177,11 @@ class PlanPreviewAPIView(APIView):
 
         if plan is None:
             return Response(
-                {"code": "INVALID_RECORD", "findings": [f.to_dict() for f in findings], "request_id": str(req_id) if req_id else None},
+                {
+                    "code": "INVALID_RECORD",
+                    "findings": [f.to_dict() for f in findings],
+                    "request_id": str(req_id) if req_id else None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -351,7 +355,7 @@ class ArtifactDownloadAPIView(APIView):
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "Artifact not found.")
         if timezone.now() > artifact.expires_at:
             return _workflow_error(status.HTTP_410_GONE, "ARTIFACT_EXPIRED", "Export artifact has expired.")
-        resp = HttpResponse(artifact.payload, content_type="application/json; charset=utf-8")
+        resp = HttpResponse(artifact.payload, content_type="application/json; charset=utf-8")  # pylint: disable=http-response-with-content-type-json
         resp["X-Content-SHA256"] = artifact.content_digest
         return _private_no_store(resp)
 
@@ -367,7 +371,9 @@ class SourceTestAPIView(APIView):
         if source is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "Source not found.")
         if not can_manage_source(request.user, source):
-            return _workflow_error(status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions to test this Source.")
+            return _workflow_error(
+                status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions to test this Source."
+            )
 
         ser = SourceTestRequestSerializer(data=request.data)
         if not ser.is_valid():
@@ -394,7 +400,9 @@ class SourceCollectAPIView(APIView):
         if source is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "Source not found.")
         if not can_manage_source(request.user, source):
-            return _workflow_error(status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions to collect from this Source.")
+            return _workflow_error(
+                status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions to collect from this Source."
+            )
         if not get_setting("collection_enabled"):
             return _workflow_error(
                 status.HTTP_403_FORBIDDEN,
@@ -475,7 +483,9 @@ class RunAdoptionPreviewAPIView(APIView):
         if run is None:
             return _workflow_error(status.HTTP_404_NOT_FOUND, "NOT_FOUND", "SyncRun not found.")
         if not can_manage_source(request.user, run.source):
-            return _workflow_error(status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions for adoption preview.")
+            return _workflow_error(
+                status.HTTP_403_FORBIDDEN, "FORBIDDEN", "Insufficient permissions for adoption preview."
+            )
 
         ser = AdoptionPreviewRequestSerializer(data=request.data)
         if not ser.is_valid():
