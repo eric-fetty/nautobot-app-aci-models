@@ -7,6 +7,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from nautobot.apps.testing import TestCase, run_job_for_testing
@@ -63,6 +64,7 @@ from nautobot_aci_models.services.planner import (
     save_design,
 )
 from nautobot_aci_models.services.reversal import set_control
+from nautobot_aci_models.services.schedules import job_arguments
 from nautobot_aci_models.services.ticket import render_ticket
 from nautobot_aci_models.tests.fake_apic import FakeApic
 
@@ -81,9 +83,10 @@ class ChangeTestCase(TestCase):
             set_setting(name, False)
             self.addCleanup(set_setting, name, False)
         set_setting("deploy_enabled", True)
-        patcher = mock.patch.object(deployer, "FAULT_WAIT_SECONDS", 0)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name in ("FAULT_WAIT_SECONDS", "TURN_WAIT_SECONDS"):
+            patcher = mock.patch.object(deployer, name, 0)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.admin = User.objects.create_superuser(username="aci_changer", email="c@example.com", password="pass")
         self.client.force_login(self.admin)
         self.fabric = self._save(Fabric(key="east", display_name="East", status=Status.objects.get(name="Active")))
@@ -190,6 +193,38 @@ class DeployTests(ChangeTestCase):
         change.refresh_from_db()
         self.assertEqual(change.status, "undone")
 
+    def test_new_faults_are_reported_with_the_change(self) -> None:
+        def _fault(kind: str, text: str, state: str) -> dict:
+            return {kind: {"attributes": {"code": "F0467", "descr": text, "severity": "minor", "lc": state}}}
+
+        epg_dn = "uni/tn-shop/ap-store/epg-epg-web"
+        old = _fault("faultInst", "was here before", "raised")
+        self.apic.faults[epg_dn] = [old]
+        self.apic.before_send = lambda: self.apic.faults.update(
+            {
+                epg_dn: [
+                    old,
+                    _fault("faultDelegate", "Fault delegate: eth1/9 due to Invalid Path", "soaking"),
+                    _fault("faultInst", "BD IDs Not Allocated", "soaking-clearing"),
+                ]
+            }
+        )
+        port = {"path": self.ports[2].get_intent_key(), "domain": self.domain.get_intent_key()}
+        document = {
+            "schema": "nautobot-aci/intent/v1",
+            "root": ["Fabric", "east"],
+            "records": [
+                {
+                    "key": ["StaticBinding", self.epg.get_intent_key(), port["path"]],
+                    "fields": {"encap_vid": 120},
+                    "refs": {"domain": port["domain"]},
+                }
+            ],
+        }
+        change = self.deploy(draft_change(self.admin, document=document)[0])
+        self.assertEqual(change.status, "deployed", change.result)
+        self.assertEqual(change.result["faults"], [{"code": "F0467", "message": "eth1/9 due to Invalid Path"}])
+
     def test_edit_of_a_mirrored_record_must_be_deployed_and_touches_nothing_else(self) -> None:
         change = self.edit(self.bd, arp_flooding=True)
         with self.assertRaises(ChangeConflictError) as caught:
@@ -218,6 +253,9 @@ class DeployTests(ChangeTestCase):
         self.assertEqual(change.status, "failed")
         self.assertIn("eth1/5 has more than 1 untagged encap", change.result["error"])
         self.assertFalse(EndpointGroup.objects.filter(name="epg-db").exists())
+        # Nothing was sent, so the same change can be tried again once the cause is fixed.
+        self.apic.reject = ""
+        self.assertEqual(self.deploy(change).status, "deployed")
 
     def test_overlapping_gateway_is_caught_before_anything_is_sent(self) -> None:
         self._save(GatewaySubnet(bridge_domain=self.bd, address_with_mask="192.0.2.1/24"))
@@ -225,11 +263,22 @@ class DeployTests(ChangeTestCase):
         prepare_change(change, transport=self.apic)
         self.assertIn("overlaps 192.0.2.0/24 on bridge domain bd-web", change.deploy_notes["blockers"][0])
 
+    def test_vlan_of_another_epg_on_the_port_is_caught_before_anything_is_sent(self) -> None:
+        change = self.draft(vid=120, paths=[PORT.format(7)])
+        prepare_change(change, transport=self.apic)
+        self.assertIn(
+            "VLAN 120 on leaf 101 port 1/7 is wanted for EPG epg-db, but EPG epg-web",
+            change.deploy_notes["blockers"][0],
+        )
+        # A port may carry both networks on different VLANs.
+        change = self.draft(vid=130, paths=[PORT.format(7)])
+        self.assertEqual(self.deploy(change).status, "deployed")
+
     def test_lost_contact_is_resolved_by_reading_back(self) -> None:
-        for lost, expected in (("after", "deployed"), ("before", "failed")):
+        for lost, expected, vid in (("after", "deployed", 140), ("before", "failed", 141)):
             with self.subTest(lost=lost):
                 self.apic.lose_contact = lost
-                change = self.deploy(self.draft(segment=f"db-{lost}", vid=140))
+                change = self.deploy(self.draft(segment=f"db-{lost}", vid=vid))
                 self.assertEqual(change.status, expected)
                 self.assertEqual(EndpointGroup.objects.filter(name=f"epg-db-{lost}").exists(), lost == "after")
 
@@ -410,20 +459,41 @@ class JobAndApiTests(ChangeTestCase):
         change = self.draft()
         prepared = self.call(change, "prepare").json()
         self.assertEqual(prepared["blockers"], [])
-        with mock.patch.object(JobResult, "enqueue_job", return_value=None):
+        # Celery runs the job as soon as the transaction ends, with the arguments a worker would receive.
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True), self.captureOnCommitCallbacks(execute=True):
             response = self.call(change, "deploy", digest=prepared["deploy_digest"])
         self.assertEqual((response.status_code, response.json()["status"]), (200, "scheduled"), response.content)
-        job.refresh_from_db()
-        result = run_job_for_testing(job, self.admin.username, change=change.pk, digest=change.digest)
-        self.assertEqual(result.status, "FAILURE")
-        self.assertEqual(self.apic.sent, [])
-        kwargs = {"change": change.pk, "digest": prepared["deploy_digest"]}
-        result = run_job_for_testing(job, self.admin.username, **kwargs)
-        self.assertEqual(result.status, "SUCCESS", result.traceback)
         change.refresh_from_db()
-        self.assertEqual((change.status, change.job_result_id), ("deployed", result.pk))
+        self.assertEqual(change.status, "deployed", change.result)
+        self.assertIsNotNone(change.job_result)
         undo = self.call(change, "undo")
         self.assertEqual((undo.status_code, undo.json()["status"]), (200, "draft"), undo.content)
+
+    def test_job_refuses_what_was_canceled_or_replaced(self) -> None:
+        refresh_job_model_from_job_class(Job, AciDeployChangeJob)
+        job = Job.objects.get(job_class_name="AciDeployChangeJob")
+        job.enabled = True
+        job.validated_save()
+        change = self.draft()
+        prepare_change(change, transport=self.apic)
+        queue = mock.patch.object(JobResult, "enqueue_job", autospec=True, return_value=None)
+        with queue:
+            change = request_deployment(self.admin, change, digest=change.deploy_digest)
+        self.assertEqual(withdraw_request(self.admin, change).status, "canceled")
+        arguments = {"change": change.pk, "digest": change.deploy_digest}
+        self.assertEqual(self.run_job(job, arguments).status, "FAILURE")
+        change.refresh_from_db()
+        self.assertEqual(change.status, "canceled")
+        with queue:
+            request_deployment(self.admin, change, digest=change.deploy_digest)
+        self.assertEqual(self.run_job(job, {**arguments, "digest": "0" * 64}).status, "FAILURE")
+        change.refresh_from_db()
+        self.assertEqual((change.status, self.apic.sent), ("failed", []))
+        self.assertIn("not the version that was reviewed", change.result["error"])
+
+    def run_job(self, job: Job, arguments: dict[str, object]) -> JobResult:
+        """Run the deployment job the way a worker does."""
+        return run_job_for_testing(job, self.admin.username, **job_arguments(run_job_for_testing, arguments))
 
     def test_steps_report_why_they_were_refused(self) -> None:
         change = self.draft()

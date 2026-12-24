@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -83,5 +85,22 @@ def sync_source_schedule(source: Source, user: Any) -> ScheduledJob | None:
             name=schedule_name,
             interval=interval_type,
             start_time=timezone.now() + delta,
-            source=str(source.pk),
+            **job_arguments(ScheduledJob.create_schedule, {"source": str(source.pk)}),
         )
+
+
+def job_arguments(launcher: Callable[..., Any], arguments: dict[str, Any]) -> dict[str, Any]:
+    """Pass job arguments the way this version of Nautobot expects them.
+
+    Nautobot 3.2 replaced loose keyword arguments with a single ``job_kwargs`` dictionary.
+
+    Args:
+        launcher: Nautobot method that queues or schedules the job.
+        arguments: Arguments of the job.
+
+    Returns:
+        Keyword arguments for ``launcher``.
+    """
+    parameter = inspect.signature(launcher).parameters.get("job_kwargs")
+    is_loose = parameter is None or parameter.kind is inspect.Parameter.VAR_KEYWORD
+    return arguments if is_loose else {"job_kwargs": arguments}

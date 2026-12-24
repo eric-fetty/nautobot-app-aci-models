@@ -123,8 +123,13 @@ class Change(PrimaryModel):
 
     @property
     def is_editable(self) -> bool:
-        """Return True while nothing has been saved, sent or submitted."""
-        return self.status in (ChangeStatusChoices.DRAFT, ChangeStatusChoices.DENIED, ChangeStatusChoices.CANCELED)
+        """Return True while nothing is saved, on the fabric, or on its way there."""
+        return self.status in (
+            ChangeStatusChoices.DRAFT,
+            ChangeStatusChoices.DENIED,
+            ChangeStatusChoices.CANCELED,
+            ChangeStatusChoices.FAILED,
+        )
 
 
 class FabricEvent(PrimaryModel):

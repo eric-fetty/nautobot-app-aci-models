@@ -89,15 +89,15 @@ def _store_audit_records(source: Source, records: list[dict[str, str]]) -> int:
             source=source, audit_id__in=[record.get("id", "") for record in records]
         ).values_list("audit_id", flat=True)
     )
-    fresh = [
+    relevant = [
         record
         for record in records
-        if record.get("id") not in known
-        and record.get("ind") in AUDIT_ACTIONS
-        and is_configuration(record.get("affected", ""))
+        if record.get("ind") in AUDIT_ACTIONS and is_configuration(record.get("affected", ""))
     ]
+    fresh = [record for record in relevant if record.get("id") not in known]
+    # Stored records count too: reads overlap, so part of a transaction can come back without its parent.
     together: dict[tuple[str, str], set[str]] = {}
-    for record in fresh:
+    for record in relevant:
         together.setdefault((record.get("txId", ""), record["ind"]), set()).add(record["affected"])
     removed = [record["affected"] for record in fresh if record["ind"] == "deletion"]
     last_values = _last_known_values(source, removed)

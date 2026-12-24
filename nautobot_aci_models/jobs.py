@@ -6,6 +6,7 @@ from typing import Any
 
 from nautobot.apps.jobs import BooleanVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
 
+from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices, SyncRunStatusChoices
 from nautobot_aci_models.intent.canonical import parse_strict_json
@@ -153,9 +154,18 @@ class AciDeployChangeJob(Job):
                 status=ChangeStatusChoices.DENIED, result={"error": obstacle}
             )
             raise PermissionError(obstacle)
-        change = deploy_change(
-            self.user, change, digest=digest.strip(), job_result=self.job_result, log=self.logger.info
-        )
+        if change.status != ChangeStatusChoices.SCHEDULED:
+            raise ValueError(f"This change is {change.get_status_display().lower()}. Deploy it from its own page.")
+        try:
+            change = deploy_change(
+                self.user, change, digest=digest.strip(), job_result=self.job_result, log=self.logger.info
+            )
+        except Exception as exc:
+            # Refused before anything was sent. Say so on the change instead of leaving it waiting.
+            Change.objects.filter(pk=change.pk, status=ChangeStatusChoices.SCHEDULED).update(
+                status=ChangeStatusChoices.FAILED, result={"error": redact_text(str(exc))}
+            )
+            raise
         output = {"change_id": str(change.pk), "status": change.status}
         for fault in change.result.get("faults", []):
             self.logger.warning("The APIC raised fault %s: %s", fault["code"], fault["message"])

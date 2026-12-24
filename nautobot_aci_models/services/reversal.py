@@ -210,9 +210,12 @@ def _restore_operations(user: Any, event: FabricEvent) -> list[dict[str, Any]]:
         for item in (record_set.records.values() if record_set else ())
         if _is_inside(item.key, event.record_key) and not why_unwritable(item.key, item.fields)
     ]
+    # Nautobot may know the object from a deployment even though no snapshot had it.
+    found = found or [item for item in records_under(user, event.record_key) if not why_unwritable(item["key"])]
     if not found:
         raise ChangeConflictError(
-            "NO_SNAPSHOT", "No snapshot from before this was removed is available, so its settings aren't known."
+            "NO_SNAPSHOT",
+            "Nautobot never read this before it was removed, so its settings aren't known. Add it again by hand.",
         )
     ordered, _findings = sort_records_topologically(found, allow_missing_external=True)
     operations = []

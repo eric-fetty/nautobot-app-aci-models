@@ -81,7 +81,7 @@ class PrepareTests(TestCase):
 
         plan = prepare(operations, {"uni/tn-shop": None})
         self.assertIn("EPG web needs bridge domain bd-web, which isn't on the APIC.", plan.blockers)
-        self.assertIn("Tenant shop isn't on the APIC.", plan.blockers)
+        self.assertIn("Tenant shop isn't on the APIC.", " ".join(plan.blockers))
 
     def test_saved_design_is_created_and_existing_objects_are_left_alone(self) -> None:
         operations = [op("noop", record(APP), record(APP))]

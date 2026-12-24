@@ -105,17 +105,20 @@ def impact_of_change(user: Any, change: Change) -> Impact:
     owners: dict[str, set[str]] = {}
     ports: list[str] = []
     new_epgs = []
+    # A record that Nautobot already has can still be missing from the fabric, which makes it new there.
+    sent = {compute_key_digest(item["key"]) for item in change.device_operations}
     for op in change.operations:
         key = op["key"]
-        if op["op"] in ("noop", "blocked"):
+        if op["op"] == "blocked" or (op["op"] == "noop" and compute_key_digest(key) not in sent):
             continue
-        if op["op"] == "create" and key[0] == "EndpointGroup":
+        is_new = op["op"] in ("create", "noop")
+        if is_new and key[0] == "EndpointGroup":
             new_epgs.append(key[2])
         if key[0] == "StaticBinding":
             ports.append(compute_key_digest(key))
         elif key[0] in _PART_OF_PARENT:
             owners.setdefault(key[1][0], set()).add(compute_key_digest(key[1]))
-        elif op["op"] != "create":
+        elif not is_new:
             owners.setdefault(key[0], set()).add(compute_key_digest(key))
     condition = Q(pk__in=[])
     for record_type, digests in owners.items():

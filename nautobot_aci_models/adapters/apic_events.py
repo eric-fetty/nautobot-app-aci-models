@@ -108,6 +108,11 @@ def locate_record(root: list[Any], dn: str) -> tuple[list[Any] | None, str]:
     return key, rest[0]
 
 
+_ACRONYMS = frozenset(
+    ("arp", "bgp", "dscp", "epg", "id", "igmp", "ip", "mac", "mld", "mtu", "nd", "pim", "qos", "vlan", "vrf")
+)
+
+
 def readable_values(vendor_class: str, rows: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Add field names and readable values to raw attribute rows.
 
@@ -136,7 +141,8 @@ def readable_values(vendor_class: str, rows: list[dict[str, str]]) -> list[dict[
 
 def _field_words(field: str) -> str:
     """Return a field name as words."""
-    return {"encap_vid": "VLAN", "primary_vid": "primary VLAN"}.get(field, field.replace("_", " "))
+    named = {"encap_vid": "VLAN", "primary_vid": "primary VLAN"}.get(field)
+    return named or " ".join(word.upper() if word in _ACRONYMS else word for word in field.split("_"))
 
 
 def _words(value: Any) -> str:

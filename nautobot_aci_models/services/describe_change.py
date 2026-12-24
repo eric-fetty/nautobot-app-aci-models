@@ -92,7 +92,7 @@ def plural(noun: str) -> str:
     Returns:
         Plural noun.
     """
-    return f"{noun[:-1]}ies" if noun.endswith("y") else f"{noun}s"
+    return f"{noun[:-1]}ies" if noun.endswith("y") and noun[-2] not in "aeiou" else f"{noun}s"
 
 
 def format_value(value: Any) -> str:
@@ -242,16 +242,17 @@ def change_outcome(change: Change) -> dict[str, str]:
     """
     result = change.result or {}
     done = local_time(change.completed_at)
-    problem = result.get("error") or "No reason was recorded."
+    problem = result.get("error") or "No reason was recorded"
+    problem = problem if problem.endswith((".", "!", "?")) else f"{problem}."
     status = ChangeStatusChoices
     messages = {
         status.DESIGN_SAVED: ("success", f"Saved in Nautobot on {done}. The fabric was not changed."),
         status.AWAITING_APPROVAL: ("info", "Waiting for approval. Nothing has been sent to the fabric."),
-        status.SCHEDULED: ("info", "The deployment is queued. This page shows the result when it finishes."),
+        status.SCHEDULED: ("info", "The deployment is queued. Refresh this page to see the result."),
         status.DEPLOYING: ("info", "Being sent to the fabric now."),
         status.DEPLOYED: ("success", f"On the fabric and confirmed on {done}, deployed by {change.deployed_by}."),
         status.PARTLY_DEPLOYED: ("warning", f"Only part of this change is on the fabric. {problem}"),
-        status.FAILED: ("danger", f"The fabric and Nautobot are unchanged. {problem}"),
+        status.FAILED: ("danger", f"Nothing was changed. {problem} Fix the cause, then compare again."),
         status.UNKNOWN: ("warning", f"Contact was lost, so the result isn't known yet. {problem}"),
         status.DENIED: ("danger", f"Not approved. Nothing was sent to the fabric. {result.get('error', '')}".strip()),
         status.CANCELED: ("secondary", "Canceled before it was deployed. You can deploy it again."),

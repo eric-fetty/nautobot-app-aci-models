@@ -7,6 +7,7 @@ from typing import Any
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import BadRequest
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views import View
@@ -14,6 +15,7 @@ from nautobot.apps.forms import BootstrapMixin, DynamicModelChoiceField
 
 from nautobot_aci_models.change_views import WORKFLOW_ERRORS, error_text
 from nautobot_aci_models.choices import DomainKindChoices
+from nautobot_aci_models.intent.canonical import CanonicalCodecError, parse_strict_json
 from nautobot_aci_models.models import ApplicationProfile, Change, Domain, EndpointGroup, Fabric
 from nautobot_aci_models.permissions import restrict_queryset
 from nautobot_aci_models.services.application_copy import Destination, draft_copy, plan_copy
@@ -23,6 +25,7 @@ from nautobot_aci_models.services.retire import add_live_endpoints, draft_retire
 from nautobot_aci_models.services.transport import TransportError
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
+_COPY_GROUPS = ("ports", "vlans", "gateways", "domains", "contexts")
 
 
 def _open_draft(request: HttpRequest, change: Change) -> HttpResponse:
@@ -253,7 +256,7 @@ class CopyView(LoginRequiredMixin, View):
                 fabric=cleaned["target_fabric"],
                 tenant=cleaned["target_tenant"] or source.tenant.name,
                 application=cleaned["target_application"] or source.name,
-                **{group: _posted(request, group) for group in ("ports", "vlans", "gateways", "domains", "contexts")},
+                **_posted(request),
             )
             change, problems = draft_copy(request.user, plan, source, destination)
         except WORKFLOW_ERRORS as exc:
@@ -294,6 +297,10 @@ class CopyView(LoginRequiredMixin, View):
         return render(request, self.template_name, context)
 
 
-def _posted(request: HttpRequest, group: str) -> dict[str, str]:
-    """Pair the old values of one group with the values the author entered."""
-    return dict(zip(request.POST.getlist(f"{group}-old"), request.POST.getlist(f"{group}-new")))
+def _posted(request: HttpRequest) -> dict[str, dict[str, str]]:
+    """Return what the author entered for each original value, by group."""
+    try:
+        mapping = parse_strict_json(request.POST.get("mapping") or "{}")
+        return {name: {str(old): str(new) for old, new in mapping.get(name, {}).items()} for name in _COPY_GROUPS}
+    except (CanonicalCodecError, AttributeError) as exc:
+        raise BadRequest("The values for the copy could not be read.") from exc

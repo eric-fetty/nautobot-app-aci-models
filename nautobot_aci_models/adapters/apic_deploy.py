@@ -557,7 +557,10 @@ def _check_containers(result: Preparation, live: LiveState, planned: set[str]) -
         if item["action"] != "delete":
             for parent in ancestors(item["dn"]):
                 if live.get(parent) is None and parent not in planned:
-                    result.blockers.append(f"{sentence(describe_dn(parent))} isn't on the APIC.")
+                    result.blockers.append(
+                        f"{sentence(describe_dn(parent))} isn't on the APIC. If Nautobot still lists it, read the "
+                        "fabric again."
+                    )
 
 
 def _check_owners(result: Preparation, live: LiveState) -> None:
@@ -647,7 +650,7 @@ def _build_tree(tenant_dn: str, items: list[dict[str, Any]]) -> dict[str, Any]:
 
     for item in items:
         if item["action"] == "restore":
-            _node(ancestors(item["dn"])[-1])["children"].append(item["raw"])
+            _node(ancestors(item["dn"])[-1])["children"].append(_attributes_first(item["raw"]))
             continue
         status = {"create": "created", "update": "modified", "delete": "deleted"}[item["action"]]
         if item["class"] in _IMPLIED_CLASSES:
@@ -657,6 +660,13 @@ def _build_tree(tenant_dn: str, items: list[dict[str, Any]]) -> dict[str, Any]:
         attributes["status"] = status
         _node(item["dn"])["attributes"] = attributes
     return {"fvTenant": _node(tenant_dn)}
+
+
+def _attributes_first(node: dict[str, Any]) -> dict[str, Any]:
+    """Put attributes before children again. APIC requires that order, and the database doesn't keep it."""
+    cls, body = next(iter(node.items()))
+    children = [_attributes_first(child) for child in body.get("children", [])]
+    return {cls: {"attributes": body["attributes"], "children": children}}
 
 
 # Checking

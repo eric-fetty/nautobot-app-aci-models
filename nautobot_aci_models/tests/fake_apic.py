@@ -18,6 +18,7 @@ class FakeApic:
         self.sent: list[dict[str, Any]] = []
         self.audit: list[dict[str, str]] = []
         self.endpoints: dict[str, list[dict[str, str]]] = {}
+        self.faults: dict[str, list[dict[str, Any]]] = {}
         # "before" loses contact without applying the request, "after" applies it first.
         self.lose_contact = ""
         self.reject = ""
@@ -46,9 +47,9 @@ class FakeApic:
         }
 
     def read_related(self, dn: str, query: str) -> list[dict[str, Any]]:
-        """Return learned endpoints; this controller never has faults."""
-        if "fvCEp" not in query:
-            return []
+        """Return learned endpoints, or prepared faults."""
+        if "faults" in query:
+            return self.faults.get(dn, [])
         return [{"fvCEp": {"attributes": item}} for item in self.endpoints.get(dn, [])]
 
     def read_audit_log(self, since: str, until: str = "") -> list[dict[str, str]]:
@@ -73,6 +74,8 @@ class FakeApic:
 
     def _apply(self, state: dict[str, dict[str, str]], node: dict[str, Any], parent: str) -> None:
         cls, content = next(iter(node.items()))
+        if next(iter(content)) != "attributes":
+            raise ChangeRejectedError("REJECTED", "Attributes are missing, they must be specified first.")
         attributes = dict(content["attributes"])
         dn = attributes.pop("dn", "") or self._name(cls, attributes, parent)
         status = attributes.pop("status", "")

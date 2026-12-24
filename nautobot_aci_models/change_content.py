@@ -96,6 +96,7 @@ def available_actions(change: Change, user: Any) -> dict[str, Any]:
         "can_edit": change.is_editable and is_author,
         "can_save_design": is_open
         and is_author
+        and change.kind not in ("put_back", "undo")
         and not any(op.get("mirrored") or op["op"] == "delete" for op in change.operations)
         and any((change.counts or {}).get(name) for name in ("create", "update")),
         "can_prepare": is_open and source is not None,
@@ -109,7 +110,7 @@ def available_actions(change: Change, user: Any) -> dict[str, Any]:
         "obstacle": obstacle if is_open and is_prepared else "",
         "is_connected": source is not None,
         "needs_approval": get_setting("require_approval"),
-        "can_withdraw": waiting and (is_author or not obstacle) and change.scheduled_job is not None,
+        "can_withdraw": waiting and (is_author or not obstacle),
         "approval": workflow,
         "can_check": change.status == ChangeStatusChoices.UNKNOWN
         or (change.status == ChangeStatusChoices.DEPLOYING and job_done),

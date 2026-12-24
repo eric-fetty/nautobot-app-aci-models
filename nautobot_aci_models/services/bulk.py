@@ -122,6 +122,7 @@ class BulkPlanner:
         self.user, self.fabric, self.domain = user, fabric, domain
         self.defaults = {name: defaults.get(name, "").strip() for name in _DEFAULTED}
         self.ports = PortResolver(user, fabric)
+        self.stated_vlans: dict[str, int] = {}
         epgs = restrict_queryset(EndpointGroup.objects.filter(fabric=fabric, epg_type="standard"), user)
         self.epgs: dict[str, list[EndpointGroup]] = {}
         for epg in epgs.select_related("application__tenant", "bridge_domain__context"):
@@ -150,9 +151,19 @@ class BulkPlanner:
         Args:
             rows: Parsed rows.
         """
+        self.stated_vlans = {}
+        for row in rows:
+            vlan = row.values.get("vlan", "")
+            if vlan.isdigit():
+                self.stated_vlans.setdefault(self._new_network_id(row), int(vlan))
         for row in rows:
             self._check_row(row)
         self._check_together(rows)
+
+    def _new_network_id(self, row: Row) -> str:
+        """Return what identifies a new network, with the shared values filled in."""
+        values = {**row.values, **{name: row.values.get(name) or self.defaults[name] for name in _DEFAULTED}}
+        return _network_name(values)
 
     def _check_row(self, row: Row) -> None:
         """Check one row by itself."""
@@ -193,12 +204,14 @@ class BulkPlanner:
     def _check_existing(self, row: Row, epg: EndpointGroup) -> None:
         """Join an existing network, using its VLAN and domain unless the row says otherwise."""
         row.epg = epg
+        common = self.epg_vlans.get(epg.pk)
         if row.vlan is None:
-            common = self.epg_vlans.get(epg.pk)
             if not common:
                 row.errors.append(f"EPG {epg.name} has no VLAN yet. Enter one.")
                 return
             row.vlan = common.most_common(1)[0][0]
+        elif common and row.vlan not in common:
+            row.warnings.append(f"This network uses VLAN {common.most_common(1)[0][0]} on its other ports.")
         if row.values.get("gateway"):
             row.warnings.append("The gateway is ignored, because this network already exists.")
         attached = self.epg_domains.get(epg.pk, [])
@@ -213,6 +226,8 @@ class BulkPlanner:
         for column in _DEFAULTED:
             row.values[column] = row.values.get(column) or self.defaults[column]
         needed = [column for column in _DEFAULTED if not row.values[column]]
+        # The VLAN of a new network only has to be entered once.
+        row.vlan = row.vlan or self.stated_vlans.get(self._new_network_id(row))
         if row.vlan is None:
             needed.insert(0, "VLAN")
         if needed:
@@ -374,7 +389,11 @@ def _network_id(row: Row) -> str:
     """Return what makes two rows the same network."""
     if row.epg is not None:
         return str(row.epg.pk)
-    values = row.values
+    return _network_name(row.values)
+
+
+def _network_name(values: dict[str, str]) -> str:
+    """Return the full name of a network that doesn't exist yet."""
     return "/".join(values.get(name, "").lower() for name in ("tenant", "application", "network"))
 
 

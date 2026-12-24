@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest import mock
 
 from django.urls import reverse
@@ -47,7 +48,7 @@ class SpreadsheetTests(ChangeTestCase):
         return planner, rows
 
     def test_mixed_rows_become_one_deployed_change(self) -> None:
-        text = "port\tnetwork\tvlan\tgateway\tTagging\n101 1/8\tweb\n101 1/8\tdb\t130\t192.0.2.1/24\nleaf-101 eth1/9\tdb\t130\t\taccess"
+        text = "port\tnetwork\tvlan\tgateway\tTagging\n101 1/8\tweb\n101 1/8\tdb\t130\t192.0.2.1/24\nleaf-101 eth1/9\tdb\t\t\taccess"
         planner, rows = self._check(text, tenant="shop", vrf="blue", application="store")
         self.assertEqual([row.errors for row in rows], [[], [], []])
         change, findings = planner.draft(rows)
@@ -89,6 +90,8 @@ class SpreadsheetTests(ChangeTestCase):
             with self.subTest(row=row.number):
                 self.assertIn(text_expected, " ".join(row.errors))
         self.assertIn("isn't in the pool", rows[3].warnings[0])
+        _planner, rows = self._check("101 1/8,web,121")
+        self.assertIn("uses VLAN 120 on its other ports", rows[0].warnings[0])
 
     def test_shared_values_and_header_are_optional(self) -> None:
         rows, problem = parse_table("101 1/8;web;120")
@@ -302,13 +305,7 @@ class CopyTests(ApplicationTestCase):
         url = reverse("plugins:nautobot_aci_models:copy")
         data = {"fabric": self.fabric.pk, "application": self.old_app.pk, "target_fabric": self.west.pk}
         self.assertContains(self.client.get(url, data), "Leaf 101 port 1/9")
-        posted = {
-            **data,
-            "domains-old": "phys",
-            "domains-new": "servers",
-            "ports-old": PORT.format(9),
-            "ports-new": "201 1/1",
-        }
-        page = self.client.post(url, posted, follow=True)
+        mapping = {"domains": {"phys": "servers"}, "ports": {PORT.format(9): "201 1/1"}}
+        page = self.client.post(url, {**data, "mapping": json.dumps(mapping)}, follow=True)
         self.assertContains(page, "Copy application legacy to west, tenant shop")
         self.assertContains(page, "Save to Nautobot")

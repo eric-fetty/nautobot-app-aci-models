@@ -1153,7 +1153,7 @@ def save_design(
 
 def _is_replay(change: Change, request_id: uuid.UUID | None, digest: str) -> bool:
     """Return True for a repeated request, and refuse anything else that is no longer a draft."""
-    if change.is_editable or change.status == ChangeStatusChoices.FAILED:
+    if change.is_editable:
         return False
     if request_id and change.commit_request_id == request_id and change.digest == digest:
         return True

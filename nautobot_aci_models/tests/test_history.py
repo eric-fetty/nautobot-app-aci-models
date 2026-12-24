@@ -13,6 +13,7 @@ from nautobot_aci_models.intent.canonical import sha256_canonical
 from nautobot_aci_models.models import EndpointGroup, FabricEvent, Finding, Observation, StaticBinding, SyncRun
 from nautobot_aci_models.services import deployer
 from nautobot_aci_models.services.history import group_events, record_snapshot_events, refresh_events
+from nautobot_aci_models.services.impact import impact_of_change
 from nautobot_aci_models.services.reconciliation import purge_expired_data
 from nautobot_aci_models.services.reversal import draft_accept, draft_enforce, draft_put_back, set_control
 from nautobot_aci_models.tests.test_changes import PORT, ChangeTestCase
@@ -97,6 +98,8 @@ class EventTests(HistoryTestCase):
         self.assertEqual(
             [(g["event"].summary, len(g["details"])) for g in groups], [("Application new added (tenant shop)", 1)]
         )
+        # The next read overlaps this one, so what was left out comes back without being new.
+        self.assertEqual(refresh_events(self.source, transport=self.apic), 0)
 
     def test_snapshots_only_add_what_the_audit_log_missed(self) -> None:
         bd, epg = "uni/tn-shop/BD-bd-web", "uni/tn-shop/ap-store/epg-epg-web"
@@ -116,7 +119,7 @@ class EventTests(HistoryTestCase):
         self.assertEqual(record_snapshot_events(run), 1)
         event = FabricEvent.objects.get(origin="snapshot")
         self.assertEqual((event.external_key, event.person), (bd, ""))
-        self.assertIn("arp flooding changed from no to yes", event.summary)
+        self.assertIn("ARP flooding changed from no to yes", event.summary)
 
     def test_deployments_are_credited_to_the_change(self) -> None:
         change = self.deploy(self.draft())
@@ -167,6 +170,14 @@ class PutBackTests(HistoryTestCase):
         self.assertEqual(self.apic.objects[self.dn(7)]["encap"], "vlan-120")
         self.assertEqual(StaticBinding.objects.filter(epg=self.epg).count(), 1)
 
+    def test_removed_port_is_restored_from_nautobot_when_no_snapshot_had_it(self) -> None:
+        del self.apic.objects[self.dn(7)]
+        self.audit(self.dn(7), "deletion")
+        refresh_events(self.source, transport=self.apic)
+        change = self.deploy(draft_put_back(self.admin, FabricEvent.objects.get()))
+        self.assertEqual(self.apic.objects[self.dn(7)]["encap"], "vlan-120")
+        self.assertEqual(impact_of_change(self.admin, change).port_total, 1)
+
     def test_drift_can_be_accepted_or_put_back(self) -> None:
         set_control(self.admin, self.tenant, in_nautobot=True)
         self.apic.objects["uni/tn-shop/BD-bd-web"]["arpFlood"] = "yes"
@@ -198,10 +209,10 @@ class PageTests(HistoryTestCase):
         with mock.patch("nautobot_aci_models.services.history.build_source_transport", return_value=self.apic):
             page = self.client.post(url, {"fabric": self.fabric.pk, "query": f"fabric={self.fabric.pk}"}, follow=True)
         self.assertContains(page, "2 new events")
-        self.assertContains(page, "arp flooding changed from no to yes")
+        self.assertContains(page, "ARP flooding changed from no to yes")
         page = self.client.get(url, {"fabric": self.fabric.pk, "person": "mlee"})
         self.assertContains(page, "Bridge domain x added")
-        self.assertNotContains(page, "arp flooding changed")
+        self.assertNotContains(page, "ARP flooding changed")
 
         event = FabricEvent.objects.get(person="jsmith")
         put_back = reverse("plugins:nautobot_aci_models:draft_from_event", kwargs={"kind": "put-back", "pk": event.pk})

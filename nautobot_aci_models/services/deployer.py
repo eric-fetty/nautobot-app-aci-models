@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from ipaddress import ip_interface
 from typing import Any
 
@@ -33,9 +34,10 @@ from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import AdapterProfileChoices, AuthorityChoices, ChangeStatusChoices
 from nautobot_aci_models.intent.canonical import canonical_json_str, compute_key_digest, sha256_canonical
 from nautobot_aci_models.intent.describe import describe_port, record_label, sentence, tenant_key
-from nautobot_aci_models.models import AciTenant, Change, Fabric, GatewaySubnet, Realization, Source
+from nautobot_aci_models.models import AciTenant, Change, Fabric, GatewaySubnet, Realization, Source, StaticBinding
 from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
 from nautobot_aci_models.services.planner import (
+    DRAFT_RETENTION_HOURS,
     ChangeConflictError,
     ChangePermissionError,
     apply_operations,
@@ -57,6 +59,13 @@ from nautobot_aci_models.services.transport import (
 # New configuration can raise faults for a few seconds while the fabric allocates IDs. Only lasting ones matter.
 FAULT_WAIT_SECONDS = 5
 FAULT_CHECKS = 4
+MAX_FAULT_READS = 5
+MAX_CHANGES_PER_QUERY = 500
+# Lifecycle states of a fault whose cause is already gone.
+_FAULT_OVER = ("soaking-clearing", "raised-clearing", "retaining")
+# Several changes are often scheduled for the same maintenance window, so each waits for its turn.
+TURN_WAIT_SECONDS = 5 * 60
+TURN_CHECK_SECONDS = 5
 _DEPLOYABLE = (
     ChangeStatusChoices.DRAFT,
     ChangeStatusChoices.AWAITING_APPROVAL,
@@ -151,7 +160,7 @@ def prepare_change(change: Change, *, transport: ApicHttpsTransport | None = Non
             if live.get(dn) is None:
                 plan.warnings.append(f"{sentence(label)} isn't on the fabric right now.")
         _capture_removed(client, change, plan)
-        plan.blockers.extend([*_orchestrated(change), *_gateway_overlaps(change)])
+        plan.blockers.extend([*_orchestrated(change), *_gateway_overlaps(change), *_vlan_conflicts(change)])
     finally:
         client.close()
     touched = {item["dn"] for item in plan.operations}
@@ -164,6 +173,11 @@ def prepare_change(change: Change, *, transport: ApicHttpsTransport | None = Non
     change.deploy_notes = {"blockers": plan.blockers, "warnings": plan.warnings}
     change.deploy_digest = compute_deploy_digest(change)
     change.prepared_at = timezone.now()
+    # An earlier attempt that was denied, canceled or refused no longer says anything about this version.
+    change.status = ChangeStatusChoices.DRAFT
+    change.result = {}
+    change.completed_at = None
+    change.purge_at = change.purge_at or timezone.now() + timedelta(hours=DRAFT_RETENTION_HOURS)
     change.save()
     return change
 
@@ -216,6 +230,40 @@ def _gateway_overlaps(change: Change) -> list[str]:
                 )
         planned.append((network, owner, context))
     return problems
+
+
+def _vlan_conflicts(change: Change) -> list[str]:
+    """Find port assignments that APIC would refuse because another EPG already has the VLAN on that port."""
+    removed = {compute_key_digest(op["key"]) for op in change.operations if op["op"] in ("delete", "withdraw")}
+    wanted: dict[tuple[str, int], list[Any]] = {}
+    problems = []
+    for op in change.operations:
+        if op["op"] not in ("create", "update") or op["key"][0] != "StaticBinding":
+            continue
+        vlan = op["after"]["fields"].get("encap_vid")
+        if op["op"] == "update" and op["before"]["fields"].get("encap_vid") == vlan:
+            continue
+        slot = (compute_key_digest(op["key"][2]), vlan)
+        if slot in wanted:
+            problems.append(_vlan_conflict(op["key"], vlan, wanted[slot]))
+        wanted[slot] = op["key"][1]
+    for start in range(0, len(wanted), MAX_CHANGES_PER_QUERY):
+        batch = dict(list(wanted.items())[start : start + MAX_CHANGES_PER_QUERY])
+        rows = StaticBinding.objects.filter(path__key_digest__in={digest for digest, _vlan in batch})
+        for row in rows.exclude(key_digest__in=removed).select_related("path", "epg__application__tenant__fabric"):
+            epg_key = batch.get((row.path.key_digest, row.encap_vid))
+            if epg_key is not None and row.epg.get_intent_key() != epg_key:
+                key = ["StaticBinding", epg_key, row.path.get_intent_key()]
+                problems.append(_vlan_conflict(key, row.encap_vid, row.epg.get_intent_key()))
+    return problems
+
+
+def _vlan_conflict(key: list[Any], vlan: int, other_epg: list[Any]) -> str:
+    """Explain one conflict."""
+    return (
+        f"VLAN {vlan} on {describe_port(key[2][2])} is wanted for {record_label(key[1])}, but "
+        f"{record_label(other_epg)} already has it there. The APIC refuses that."
+    )
 
 
 def _port_dns(operations: list[dict[str, Any]]) -> dict[str, str]:
@@ -279,7 +327,7 @@ def deploy_change(
         The updated change, always in a final state.
     """
     say = log or (lambda message: None)
-    change = _claim(user, change, digest, job_result)
+    change = _claim_in_turn(user, change, digest, job_result, say)
     client: ApicWriteTransport | None = transport
     try:
         source = apic_source(change.fabric)
@@ -308,6 +356,22 @@ def deploy_change(
 def _close(client: ApicWriteTransport | None) -> None:
     if client is not None:
         client.close()
+
+
+def _claim_in_turn(user: Any, change: Change, digest: str, job_result: Any, say: Callable[[str], None]) -> Change:
+    """Take the fabric's turn, waiting a while for a deployment that is already running."""
+    deadline = time.monotonic() + TURN_WAIT_SECONDS
+    is_waiting = False
+    while True:
+        try:
+            return _claim(user, change, digest, job_result)
+        except ChangeConflictError as exc:
+            if exc.code != "FABRIC_BUSY" or time.monotonic() >= deadline:
+                raise
+        if not is_waiting:
+            say("Another change is being deployed to this fabric. Waiting for it to finish.")
+            is_waiting = True
+        time.sleep(TURN_CHECK_SECONDS)
 
 
 def _claim(user: Any, change: Change, digest: str, job_result: Any) -> Change:
@@ -473,30 +537,38 @@ def _update_nautobot(user: Any, change: Change, outcome: dict[str, str]) -> dict
 def _faults(client: ApicHttpsTransport, change: Change) -> set[tuple[str, str]]:
     """Return the faults below each object a change touches."""
     found: set[tuple[str, str]] = set()
-    roots = {item["dn"] for item in change.device_operations if item["action"] != "delete"}
+    touched = {item["dn"] for item in change.device_operations if item["action"] != "delete"}
+    # APIC attaches the faults of a port assignment to its EPG.
+    roots = {ancestors(dn)[-1] if class_of(dn) == "fvRsPathAtt" else dn for dn in touched}
     roots = {dn for dn in roots if not roots.intersection(ancestors(dn))}
-    for dn in sorted(roots)[:20]:
+    if len(roots) > MAX_FAULT_READS:
+        roots = {"/".join(dn.split("/")[:2]) for dn in roots}
+    for dn in sorted(roots):
         try:
             rows = client.read_related(dn, "rsp-subtree-include=faults,no-scoped&rsp-subtree=full")
         except TransportError:
             return found
         for row in rows:
-            fault = row.get("faultInst", {}).get("attributes", {})
-            if fault.get("severity") in ("critical", "major", "minor", "warning"):
-                found.add((str(fault.get("code")), str(fault.get("descr"))))
+            # Problems on a switch port are reported as faultDelegate, everything else as faultInst.
+            fault = (row.get("faultInst") or row.get("faultDelegate") or {}).get("attributes", {})
+            is_over = fault.get("lc") in _FAULT_OVER
+            if fault.get("severity") in ("critical", "major", "minor", "warning") and not is_over:
+                found.add((str(fault.get("code")), str(fault.get("descr")).removeprefix("Fault delegate: ")))
     return found
 
 
 def _new_faults(client: ApicHttpsTransport, change: Change, before: set[tuple[str, str]]) -> list[dict[str, str]]:
-    """Return faults the APIC raised after the change."""
-    lasting: set[tuple[str, str]] | None = None
+    """Return faults the APIC raised after the change, once two reads in a row agree."""
+    previous: set[tuple[str, str]] | None = None
+    lasting: set[tuple[str, str]] = set()
     for _attempt in range(FAULT_CHECKS):
         time.sleep(FAULT_WAIT_SECONDS)
         current = _faults(client, change) - before
-        lasting = current if lasting is None else lasting & current
-        if not lasting:
+        lasting = current & previous if previous is not None else current
+        if current == previous:
             break
-    return [{"code": code, "message": redact_text(text)} for code, text in sorted(lasting or ())][:50]
+        previous = current
+    return [{"code": code, "message": redact_text(text)} for code, text in sorted(lasting)][:50]
 
 
 def check_outcome(user: Any, change: Change, *, transport: ApicHttpsTransport | None = None) -> Change:

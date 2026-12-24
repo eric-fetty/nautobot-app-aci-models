@@ -24,6 +24,7 @@ from nautobot_aci_models.choices import ChangeStatusChoices
 from nautobot_aci_models.models import Change
 from nautobot_aci_models.services.deployer import compute_deploy_digest, deploy_obstacle
 from nautobot_aci_models.services.planner import ChangeConflictError, ChangePermissionError
+from nautobot_aci_models.services.schedules import job_arguments
 
 JOB_MODULE = "nautobot_aci_models.jobs"
 DEPLOY_JOB = "AciDeployChangeJob"
@@ -136,7 +137,7 @@ def request_deployment(user: Any, change: Change, *, digest: str, start_time: da
             name=f"Deploy: {str(change)[:150]} ({str(change.pk)[:8]}, {timezone.now():%Y-%m-%d %H:%M:%S})",
             start_time=start_time or timezone.now(),
             interval=JobExecutionType.TYPE_FUTURE if start_time else JobExecutionType.TYPE_IMMEDIATELY,
-            **arguments,
+            **job_arguments(ScheduledJob.create_schedule, arguments),
         )
         needs_approval = schedule.has_approval_workflow_definition()
         if get_setting("require_approval") and not needs_approval:
@@ -154,7 +155,7 @@ def request_deployment(user: Any, change: Change, *, digest: str, start_time: da
         schedule.delete()
         change.status = ChangeStatusChoices.SCHEDULED
         change.save()
-    change.job_result = JobResult.enqueue_job(job, user, job_kwargs=arguments)
+    change.job_result = JobResult.enqueue_job(job, user, **job_arguments(JobResult.enqueue_job, arguments))
     # The job may already have finished, so only its own field is written.
     Change.objects.filter(pk=change.pk).update(job_result=change.job_result)
     return change
@@ -188,7 +189,14 @@ def withdraw_request(user: Any, change: Change) -> Change:
         raise ChangeConflictError("NOT_WAITING", "This change isn't waiting to be deployed.")
     schedule = change.scheduled_job
     if schedule is None:
-        raise ChangeConflictError("ALREADY_USED", "This deployment is already starting.")
+        # The job checks the status before it does anything, so a queued job finds out that it was canceled.
+        canceled = Change.objects.filter(pk=change.pk, status=ChangeStatusChoices.SCHEDULED).update(
+            status=ChangeStatusChoices.CANCELED, last_updated=timezone.now()
+        )
+        if not canceled:
+            raise ChangeConflictError("ALREADY_USED", "This deployment has already started.")
+        change.refresh_from_db()
+        return change
     pending = schedule.associated_approval_workflows.filter(current_state=ApprovalWorkflowStateChoices.PENDING).first()
     if pending is not None:
         pending.cancel(user, "Withdrawn in Nautobot ACI Models.")
