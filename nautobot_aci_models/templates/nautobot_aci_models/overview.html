@@ -7,10 +7,15 @@
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h1 class="mb-0">Cisco ACI Overview</h1>
             <div class="d-flex gap-2">
-                {% if can_create_fabric %}
-                    <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary">Create Fabric</a>
+                {% if not is_zero_state %}
+                    <a href="{% url 'plugins:nautobot_aci_models:new_change' %}" class="btn btn-primary">New Change</a>
+                    {% if perms.nautobot_aci_models.view_fabricevent %}
+                        <a href="{% url 'plugins:nautobot_aci_models:what_changed' %}" class="btn btn-outline-primary">What Changed</a>
+                    {% endif %}
                 {% endif %}
-                <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary">Design Wizard</a>
+                {% if can_create_fabric %}
+                    <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-outline-primary">Create Fabric</a>
+                {% endif %}
                 <a href="{% url 'plugins:nautobot_aci_models:settings' %}" class="btn btn-outline-primary" title="Settings">
                     <span class="mdi mdi-cog" aria-hidden="true"></span>
                     <span class="visually-hidden">Settings</span>
@@ -29,8 +34,8 @@
                 </div>
                 <div class="card-body">
                     <p class="mb-3">
-                        No ACI Fabrics or Multi-Site Orchestrators are visible yet. Start offline without a controller,
-                        import a validated <code>nautobot-aci/intent/v1</code> document, or connect a read-only APIC/NDO/ND source.
+                        There are no fabrics here yet. Connect an APIC to bring in the fabric you already run, or start with an
+                        empty fabric and design it before it exists.
                     </p>
                     <div class="row g-3">
                         <div class="col-md-3">
@@ -50,16 +55,16 @@
                             <div class="card h-100">
                                 <div class="card-body">
                                     <h2 class="h5">Design a Network</h2>
-                                    <p class="small">Once a fabric exists, add networks to its ports step by step and review every change before it is saved.</p>
-                                    <a href="{% url 'plugins:nautobot_aci_models:wizard' %}" class="btn btn-outline-primary btn-sm">Open Design Wizard</a>
+                                    <p class="small">Once a fabric exists, add networks, copy applications, or retire them. You review every change first.</p>
+                                    <a href="{% url 'plugins:nautobot_aci_models:new_change' %}" class="btn btn-outline-primary btn-sm">New Change</a>
                                 </div>
                             </div>
                         </div>
                         <div class="col-md-3">
                             <div class="card h-100">
                                 <div class="card-body">
-                                    <h2 class="h5">Connect Read-Only Controller</h2>
-                                    <p class="small">Read an existing APIC and create its fabric, tenants, EPGs, and ports here. Nothing on the controller is changed.</p>
+                                    <h2 class="h5">Connect an APIC</h2>
+                                    <p class="small">Read an existing APIC and create its fabric, tenants, EPGs, and ports here. Reading never changes the APIC.</p>
                                     {% if can_manage_sources %}
                                         <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-outline-primary btn-sm">Add Discovery Source</a>
                                     {% else %}
@@ -162,6 +167,30 @@
                     </div>
                 </div>
             </div>
+
+            {% if recent_events %}
+                <div class="card mb-4">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <strong>What Changed</strong>
+                        <a href="{% url 'plugins:nautobot_aci_models:what_changed' %}" class="small">View All</a>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0">
+                            <thead><tr><th>When</th><th>What</th><th>Who</th><th>Fabric</th></tr></thead>
+                            <tbody>
+                                {% for event in recent_events %}
+                                    <tr>
+                                        <td class="text-nowrap">{{ event.occurred_at|date:"M j, H:i" }}</td>
+                                        <td>{{ event.summary }}</td>
+                                        <td>{% if event.change %}<a href="{{ event.change.get_absolute_url }}">{{ event.change }}</a>{% else %}{{ event.person|default:"Unknown" }}{% endif %}</td>
+                                        <td>{{ event.fabric.key }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% endif %}
 
             <div class="card mb-4">
                 <div class="card-header d-flex justify-content-between align-items-center">

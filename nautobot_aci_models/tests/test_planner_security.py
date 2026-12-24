@@ -1,4 +1,4 @@
-"""Object permissions, digest integrity, merge semantics and recipe behavior of review plans."""
+"""Object permissions, digest integrity, merge semantics and recipe behavior of changes."""
 
 from __future__ import annotations
 

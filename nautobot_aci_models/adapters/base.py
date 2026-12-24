@@ -145,7 +145,6 @@ class BaseVendorAdapter:
 
     profile_id: str = ""
     product: str = ""
-    schema_name: str = ""
     datasets: tuple[str, ...] = ()
     default_datasets: tuple[str, ...] = ()
     # Datasets that can be limited to one tenant with scope ``tenant:<name>``.

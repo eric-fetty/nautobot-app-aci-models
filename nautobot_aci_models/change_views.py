@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
 
 from django import forms
 from django.contrib import messages
@@ -390,16 +389,3 @@ class DraftFromEventView(LoginRequiredMixin, View):
             messages.error(request, error_text(exc))
             return redirect(back)
         return redirect(change.get_absolute_url())
-
-
-def what_changed_url(fabric: Fabric, **filters: Any) -> str:
-    """Return a link to the timeline of a fabric.
-
-    Args:
-        fabric: Fabric.
-        filters: Extra filters.
-
-    Returns:
-        URL.
-    """
-    return f"{reverse('plugins:nautobot_aci_models:what_changed')}?{urlencode({'fabric': fabric.pk, **filters})}"

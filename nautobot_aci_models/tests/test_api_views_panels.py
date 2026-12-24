@@ -40,7 +40,7 @@ class RestWorkflowAndApiTests(APITestCase):
         self.user.is_superuser = True
         self.user.save()
 
-    def test_rest_intent_schema_plan_preview_commit_and_export_artifact(self) -> None:
+    def test_rest_schema_draft_and_save(self) -> None:
         # 1. Intent schema endpoint
         resp_schema = self.client.get(reverse("plugins-api:nautobot_aci_models-api:intent-schema"), **self.header)
         self.assertEqual(resp_schema.status_code, 200)

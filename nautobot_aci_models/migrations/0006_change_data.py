@@ -17,6 +17,9 @@ def forward(apps, schema_editor):
     for old, new in _STATUSES.items():
         changes.filter(status=old).update(status=new)
     changes.exclude(status="draft").update(purge_at=None)
+    for change in changes.filter(title="").only("pk", "title", "created"):
+        change.title = f"Design from {change.created:%Y-%m-%d %H:%M}"
+        change.save(update_fields=["title"])
     changes.filter(status="draft").update(purge_at=timezone.now() + timedelta(days=1))
 
     content_types = apps.get_model("contenttypes", "ContentType").objects.using(alias)

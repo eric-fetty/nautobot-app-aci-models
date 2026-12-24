@@ -93,7 +93,7 @@ class DetailContentTests(TestCase):
         save_design(self.admin, change, digest=change.digest)
         change.refresh_from_db()
         viewer = User.objects.create_user(username="aci_plan_viewer", password="pass")
-        permission = ObjectPermission.objects.create(name="view plans only", actions=["view"])
+        permission = ObjectPermission.objects.create(name="view changes only", actions=["view"])
         permission.object_types.add(ContentType.objects.get_for_model(Change))
         permission.users.add(viewer)
         self.client.force_login(viewer)

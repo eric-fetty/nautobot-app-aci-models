@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.urls import reverse
 from django.utils import timezone
-from nautobot.apps.testing import TestCase
+from nautobot.apps.testing import TestCase, run_job_for_testing
 from nautobot.extras.choices import ApprovalWorkflowStateChoices
 from nautobot.extras.models import (
     ApprovalWorkflowDefinition,
@@ -36,6 +36,7 @@ from nautobot_aci_models.models import (
     Domain,
     EndpointGroup,
     Fabric,
+    FabricEvent,
     FabricNode,
     GatewaySubnet,
     Ownership,
@@ -386,6 +387,55 @@ class ApprovalTests(ChangeTestCase):
         self.assertEqual((change.status, change.scheduled_job.start_time), ("scheduled", start))
 
 
+class JobAndApiTests(ChangeTestCase):
+    """The same steps through the Job and the REST API."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for target in ("build_source_transport", "build_deploy_transport"):
+            patcher = mock.patch.object(deployer, target, return_value=self.apic)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.url = "/api/plugins/nautobot-aci-models/changes/"
+
+    def call(self, change: Change, step: str, **data: object) -> object:
+        """Run one step through the REST API."""
+        return self.client.post(f"{self.url}{change.pk}/{step}/", data, content_type="application/json")
+
+    def test_change_is_prepared_queued_deployed_by_the_job_and_undone(self) -> None:
+        refresh_job_model_from_job_class(Job, AciDeployChangeJob)
+        job = Job.objects.get(job_class_name="AciDeployChangeJob")
+        job.enabled = True
+        job.validated_save()
+        change = self.draft()
+        prepared = self.call(change, "prepare").json()
+        self.assertEqual(prepared["blockers"], [])
+        with mock.patch.object(JobResult, "enqueue_job", return_value=None):
+            response = self.call(change, "deploy", digest=prepared["deploy_digest"])
+        self.assertEqual((response.status_code, response.json()["status"]), (200, "scheduled"), response.content)
+        job.refresh_from_db()
+        result = run_job_for_testing(job, self.admin.username, change=change.pk, digest=change.digest)
+        self.assertEqual(result.status, "FAILURE")
+        self.assertEqual(self.apic.sent, [])
+        kwargs = {"change": change.pk, "digest": prepared["deploy_digest"]}
+        result = run_job_for_testing(job, self.admin.username, **kwargs)
+        self.assertEqual(result.status, "SUCCESS", result.traceback)
+        change.refresh_from_db()
+        self.assertEqual((change.status, change.job_result_id), ("deployed", result.pk))
+        undo = self.call(change, "undo")
+        self.assertEqual((undo.status_code, undo.json()["status"]), (200, "draft"), undo.content)
+
+    def test_steps_report_why_they_were_refused(self) -> None:
+        change = self.draft()
+        self.assertEqual(self.call(change, "undo").status_code, 409)
+        self.assertEqual(self.call(change, "deploy", digest="0" * 64).status_code, 409)
+        self.apic.unreadable = True
+        self.assertEqual(self.call(change, "prepare").status_code, 502)
+        other = User.objects.create_user(username="aci_nobody", password="pass")
+        self.client.force_login(other)
+        self.assertEqual(self.call(change, "prepare").status_code, 404)
+
+
 class ImpactAndPageTests(ChangeTestCase):
     """What people read before they decide."""
 
@@ -423,6 +473,24 @@ class ImpactAndPageTests(ChangeTestCase):
         ticket = render_ticket(self.admin, Change.objects.get(pk=change.pk))
         for text in ("## Impact", "Affects 1 EPG and 1 port.", "no -> yes", "## Rollback"):
             self.assertIn(text, ticket)
+
+    def test_record_pages_link_to_impact_history_and_control(self) -> None:
+        FabricEvent.objects.create(
+            source=self.source,
+            occurred_at=timezone.now(),
+            action="modified",
+            summary="Port 1/7 moved to VLAN 121 in EPG epg-web.",
+            person="dana",
+            external_key=self.dn(7),
+            external_key_digest="0" * 64,
+            origin="audit",
+        )
+        page = self.client.get(self.epg.get_absolute_url())
+        self.assertContains(page, "Port 1/7 moved to VLAN 121")
+        self.assertContains(page, reverse("plugins:nautobot_aci_models:impact", args=("endpointgroup", self.epg.pk)))
+        self.assertContains(self.client.get(self.tenant.get_absolute_url()), "Who Is In Charge")
+        self.assertNotContains(self.client.get(self.vrf.get_absolute_url()), "Port 1/7 moved")
+        self.assertContains(self.client.get(reverse("plugins:nautobot_aci_models:overview")), "moved to VLAN 121")
 
     def test_other_peoples_drafts_are_private(self) -> None:
         change = self.draft()

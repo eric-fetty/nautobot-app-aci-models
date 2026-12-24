@@ -1,4 +1,4 @@
-"""Pure-Python Cisco NDO 4.4(x) adapter, site-realization comparator, and allowlisted template renderer."""
+"""Pure-Python Cisco NDO 4.4(x) adapter and site-realization comparator."""
 
 from __future__ import annotations
 
@@ -26,11 +26,10 @@ _ALLOWLISTED_TEMPLATE_OBJECT_KINDS = frozenset(
 
 
 class NdoAdapter(BaseVendorAdapter):
-    """Pure Cisco NDO 4.4(x) decoder and allowlisted application-template renderer."""
+    """Pure Cisco NDO 4.4(x) decoder and comparator."""
 
     profile_id = "ndo-4.4"
     product = "NDO"
-    schema_name = "nautobot-aci/ndo-plan/v1"
     api_prefix = "/mso/api/v1"
     # Only resources that decode() understands; application templates arrive inside their schema.
     datasets = ("sites", "schemas")

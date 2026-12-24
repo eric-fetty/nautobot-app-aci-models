@@ -30,6 +30,7 @@ from nautobot_aci_models.models import (
     SyncRun,
 )
 from nautobot_aci_models.permissions import can_manage_source, restrict_queryset
+from nautobot_aci_models.record_content import record_buttons, record_panels
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 from nautobot_aci_models.tables import TABLES_BY_MODEL
 
@@ -372,13 +373,15 @@ def build_detail_content(model_cls: type[Model]) -> ObjectDetailContent:
     if builder is not None:
         return builder()
     content = ObjectDetailContent(
+        extra_buttons=record_buttons(model_cls),
         panels=(
             ObjectFieldsPanel(
                 section=SectionChoices.LEFT_HALF,
                 weight=100,
                 exclude_fields=_INTERNAL_FIELDS,
             ),
-        )
+            *record_panels(model_cls),
+        ),
     )
     if model_cls in INTENT_MODEL_REGISTRY.values():
         # Saving or deleting a record owned by a controller always fails, so do not offer it.

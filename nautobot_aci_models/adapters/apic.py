@@ -1,4 +1,4 @@
-"""Pure-Python Cisco APIC 6.0(x) - 6.2(x) adapter, allowlisted renderer, and read-back comparator."""
+"""Pure-Python Cisco APIC 6.0(x) - 6.2(x) adapter: decoding and comparison."""
 
 from __future__ import annotations
 
@@ -284,10 +284,9 @@ _RECORD_TYPE_DATASETS: dict[str, frozenset[str]] = {
 
 
 class ApicAdapter(BaseVendorAdapter):
-    """Pure Cisco APIC 6.0(x) - 6.2(x) decoder, allowlisted renderer, and read-back comparator."""
+    """Pure Cisco APIC 6.0(x) - 6.2(x) decoder and comparator."""
 
     product = "APIC"
-    schema_name = "nautobot-aci/apic-plan/v1"
     datasets = tuple(APIC_DATASET_CLASSES)
     # Everything population reads. Services (faults and health) and distribution are opt-in.
     default_datasets = ("inventory", "access", "ports", "tenant", "policy", "external", "routing")

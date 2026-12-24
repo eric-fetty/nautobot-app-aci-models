@@ -418,7 +418,7 @@ class Ownership(PrimaryModel):
 
 
 class Finding(PrimaryModel):
-    """Persisted validation, capability, or drift diagnostic linked to a root and optional plan or sync run."""
+    """Persisted validation, capability, or drift diagnostic linked to a root and optional change or sync run."""
 
     natural_key_field_names = ["pk"]
 
@@ -444,7 +444,7 @@ class Finding(PrimaryModel):
         null=True,
         blank=True,
         related_name="findings",
-        verbose_name="Review Plan",
+        verbose_name="Change",
     )
     sync_run = models.ForeignKey(
         to="nautobot_aci_models.SyncRun",

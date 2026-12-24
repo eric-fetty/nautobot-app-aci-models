@@ -47,6 +47,7 @@ from nautobot_aci_models.models import (
     Change,
     Contract,
     Fabric,
+    FabricEvent,
     Finding,
     Source,
     StaticBinding,
@@ -189,6 +190,9 @@ class OverviewDashboardView(LoginRequiredMixin, View):
         )
         context = {
             **metrics,
+            "recent_events": restrict_queryset(FabricEvent.objects.filter(is_detail=False), request.user)
+            .select_related("fabric", "change")
+            .order_by("-occurred_at")[:5],
             "can_create_fabric": has_model_perm(request.user, Fabric, "add"),
             "can_manage_sources": has_model_perm(request.user, Source, "add"),
             "selected_fabric": fabric_id or "",

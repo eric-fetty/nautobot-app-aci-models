@@ -55,7 +55,7 @@ class UiBoundaryTests(TestCase):
             AciTenant.objects.filter(pk=self.tenant.pk).delete()
 
     def test_operational_records_have_no_write_pages(self) -> None:
-        for name in ("change_edit", "artifact_delete", "syncrun_edit", "finding_delete"):
+        for name in ("change_edit", "syncrun_edit", "finding_delete"):
             with self.subTest(name=name), self.assertRaises(NoReverseMatch):
                 self.url(name, pk=self.fabric.pk)
         for name in ("change_add", "finding_add"):

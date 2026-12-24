@@ -96,7 +96,7 @@ REMEDIATION_GUIDE: dict[str, str] = {
     FindingCode.REDACTED_SECRET: "Never store credentials or secrets in intent records; bind a Nautobot SecretsGroup instead.",
     FindingCode.VSAN_CONFLICT: "Ensure the VSAN belongs to the FC domain pool and does not conflict on the Bridge Domain or cross spines.",
     FindingCode.ACTIVE_WORKLOAD_VLAN_CHANGE: "Coordinate VLAN changes with active container/VMM network attachments before applying.",
-    FindingCode.GATEWAY_CUTOVER_REQUIRED: "Confirm explicit L3 gateway cutover plan before enabling unicast routing on a migrated Bridge Domain.",
+    FindingCode.GATEWAY_CUTOVER_REQUIRED: "Agree when the gateway moves before enabling unicast routing on a migrated Bridge Domain.",
 }
 
 

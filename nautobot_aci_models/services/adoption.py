@@ -1,4 +1,4 @@
-"""Build reviewed track/adopt plans from a complete collection run."""
+"""Draft track and adopt changes from a complete collection run."""
 
 from __future__ import annotations
 

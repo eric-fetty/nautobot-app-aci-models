@@ -42,6 +42,7 @@ from nautobot_aci_models.models import (
     Source,
 )
 from nautobot_aci_models.permissions import can_manage_source, has_model_perm, restrict_queryset, user_can_access_object
+from nautobot_aci_models.services.describe_change import headline
 from nautobot_aci_models.services.exporter import load_core_aliases, serialize_model_instance
 from nautobot_aci_models.services.reconciliation import adopt_or_track_object
 
@@ -547,7 +548,7 @@ def store_change(
     input_digest = sha256_canonical(document)
     # Clean up here too, so previews never pile up on sites that don't schedule the cleanup job.
     Change.objects.filter(created_by=user, purge_at__lt=timezone.now()).delete()
-    change = Change.objects.create(
+    change = Change(
         fabric=root_obj if isinstance(root_obj, Fabric) else None,
         orchestrator=root_obj if isinstance(root_obj, Orchestrator) else None,
         root_key=root_key,
@@ -569,6 +570,9 @@ def store_change(
         operations=operations,
         normalized_document=document,
     )
+    # Callers that know the purpose replace this with something more specific.
+    change.title = headline(change)[:255]
+    change.save()
 
     # Persist findings linked to this change
     for f in findings:

@@ -4,7 +4,7 @@
     const root = document.getElementById("aci-wizard");
     const form = document.getElementById("aci-wizard-form");
 
-    // A second submit would only report that the plan is already committed.
+    // A second submit would only report that the change is already saved.
     root?.querySelectorAll("form[data-submit-once]").forEach((item) => {
         item.addEventListener("submit", (event) => {
             if (!event.defaultPrevented) {
@@ -369,7 +369,7 @@
     // ----- Events -----
 
     const discardReview = () => {
-        // The reviewed plan no longer matches the form, so it must not be saved.
+        // The reviewed change no longer matches the form, so it must not be saved.
         one('[data-step-panel="4"]')?.remove();
         hasReview = false;
         render();

@@ -1,4 +1,4 @@
-"""Drift comparison, staleness, run outcomes, adoption plans and schedules."""
+"""Drift comparison, staleness, run outcomes, adoption changes and schedules."""
 
 from __future__ import annotations
 
