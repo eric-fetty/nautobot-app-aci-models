@@ -135,7 +135,7 @@
                         <div class="card-body">
                             <div class="text-muted small">Unmapped Nodes</div>
                             <div class="h3 mb-1">{{ kpis.unmapped_nodes }}</div>
-                            <a href="{% url 'plugins:nautobot_aci_models:fabricnode_list' %}" class="small">View All ({{ kpis.total_nodes }})</a>
+                            <a href="{% url 'plugins:nautobot_aci_models:fabricnode_list' %}?has_device=False{% if selected_fabric %}&amp;fabric={{ selected_fabric }}{% endif %}" class="small">View Unmapped</a>
                         </div>
                     </div>
                 </div>

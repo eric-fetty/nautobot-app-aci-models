@@ -250,6 +250,11 @@ class FilterResultTests(TestCase):
             with self.subTest(params=params):
                 self.assertEqual(self.found(StaticBinding, **params), expected)
 
+    def test_overview_opens_the_unmapped_switches_of_the_chosen_fabric(self) -> None:
+        fabric = self.east["fabric"]
+        page = self.client.get(reverse("plugins:nautobot_aci_models:overview"), {"fabric": fabric.pk})
+        self.assertContains(page, f"?has_device=False&amp;fabric={fabric.pk}")
+
     def test_switches_are_found_by_node_id(self) -> None:
         found = FILTERSETS_BY_MODEL[FabricNode]({"q": "103"}, FabricNode.objects.all()).qs
         self.assertCountEqual(found, [self.east["leaves"][2], self.west["leaves"][2]])
