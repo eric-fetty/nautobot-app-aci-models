@@ -6,7 +6,7 @@ If your fabric already exists, you do not have to type it in. The app can read a
 - **It previews first.** The job starts in dry-run mode and tells you what it would create.
 - **It leaves your work alone.** Records you made yourself are never changed. Differences are reported instead.
 - **It never deletes.** Objects that disappear from the APIC are marked stale.
-- **It leaves your inventory alone.** Devices, interfaces, and addresses are untouched, unless you [ask for them](#fill-in-nautobots-own-inventory).
+- **It leaves your inventory alone.** ACI records are linked to devices, VRFs, and VLANs that match exactly, but those objects are not changed. New ones are created only if you [ask for them](#fill-in-nautobots-own-inventory).
 
 This works for APIC. The app can also read NDO and Nexus Dashboard, but it only lists what it found. It cannot compare their settings or populate from them.
 
@@ -134,7 +134,7 @@ Open the source page and select the newest run. It shows what was compared, what
 
 ![Collection run with populated record counts](../images/discovery-run.png)
 
-The new records have the authority **Discovered**, which means they follow the APIC. You can view and trace them, and [change them on the fabric](changes.md). To edit them only in Nautobot, or link them to a device or VLAN, [take them over](#take-over-a-discovered-record) first.
+The new records have the authority **Discovered**, which means they follow the APIC. You can view and trace them, and [change them on the fabric](changes.md). To edit them only in Nautobot, [take them over](#take-over-a-discovered-record) first. Linking them to devices, VRFs, and VLANs works without that: see the [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory).
 
 The same run also starts the history on the [What Changed](what_changed.md) page.
 
@@ -153,7 +153,7 @@ A real fabric often contains leftovers and mistakes. When a record cannot be cre
 | `MISSING_PROTECTION_GROUP` | Ports use a vPC pair, but APIC has no vPC protection group for those two leaves. The ports were imported, and show both leaves | Create the group in APIC. If you cannot, add it under **Cisco ACI > vPC Protection Groups** with an unused group ID, then populate again |
 | `UNREGISTERED_NODE` | Configuration names a switch that has not joined the fabric. A placeholder named `node-<ID>` was created so its bindings are not lost | Nothing, if the switch is planned. Its real name and serial number replace the placeholder after it joins |
 | `UNSUPPORTED_CLASS` | This APIC release does not have some of the data that the app can read | Nothing |
-| `CORE_NOT_LINKED` | A device, address, or VLAN could not be linked or created. See [Fill in Nautobot's own inventory](#fill-in-nautobots-own-inventory) | The message says what is missing |
+| `CORE_NOT_LINKED` | Several Nautobot objects could fit, or one could not be created. See [Fill in Nautobot's own inventory](#fill-in-nautobots-own-inventory) | The message says what is missing. If it asks you to choose, open the fabric's [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) |
 
 Findings close by themselves when a later run no longer sees the problem.
 
@@ -180,42 +180,51 @@ To compare without updating anything, use **Compare Only**. Leave **Populate Aft
 
 ## Fill in Nautobot's own inventory
 
-By default, population creates ACI records only. It can also connect them to Nautobot's devices, interfaces, IP addresses, prefixes, VLANs, and cables. Edit the discovery source and choose **Nautobot Inventory**:
+Population connects ACI records to Nautobot's devices, interfaces, VRFs, IP addresses, prefixes, VLANs, and cables. To change that, edit the discovery source and choose **Nautobot Inventory**:
 
 | Setting | What happens |
 | --- | --- |
-| **Off** | Nothing. This is the default |
-| **Link existing objects** | ACI records are linked to objects that already exist. Those objects are not changed |
+| **Off** | Nothing. You can still link from the [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) |
+| **Link existing objects** | ACI records are linked to objects that already exist, if exactly one fits. Those objects are not changed. This is the default for new sources. Existing sources keep their setting |
 | **Link, create and fill in blanks** | Missing objects are also created, and blank fields are filled in |
 
-In both modes, the app never overwrites a value, never deletes, and never guesses:
+In both modes, the app never overwrites a value, never deletes, and never guesses. When several objects fit, it asks on the [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) and remembers the answer:
 
 | Object | How it is matched | What creating it needs |
 | --- | --- | --- |
+| APIC controller | The same external integration or address, or the devices it runs on | Never created |
 | Device | Serial number. Never by name | A role for that kind of node, a location, and a device type with exactly that model name or part number |
 | Interface, port channel | Device and name. `Ethernet1/7` and `eth1/7` are the same | The device. Interfaces get the type **Other**, because APIC reports only the speed in use |
 | Software version | Release and platform | A platform on the device |
-| Prefix, IP address | Exact address and mask in the namespace | An **IPAM Namespace** on the source |
-| VLAN group | Named after the fabric and pool, such as `east-servers` | Nothing |
-| VLAN | Group and VLAN ID | Nothing. Only VLANs that ports use are created |
+| VRF | A name that only one VRF in Nautobot and one in the fabric has | A namespace chosen for the ACI tenant |
+| Business tenant | Name | Created only from the Mapping Checklist |
+| Prefix, IP address | Exact address and mask in the namespace of the VRF | A linked VRF, or an **IPAM Namespace** on the source |
+| VLAN group | Named after the controller and ACI tenant, such as `east:shop`, or only the tenant, such as `shop`. Without one, named after the fabric and pool, such as `east-servers` | Nothing. New ones are named after the controller, or the fabric if it has none, and the tenant |
+| VLAN | VLAN ID in the group of the tenant or pool | Nothing. Only VLANs that ports use are created |
 | Cable | Both ends are known interfaces | Neither end has a cable yet |
-| VRF, tenant | Only when [you map them](#map-vrfs-and-tenants) | Never created |
 | Line cards, power supplies, fans, optics | Device and name | **Include Hardware Components** on the source |
 
 Before you choose the third setting, run the job with **Dry Run** selected. The log lists what would be created, and why anything would be left out.
 
 Everything also needs *your* permission on the Nautobot objects. If another discovery tool manages an object, its fields are not filled in.
 
-### Map VRFs and tenants
+A link stays until the APIC itself contradicts it. If a switch is replaced, for example, its record moves to the device with the new serial number.
 
-A VRF called `prod` in ACI is not always the VRF called `prod` in IPAM, so you have to say which is which. Go to **Cisco ACI > Core Aliases** and add one for each:
+### Decide once
+
+Decisions from the [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) are stored under **Cisco ACI > Core Aliases**, and every run applies them. Scripts can add them there too:
 
 | Core Model Label | Portable Alias | Local Core Object UUID |
 | --- | --- | --- |
 | `ipam.vrf` | ACI tenant and VRF, such as `shop/prod` | The VRF's UUID |
+| `ipam.namespace` | `tenant:` and the ACI tenant, such as `tenant:shop` | The namespace of all VRFs of that tenant |
+| `ipam.vlangroup` | `tenant:shop`, or `pool:servers` for a VLAN pool | The VLAN group's UUID |
 | `tenancy.tenant` | ACI tenant, such as `shop` | The tenant's UUID |
+| `dcim.device` | `node-` and the node ID, such as `node-101` | The device's UUID |
 
-Addresses in a mapped VRF go to that VRF's namespace. The others go to the source's namespace. A namespace can hold each network only once, so if two VRFs use the same network, map at least one of them.
+To say that nothing belongs there, select **Not Needed** and leave the UUID empty.
+
+Addresses go to the namespace of their VRF. The others go to the source's namespace. A namespace can hold each network only once, so if two VRFs use the same network, link at least one of them.
 
 ## Take over a discovered record
 

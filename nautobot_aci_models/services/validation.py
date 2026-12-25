@@ -26,7 +26,6 @@ from nautobot_aci_models.intent.codes import FindingCode, FindingItem, FindingSe
 from nautobot_aci_models.intent.graph import detect_graph_cycles
 from nautobot_aci_models.models import (
     AccessPath,
-    BridgeDomain,
     ContainerMapping,
     Context,
     ContractBinding,
@@ -570,56 +569,3 @@ def validate_orchestrator(orchestrator: Orchestrator) -> list[FindingItem]:
             )
 
     return findings
-
-
-def build_core_mapping_checklist(fabric: Fabric) -> list[dict[str, Any]]:
-    """Build an actionable checklist of unmapped Nautobot core inventory items for a Fabric.
-
-    Args:
-        fabric: Target ``Fabric`` instance.
-
-    Returns:
-        List of mapping checklist entries with model, count, and native creation guidance.
-    """
-    unmapped_nodes = FabricNode.objects.filter(fabric_id=fabric.pk, device__isnull=True).count()
-    unmapped_contexts = Context.objects.filter(fabric_id=fabric.pk, vrf__isnull=True).count()
-    unmapped_bds = BridgeDomain.objects.filter(fabric_id=fabric.pk, unicast_routing=True, subnets__isnull=True).count()
-    unmapped_bindings = StaticBinding.objects.filter(fabric_id=fabric.pk, vlan__isnull=True).count()
-
-    return [
-        {
-            "step": 1,
-            "area": "APIC Controller",
-            "mapped": fabric.controller_id is not None,
-            "outstanding": 0 if fabric.controller_id else 1,
-            "hint": "Link an existing dcim.Controller or leave unmapped for offline design.",
-        },
-        {
-            "step": 2,
-            "area": "Fabric Switch Nodes (DCIM Devices)",
-            "mapped": unmapped_nodes == 0,
-            "outstanding": unmapped_nodes,
-            "hint": "Map planned leaf/spine nodes to dcim.Device records via confirmed serial/model.",
-        },
-        {
-            "step": 3,
-            "area": "VRF Contexts (IPAM VRFs & Namespaces)",
-            "mapped": unmapped_contexts == 0,
-            "outstanding": unmapped_contexts,
-            "hint": f"Map contexts to ipam.VRF (suggested namespace pattern: aci-{fabric.key}-<tenant>-<context>).",
-        },
-        {
-            "step": 4,
-            "area": "Routed Bridge Domains (Gateway Subnets)",
-            "mapped": unmapped_bds == 0,
-            "outstanding": unmapped_bds,
-            "hint": "Attach GatewaySubnets and optional IPAM Prefix/IPAddress links.",
-        },
-        {
-            "step": 5,
-            "area": "Static Path Bindings (IPAM VLANs)",
-            "mapped": unmapped_bindings == 0,
-            "outstanding": unmapped_bindings,
-            "hint": "Optionally link wire VLAN tags to ipam.VLAN records matching the Domain VLAN Group.",
-        },
-    ]

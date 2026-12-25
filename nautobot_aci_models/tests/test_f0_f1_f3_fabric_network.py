@@ -43,10 +43,11 @@ from nautobot_aci_models.models import (
     VlanBlock,
     VlanPool,
 )
+from nautobot_aci_models.services.core_mapping import build_areas
 from nautobot_aci_models.services.exporter import export_intent_document
 from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.trace import trace_workload_path
-from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
+from nautobot_aci_models.services.validation import validate_fabric
 from nautobot_aci_models.tests.round_trip import assert_design_can_be_copied
 
 User = get_user_model()
@@ -102,8 +103,8 @@ class F0F1F3AcceptanceTests(TestCase):
         fab = Fabric.objects.get(key="east")
         self.assertEqual(fab.pods.count(), 1)
         self.assertEqual(fab.controllermembers.count(), 0)
-        checklist = build_core_mapping_checklist(fab)
-        self.assertEqual(len(checklist), 5)
+        still_open = [area.spec.key for area in build_areas(self.admin, fab) if area.is_open]
+        self.assertEqual(still_open, ["controller", "software"])
 
         exported_1, ef1 = export_intent_document(self.admin, fab)
         self.assertEqual(ef1, [])

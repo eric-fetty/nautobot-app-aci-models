@@ -5,7 +5,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 from nautobot.apps.urls import NautobotUIViewSetRouter
 
-from nautobot_aci_models import change_builder_views, change_views, views
+from nautobot_aci_models import change_builder_views, change_views, mapping_views, views
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS
 
 app_name = "nautobot_aci_models"
@@ -29,7 +29,12 @@ urlpatterns = [
     path("impact/<str:model>/<uuid:pk>/", change_views.ImpactView.as_view(), name="impact"),
     path("tenants/<uuid:pk>/control/", change_views.TenantControlView.as_view(), name="tenant_control"),
     path("wizard/", views.FirstRunWizardView.as_view(), name="wizard"),
-    path("fabrics/<uuid:pk>/checklist/", views.FabricChecklistView.as_view(), name="fabric_checklist"),
+    path("fabrics/<uuid:pk>/checklist/", mapping_views.FabricChecklistView.as_view(), name="fabric_checklist"),
+    path(
+        "fabrics/<uuid:pk>/checklist/decide/",
+        mapping_views.MappingDecisionView.as_view(),
+        name="fabric_mapping_decision",
+    ),
     path("trace/binding/<uuid:pk>/", views.WorkloadTraceView.as_view(), name="trace_binding"),
     path("trace/contract/<uuid:pk>/", views.ContractTraceView.as_view(), name="trace_contract"),
     path("csv/<slug:model_slug>/", views.SafeCsvExportView.as_view(), name="csv_export"),

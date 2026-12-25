@@ -28,6 +28,7 @@ from nautobot_aci_models.models import (
     Pod,
     RemoteLocation,
     Site,
+    Source,
 )
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, SPECS_BY_MODEL
 

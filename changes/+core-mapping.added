@@ -1,0 +1,4 @@
+Added an assistant to the Mapping Checklist. It suggests the matching Nautobot objects with a reason, links all exact matches in one step, and can create what is missing after a preview.
+Added remembered mapping decisions, including one rule for all VRFs of an ACI tenant and "not needed". Discovery applies them.
+Added the job "ACI: Link Fabric To Nautobot Objects" for large fabrics, with a dry run.
+Added a VLAN group to ACI tenants. Static bindings are linked to the VLANs in it.

@@ -1,63 +1,242 @@
 {% extends "base.html" %}
+{% load form_helpers %}
 
-{% block title %}Core Mapping Checklist — {{ fabric.display_name }}{% endblock %}
+{% block title %}Mapping Checklist: {{ fabric.display_name }}{% endblock %}
 
 {% block content %}
-    <div class="container-fluid">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h1 class="mb-0">Core Mapping Checklist: {{ fabric.display_name }} (<code>{{ fabric.key }}</code>)</h1>
-            <a href="{{ fabric.get_absolute_url }}" class="btn btn-outline-primary">Back to Fabric</a>
-        </div>
+    <div class="d-flex justify-content-between align-items-start mb-16 gap-8">
+        <p class="mb-0">What this fabric's ACI records are in Nautobot. Linking never changes the APIC, and it leaves records that follow the APIC read-only.</p>
+        <a href="{{ fabric.get_absolute_url }}" class="btn btn-secondary flex-shrink-0">Back to Fabric</a>
+    </div>
 
-        <div class="card mb-4">
-            <div class="card-header"><strong>Optional Nautobot Core Inventory Links</strong></div>
+    <div class="card mb-16">
+        <div class="card-header"><strong>Links to Nautobot objects</strong></div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0" id="aci-mapping-summary">
+                <thead>
+                    <tr>
+                        <th scope="col">ACI records</th>
+                        <th scope="col" class="text-end">Linked</th>
+                        <th scope="col" class="text-end">Ready to link</th>
+                        <th scope="col" class="text-end">Needs a decision</th>
+                        <th scope="col" class="text-end">No match</th>
+                        <th scope="col" class="text-end">Not applicable</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        {% with counts=row.area.counts %}
+                            <tr>
+                                <th scope="row">{% if row.area.matches %}<a href="#{{ row.area.spec.key }}">{{ row.area.spec.title }}</a>{% else %}{{ row.area.spec.title }}{% endif %}</th>
+                                <td class="text-end">{% if counts.linked %}<span class="badge bg-success">{{ counts.linked }}</span>{% else %}0{% endif %}</td>
+                                <td class="text-end">{% if counts.ready %}<span class="badge bg-primary">{{ counts.ready }}</span>{% else %}0{% endif %}</td>
+                                <td class="text-end">{% if counts.decide %}<span class="badge bg-warning">{{ counts.decide }}</span>{% else %}0{% endif %}</td>
+                                <td class="text-end">{{ counts.missing }}</td>
+                                <td class="text-end">{{ counts.not_needed }}</td>
+                            </tr>
+                        {% endwith %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer d-flex align-items-center gap-8">
+            {% if not can_link %}
+                <span>You can view this checklist, but you need permission to change ACI records to link them.</span>
+            {% elif ready %}
+                <form method="post">
+                    {% csrf_token %}
+                    <button type="submit" name="action" value="preview" class="btn btn-primary">Preview linking all exact matches</button>
+                </form>
+                <span>For {{ ready }} record{{ ready|pluralize }}, exactly one object fits.</span>
+            {% else %}
+                <span>There are no exact matches left to link.</span>
+            {% endif %}
+        </div>
+    </div>
+
+    {% for row in rows %}
+        {% with area=row.area %}
+            {% if area.matches %}
+                <details class="card mb-16" id="{{ area.spec.key }}" {% if area.undecided %}open{% endif %}>
+                    <summary class="card-header">
+                        <strong>{{ area.spec.title }}</strong>
+                        {% if area.undecided %}
+                            <span class="badge bg-warning">{{ area.counts.decide }} need{{ area.counts.decide|pluralize:"s," }} a decision</span>
+                        {% elif not area.is_open %}
+                            <span class="badge bg-success">Done</span>
+                        {% endif %}
+                    </summary>
+                    <div class="card-body">
+                        <p>{{ area.spec.text }}</p>
+
+                        {% for rule in area.tenant_rules %}
+                            <form method="post" action="{% url 'plugins:nautobot_aci_models:fabric_mapping_decision' pk=fabric.pk %}" class="border rounded p-8 mb-16">
+                                {% csrf_token %}
+                                <input type="hidden" name="area" value="namespaces">
+                                <input type="hidden" name="key" value="{{ rule.key }}">
+                                <label class="form-label" for="rule-{{ forloop.counter }}"><strong>Which namespace has the VRFs of ACI tenant {{ rule.tenant }}? ({{ rule.amount }} open)</strong></label>
+                                <div class="d-flex flex-wrap gap-8">
+                                    <select class="form-select w-auto" id="rule-{{ forloop.counter }}" name="choice">
+                                        {% for namespace, hits, held in rule.options %}
+                                            <option value="{{ namespace.pk }}">{{ namespace }}: has {{ hits }} of these names and {{ held }} of their subnets</option>
+                                        {% endfor %}
+                                    </select>
+                                    {% if can_decide %}<button type="submit" class="btn btn-primary">Use for all VRFs of {{ rule.tenant }}</button>{% endif %}
+                                    <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:fabric_mapping_decision' pk=fabric.pk %}?area=namespaces&amp;key={{ rule.key|urlencode }}">Another namespace, or none</a>
+                                </div>
+                            </form>
+                        {% endfor %}
+
+                        {% if area.undecided %}
+                            <h3 class="h5">Needs a decision</h3>
+                            <div class="table-responsive">
+                                <table class="table table-sm">
+                                    <thead><tr><th scope="col">ACI record</th><th scope="col">Candidates</th><th scope="col">Action</th></tr></thead>
+                                    <tbody>
+                                        {% for match in area.undecided|slice:listed %}
+                                            <tr>
+                                                <td>{{ match.label }}</td>
+                                                <td>
+                                                    {% for candidate in match.ranked %}
+                                                        <div><a href="{{ candidate.target.get_absolute_url }}">{{ candidate.target }}</a> <span class="badge bg-secondary">{{ candidate.confidence|title }}</span> {{ candidate.reason }}</div>
+                                                    {% empty %}{{ match.reason }}
+                                                    {% endfor %}
+                                                </td>
+                                                <td>{% if can_decide %}<a class="btn btn-secondary btn-sm" href="{% url 'plugins:nautobot_aci_models:fabric_mapping_decision' pk=fabric.pk %}?area={{ area.spec.key }}&amp;key={{ match.key|urlencode }}">Choose</a>{% endif %}</td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {% endif %}
+
+                        {% if area.ready %}
+                            <h3 class="h5">Ready to link</h3>
+                            <ul>
+                                {% for match in area.ready %}
+                                    <li>{{ match.label }}{% if match.amount > 1 %} ({{ match.amount }} records){% endif %} → <a href="{{ match.target.get_absolute_url }}">{{ match.target }}</a>. {{ match.exact.0.reason }}.</li>
+                                {% endfor %}
+                                {% if area.more_ready %}<li>and {{ area.more_ready }} more</li>{% endif %}
+                            </ul>
+                        {% endif %}
+
+                        {% if area.missing %}
+                            <h3 class="h5">No match</h3>
+                            <ul>
+                                {% for group in area.missing %}
+                                    <li>
+                                        <strong>{{ group.amount }}:</strong> {{ group.reason }}.
+                                        {% if area.spec.core_model %}
+                                            {% for match in group.matches|slice:listed %}{% if can_decide and match.key %}<a href="{% url 'plugins:nautobot_aci_models:fabric_mapping_decision' pk=fabric.pk %}?area={{ area.spec.key }}&amp;key={{ match.key|urlencode }}">{{ match.label }}</a>{% else %}{{ match.label }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
+                                        {% else %}
+                                            {% for match in group.examples %}{{ match.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if group.more %} and {{ group.more }} more{% endif %}
+                                        {% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% endif %}
+
+                        {% if area.missing and area.spec.core_model and can_decide %}
+                            <form method="post" class="mb-16">
+                                {% csrf_token %}
+                                <input type="hidden" name="area" value="{{ area.spec.key }}">
+                                <button type="submit" name="action" value="dismiss" class="btn btn-secondary btn-sm">Mark all without a match as not needed</button>
+                            </form>
+                        {% endif %}
+
+                        {% if area.not_needed %}
+                            <h3 class="h5">Not applicable</h3>
+                            <ul>
+                                {% for group in area.not_needed %}
+                                    <li><strong>{{ group.amount }}:</strong> {{ group.reason }}. {% for match in group.examples %}{{ match.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if group.more %} and {{ group.more }} more{% endif %}</li>
+                                {% endfor %}
+                            </ul>
+                        {% endif %}
+
+                        {% if area.linked %}
+                            <details class="mb-8">
+                                <summary>Linked ({{ area.linked|length }})</summary>
+                                <ul class="mt-8">
+                                    {% for match in area.linked|slice:listed %}
+                                        <li>{{ match.label }} → <a href="{{ match.current.get_absolute_url }}">{{ match.current }}</a>{% if can_decide and match.key %} <a class="small" href="{% url 'plugins:nautobot_aci_models:fabric_mapping_decision' pk=fabric.pk %}?area={{ area.spec.key }}&amp;key={{ match.key|urlencode }}">Change</a>{% endif %}</li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                        {% endif %}
+
+                        {% if row.lists %}
+                            <div class="small">
+                                Records:
+                                {% for item in row.lists %}
+                                    {{ item.label }}
+                                    ({% if item.linked_url %}<a href="{{ item.linked_url }}">{{ item.linked }} linked</a>{% else %}{{ item.linked }} linked{% endif %},
+                                    {% if item.open_url %}<a href="{{ item.open_url }}">{{ item.open }} not linked</a>{% else %}{{ item.open }} not linked{% endif %}){% if not forloop.last %},{% endif %}
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+                </details>
+            {% endif %}
+        {% endwith %}
+    {% endfor %}
+
+    {% if can_link and form.fields.areas.choices %}
+        <details class="card mb-16" id="create" {% if form.errors %}open{% endif %}>
+            <summary class="card-header"><strong>Create what is missing</strong></summary>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="create" value="1">
+                <div class="card-body">
+                    <p>Creates Nautobot objects for ACI records without a match, and links them. You see the result before anything is saved.</p>
+                    <fieldset class="mb-16">
+                        <legend class="h5">What to create</legend>
+                        {% for box in form.areas %}
+                            <div class="form-check">{{ box.tag }} <label class="form-check-label" for="{{ box.id_for_label }}">{{ box.choice_label }}</label></div>
+                        {% endfor %}
+                        {% for error in form.areas.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+                    </fieldset>
+                    {% for field in form %}{% if field.name != "areas" %}{% render_field field %}{% endif %}{% endfor %}
+                </div>
+                <div class="card-footer"><button type="submit" name="action" value="preview" class="btn btn-primary">Preview creating these</button></div>
+            </form>
+        </details>
+    {% endif %}
+
+    {% if decisions %}
+        <details class="card mb-16" id="decisions">
+            <summary class="card-header"><strong>Saved decisions ({{ decisions|length }})</strong></summary>
             <div class="table-responsive">
                 <table class="table table-sm mb-0">
-                    <thead>
-                        <tr>
-                            <th>Step</th>
-                            <th>Core Area</th>
-                            <th>Status</th>
-                            <th>Outstanding</th>
-                            <th>Guidance</th>
-                        </tr>
-                    </thead>
+                    <thead><tr><th scope="col">About</th><th scope="col">Kind</th><th scope="col">Decision</th></tr></thead>
                     <tbody>
-                        {% for item in checklist %}
+                        {% for item in decisions %}
                             <tr>
-                                <td>{{ item.step }}</td>
-                                <td>{{ item.area }}</td>
-                                <td>
-                                    {% if item.mapped %}
-                                        <span class="badge bg-success">Mapped</span>
-                                    {% else %}
-                                        <span class="badge bg-warning">Unmapped Draft</span>
-                                    {% endif %}
-                                </td>
-                                <td>{{ item.outstanding }}</td>
-                                <td>{{ item.hint }}</td>
+                                <td><a href="{{ item.alias.get_absolute_url }}">{{ item.about }}</a></td>
+                                <td>{{ item.kind }}</td>
+                                <td>{% if item.is_unneeded %}Not needed{% elif item.target %}<a href="{{ item.target.get_absolute_url }}">{{ item.target }}</a>{% else %}Deleted, or hidden from you{% endif %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-        </div>
+            <div class="card-footer">Every discovery run applies these. To undo one, open it and delete it. Links that were already made stay.</div>
+        </details>
+    {% endif %}
 
-        <div class="card">
-            <div class="card-header"><strong>Live Semantic Validation Findings ({{ findings|length }})</strong></div>
-            {% if findings %}
-                <ul class="list-group list-group-flush">
-                    {% for f in findings %}
-                        <li class="list-group-item">
-                            <span class="badge bg-warning">{{ f.severity|upper }}</span>
-                            <code>{{ f.code }}</code> — {{ f.message }}
-                            <div class="small text-muted">{{ f.remediation }}</div>
-                        </li>
-                    {% endfor %}
-                </ul>
-            {% else %}
-                <div class="card-body text-muted">No blocking or advisory findings detected for this Fabric.</div>
-            {% endif %}
-        </div>
+    <div class="card">
+        <div class="card-header"><strong>Live Semantic Validation Findings ({{ findings|length }})</strong></div>
+        {% if findings %}
+            <ul class="list-group list-group-flush">
+                {% for f in findings %}
+                    <li class="list-group-item">
+                        <span class="badge bg-warning">{{ f.severity|upper }}</span>
+                        <code>{{ f.code }}</code> — {{ f.message }}
+                        <div class="small text-secondary">{{ f.remediation }}</div>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <div class="card-body">No blocking or advisory findings detected for this Fabric.</div>
+        {% endif %}
     </div>
 {% endblock %}

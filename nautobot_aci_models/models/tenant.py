@@ -47,6 +47,15 @@ class AciTenant(AciAliasModel):
         related_name="aci_tenants",
         verbose_name="Business Tenant",
     )
+    vlan_group = models.ForeignKey(
+        to="ipam.VLANGroup",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_tenants",
+        verbose_name="IPAM VLAN Group",
+        help_text="Holds the VLANs of this tenant's static bindings, unless their VLAN pool has its own group.",
+    )
     kind = models.CharField(
         max_length=16,
         choices=TenantKindChoices,

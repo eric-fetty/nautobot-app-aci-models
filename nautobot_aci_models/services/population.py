@@ -23,7 +23,7 @@ from nautobot_aci_models.intent.graph import sort_records_topologically
 from nautobot_aci_models.intent.registry import DISCOVERED_MAY_LACK, RECORD_SCHEMAS, extract_record_dependencies
 from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Fabric, Finding, Ownership, Source, SyncRun
 from nautobot_aci_models.permissions import can_manage_source, has_model_perm, user_can_access_object
-from nautobot_aci_models.services.core_inventory import CoreInventory
+from nautobot_aci_models.services.core_inventory import CoreInventory, InventoryOptions
 from nautobot_aci_models.services.planner import CoreAliasResolver, apply_record_operation
 from nautobot_aci_models.services.reconciliation import (
     MetadataStamper,
@@ -55,8 +55,8 @@ IMPORT_FINDING_CODES = (
 )
 # These references point back at records that can depend on their owner, so they are set after everything exists.
 _LATE_REFS = {"RelayPolicy": frozenset({"provider_epgs"})}
-# Links to Nautobot objects that follow from other fields. A refresh clears them, and the inventory step sets them again.
-_DERIVED_LINKS = {"ManagementAddress": ("ip_address",), "StaticBinding": ("vlan",)}
+# Links to Nautobot objects that become wrong when one of these names changes. The inventory step sets them again.
+_DERIVED_LINKS = {"ManagementAddress": ("ip_address", {"address"}), "StaticBinding": ("vlan", {"encap_vid", "domain"})}
 
 
 class PopulationError(Exception):
@@ -183,7 +183,13 @@ def populate_from_run(
             result = writer.write(records)
             _report_unsupported_classes(run, result)
             if source.core_inventory != CoreInventoryModeChoices.OFF:
-                inventory = CoreInventory(user, source, snapshot)
+                inventory = CoreInventory(
+                    user,
+                    source.fabric,
+                    InventoryOptions.from_source(source),
+                    snapshot,
+                    label=source_metadata_label(source.adapter_profile),
+                )
                 result.inventory = inventory.update()
                 result.findings.extend(inventory.findings)
             if dry_run:
@@ -438,6 +444,7 @@ class _Writer:
         identity = canonical_json_bytes(record.key)
         rtype = record.key[0]
         existing = self.objects.get(identity)
+        changed: set[str] = set()
         if existing is not None:
             owner = (rtype, existing.pk)
             if existing.authority != AuthorityChoices.DISCOVERED or owner in self.foreign_owned:
@@ -450,14 +457,18 @@ class _Writer:
             if record.facts:
                 self.facts.append((existing, record.facts))
             early = copy_with(record, refs=self._early_refs(record))
-            if record.is_placeholder or not compare_record(existing, early, self.adapter):
+            changed = (
+                set() if record.is_placeholder else {name for name, *_ in compare_record(existing, early, self.adapter)}
+            )
+            if not changed:
                 self.result.unchanged[rtype] += 1
                 return
 
         reason = self._blocking_reason(record, identity, dependencies)
         if reason is None:
-            for name in _DERIVED_LINKS.get(rtype, ()) if existing is not None else ():
-                setattr(existing, name, None)
+            link, deciding = _DERIVED_LINKS.get(rtype, ("", set()))
+            if changed & deciding:
+                setattr(existing, link, None)
             try:
                 with transaction.atomic():
                     obj = apply_record_operation(

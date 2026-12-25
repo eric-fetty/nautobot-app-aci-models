@@ -107,11 +107,13 @@ class InventoryTestCase(CoverageTestCase):
 class LinkTests(InventoryTestCase):
     """Linking finds exact matches, and changes nothing outside this app."""
 
-    def test_off_by_default(self) -> None:
+    def test_new_sources_link_unless_turned_off(self) -> None:
         self.device("sw1", "SYN101")
-        result = self.populate()
-        self.assertEqual(dict(result.inventory), {})
+        self.configure("off")
+        self.assertEqual(dict(self.populate().inventory), {})
         self.assertIsNone(FabricNode.objects.get(node_id=101).device)
+        self.configure(type(self.source)().core_inventory)
+        self.assertEqual(dict(self.populate().inventory), {"devices linked": 1})
 
     def test_exact_matches_are_linked_without_touching_them(self) -> None:
         leaf = self.device("sw1", "SYN101", "Ethernet1/7", "Eth1/53")
@@ -147,17 +149,17 @@ class LinkTests(InventoryTestCase):
         self.populate()
         self.assertEqual(FabricNode.objects.get(node_id=101).device, new)
 
-    def test_vrfs_need_an_explicit_mapping(self) -> None:
-        vrf = VRF.objects.create(name="prod", namespace=self.namespace)
-        self.configure("link")
-        self.populate()
-        self.assertIsNone(Context.objects.get(name="prod").vrf)
+    def test_an_alias_decides_before_a_unique_name(self) -> None:
+        VRF.objects.create(name="prod", namespace=self.namespace)
+        vrf = VRF.objects.create(name="shop-prod", namespace=self.namespace)
         CoreAlias(fabric=self.fabric, core_model="ipam.vrf", alias="shop/prod", target_uuid=vrf.pk).validated_save()
+        self.configure("link")
         self.populate()
         self.assertEqual(Context.objects.get(name="prod").vrf, vrf)
 
     def test_local_records_are_never_linked(self) -> None:
         self.device("sw1", "SYN101")
+        self.configure("off")
         self.populate()
         FabricNode.objects.filter(node_id=101).update(authority="local")
         self.configure("link")
@@ -184,7 +186,7 @@ class FillTests(InventoryTestCase):
         gateway = GatewaySubnet.objects.get(bridge_domain__name="web")
         self.assertEqual((str(gateway.prefix.prefix), str(gateway.ip_address.address)), ("10.0.0.0/24", "10.0.0.1/24"))
         self.assertEqual(set(VLAN.objects.values_list("vid", flat=True)), {110, 113, 114}, "Only VLANs in use.")
-        self.assertEqual(StaticBinding.objects.get(encap_vid=110).vlan.vlan_group.name, "east-servers")
+        self.assertEqual(StaticBinding.objects.get(encap_vid=110).vlan.vlan_group.name, "east:shop")
         self.assertEqual(result.inventory["devices created"], 4)
 
         changes = ObjectChange.objects.count()
@@ -322,7 +324,7 @@ class InventoryPermissionTests(InventoryTestCase):
         user = self.grant("view", "add", "change", models=[type(self.source), *INTENT_MODEL_REGISTRY.values()])
         populate_from_run(user, run)
         self.assertFalse(Device.objects.exists() or VLANGroup.objects.exists())
-        self.assertIn("You don't have permission to add these VLAN groups: east-servers", self.open_messages())
+        self.assertIn("You don't have permission to add these VLAN groups: east:shop", self.open_messages())
         self.assertTrue(StaticBinding.objects.exists())
 
     def test_hidden_devices_are_not_revealed(self) -> None:

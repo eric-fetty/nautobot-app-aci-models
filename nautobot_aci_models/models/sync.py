@@ -26,7 +26,11 @@ from nautobot_aci_models.models.base import ensure_exactly_one
 
 
 class CoreAlias(PrimaryModel):
-    """Portable alias mapping ``(root, core_model, alias) -> local Nautobot UUID`` for intent exports/imports."""
+    """Portable alias mapping ``(root, core_model, alias) -> local Nautobot UUID``, or the decision to have none.
+
+    Documents use aliases to refer to Nautobot objects. Discovery and the Mapping Checklist use them to remember which
+    object somebody chose. An alias that starts with ``tenant:`` holds for a whole ACI tenant.
+    """
 
     natural_key_field_names = ["pk"]
 
@@ -49,6 +53,11 @@ class CoreAlias(PrimaryModel):
     core_model = models.CharField(max_length=128, verbose_name="Core Model Label (app.model)")
     alias = models.CharField(max_length=255, verbose_name="Portable Alias")
     target_uuid = models.UUIDField(null=True, blank=True, verbose_name="Local Core Object UUID")
+    not_needed = models.BooleanField(
+        default=False,
+        verbose_name="Not Needed",
+        help_text="Nautobot should have no object for this, so the Mapping Checklist stops asking.",
+    )
 
     class Meta:
         """Meta attributes."""
@@ -85,6 +94,8 @@ class CoreAlias(PrimaryModel):
         ).exclude(pk=self.pk)
         if qs.exists():
             raise ValidationError("CoreAlias already exists for this root, core_model, and alias.")
+        if self.not_needed and self.target_uuid:
+            raise ValidationError({"not_needed": "Leave the object blank when none is needed."})
         super().clean()
 
 
@@ -164,7 +175,7 @@ class Source(PrimaryModel):
     core_inventory = models.CharField(
         max_length=16,
         choices=CoreInventoryModeChoices,
-        default=CoreInventoryModeChoices.OFF,
+        default=CoreInventoryModeChoices.LINK,
         verbose_name="Nautobot Inventory",
         help_text=(
             "What population may do with Nautobot's own devices, interfaces, addresses, VRFs and VLANs. Existing "
@@ -287,6 +298,10 @@ class Source(PrimaryModel):
             raise ValidationError({"deploy_integration": "Changes can be deployed to APIC sources only."})
         if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"auto_populate": "Population is available for APIC sources only."})
+        if self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+            if self.core_inventory == CoreInventoryModeChoices.LINK:
+                # The default for new sources, which means nothing for other products.
+                self.core_inventory = CoreInventoryModeChoices.OFF
         if (
             self.core_inventory != CoreInventoryModeChoices.OFF
             and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES

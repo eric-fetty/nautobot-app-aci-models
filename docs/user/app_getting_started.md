@@ -141,7 +141,7 @@ The confirmation page suggests what to do next:
 
 On the confirmation page, select **Check the fabric**. You can also get there later from the overview: select **Mapping Checklist** next to `east`.
 
-- **Optional Nautobot Core Inventory Links** counts records not yet linked to devices, VRFs, and VLANs. `Unmapped Draft` is normal for a new design. You can ignore it or [link them later](app_use_cases.md#link-aci-records-to-nautobot-inventory).
+- **Links to Nautobot objects** counts records that are linked to devices, VRFs, and VLANs. **No match** is normal for a new design. You can ignore it or [link them later](app_use_cases.md#link-aci-records-to-nautobot-inventory).
 - **Live Semantic Validation Findings** lists real problems. You want to see "No blocking or advisory findings detected for this Fabric."
 
 The wizard already checked this one network. The checklist checks the whole fabric, including records made with the forms or the API, so run it after any change.

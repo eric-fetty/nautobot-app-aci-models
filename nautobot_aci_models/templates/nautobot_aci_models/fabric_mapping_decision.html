@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% load form_helpers %}
+
+{% block title %}{{ title }}: {{ match.label }}{% endblock %}
+
+{% block content %}
+    <form method="post" class="card">
+        {% csrf_token %}
+        <input type="hidden" name="area" value="{{ area }}">
+        <input type="hidden" name="key" value="{{ match.key }}">
+        <div class="card-body">
+            {% if match.current %}
+                <p>Linked to <a href="{{ match.current.get_absolute_url }}">{{ match.current }}</a> now. Choosing another object replaces that link at once.</p>
+            {% elif not match.candidates and match.reason %}
+                <p>{{ match.reason }}.</p>
+            {% endif %}
+            <fieldset class="mb-16">
+                <legend class="h5">Which object in Nautobot is this?</legend>
+                {% for radio, candidate in options %}
+                    <div class="form-check mb-8">
+                        {{ radio.tag }}
+                        <label class="form-check-label" for="{{ radio.id_for_label }}">
+                            {{ radio.choice_label }}
+                            {% if candidate %}<span class="badge bg-secondary">{{ candidate.confidence|title }}</span>{% endif %}
+                        </label>
+                        {% if candidate %}<div class="small text-secondary">{{ candidate.reason }}</div>{% endif %}
+                    </div>
+                {% endfor %}
+                {% for error in form.choice.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
+            </fieldset>
+            {% render_field form.other %}
+            {% if tenant_rule_url %}<p class="mb-0"><a href="{{ tenant_rule_url }}">Decide for all VRFs of {{ match.tenant }} together</a></p>{% endif %}
+        </div>
+        <div class="card-footer d-flex gap-8">
+            <button type="submit" class="btn btn-primary">Save decision</button>
+            <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:fabric_checklist' pk=fabric.pk %}">Cancel</a>
+        </div>
+    </form>
+    <script>
+        document.addEventListener("DOMContentLoaded", function () {
+            // Select2 fires only jQuery events.
+            window.jQuery("#id_other").on("change", function () {
+                const radio = document.querySelector('input[name="choice"][value="other"]');
+                if (this.value && radio) { radio.checked = true; }
+            });
+        });
+    </script>
+{% endblock %}
