@@ -292,6 +292,11 @@ class OverviewDashboardView(LoginRequiredMixin, View):
             "recent_events": restrict_queryset(FabricEvent.objects.filter(is_detail=False), request.user)
             .select_related("fabric", "change")
             .order_by("-occurred_at")[:5],
+            "waiting_sources": [
+                source
+                for source in restrict_queryset(Source.objects.filter(fabric=None, orchestrator=None), request.user)
+                if source.awaits_fabric
+            ],
             "can_create_fabric": has_model_perm(request.user, Fabric, "add"),
             "can_manage_sources": has_model_perm(request.user, Source, "add"),
             "selected_fabric": fabric_id or "",
@@ -384,6 +389,7 @@ class FirstRunWizardView(LoginRequiredMixin, View):
             "step": 1,
             "has_fabric": fabrics.exists(),
             "can_create_fabric": has_model_perm(request.user, Fabric, "add"),
+            "can_add_source": has_model_perm(request.user, Source, "add"),
             "can_save": user_can_save_design(request.user),
             **extra,
         }

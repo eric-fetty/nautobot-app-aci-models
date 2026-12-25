@@ -293,6 +293,8 @@ class BaseControllerTransport:
 
     # Classes that the controller rejected because its release does not have them.
     unsupported_classes: frozenset[str] = frozenset()
+    # Cluster that must answer. Blank accepts any cluster.
+    expected_identity: str = ""
 
     def close(self) -> None:
         """Release any open controller session."""
@@ -332,6 +334,7 @@ class FixtureTransport(BaseControllerTransport):
         pages_by_dataset: dict[str, list[dict[str, Any]]] | None = None,
         error_by_dataset: dict[str, Exception] | None = None,
         expected_identity: str = "",
+        fabric_id: int | None = None,
     ) -> None:
         """Initialize offline synthetic fixture transport."""
         self.identity = identity
@@ -339,6 +342,7 @@ class FixtureTransport(BaseControllerTransport):
         self.pages_by_dataset = pages_by_dataset or {}
         self.error_by_dataset = error_by_dataset or {}
         self.expected_identity = expected_identity
+        self.fabric_id = fabric_id
 
     def test_connection(self) -> dict[str, Any]:
         """Verify synthetic cluster identity and return sanitized connection test summary."""
@@ -351,6 +355,7 @@ class FixtureTransport(BaseControllerTransport):
             "verified": True,
             "identity": self.identity,
             "version": self.version,
+            "fabric_id": self.fabric_id,
             "transport": "fixture",
         }
 
@@ -411,8 +416,8 @@ class BoundedHttpsTransport(BaseControllerTransport):
         """End the current authenticated session."""
         raise NotImplementedError
 
-    def _read_identity(self) -> tuple[str, str]:
-        """Return ``(cluster identity, version)`` reported by the controller."""
+    def _read_identity(self) -> dict[str, Any]:
+        """Return the ``identity`` and ``version`` that the controller reports, and any other facts about it."""
         raise NotImplementedError
 
     # Session lifecycle
@@ -426,7 +431,8 @@ class BoundedHttpsTransport(BaseControllerTransport):
         self._session = requests.Session()
         self._login(integration, self._credentials)
         self._session_started = time.monotonic()
-        identity, version = self._read_identity()
+        reported = self._read_identity()
+        identity = reported["identity"]
         if self.expected_identity and not identity:
             raise TransportError(
                 "IDENTITY_UNAVAILABLE",
@@ -434,7 +440,7 @@ class BoundedHttpsTransport(BaseControllerTransport):
             )
         if self.expected_identity and identity != self.expected_identity:
             raise TransportError("IDENTITY_MISMATCH", "Remote cluster identity did not match expected source identity.")
-        self._remote = {"verified": True, "identity": identity, "version": version, "transport": "https"}
+        self._remote = {"verified": True, **reported, "transport": "https"}
 
     def _connect(self) -> None:
         """Ensure a verified session exists, trying peers in order when one is unreachable."""
@@ -618,8 +624,8 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         payload = {"aaaUser": {"attributes": {"name": self._credentials.username}}}
         self._request_json("POST", "/api/aaaLogout.json", payload=payload)
 
-    def _read_identity(self) -> tuple[str, str]:
-        """Read the fabric domain and the release of an APIC. Switches report a release of their own."""
+    def _read_identity(self) -> dict[str, Any]:
+        """Read the fabric domain, fabric ID and release of an APIC. Switches report a release of their own."""
         condition = quote('eq(topSystem.role,"controller")')
         data = self._request_json(
             "GET", f"/api/class/topSystem.json?query-target-filter={condition}&page=0&page-size=1"
@@ -627,7 +633,12 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         imdata = data.get("imdata") or [{}]
         first = imdata[0] if isinstance(imdata, list) and isinstance(imdata[0], dict) else {}
         attrs = (first.get("topSystem") or {}).get("attributes") or {}
-        return str(attrs.get("fabricDomain") or ""), str(attrs.get("version") or "")
+        fabric_id = str(attrs.get("fabricId") or "")
+        return {
+            "identity": str(attrs.get("fabricDomain") or ""),
+            "version": str(attrs.get("version") or ""),
+            "fabric_id": (int(fabric_id) or None) if fabric_id.isdecimal() else None,
+        }
 
     def fetch_dataset_pages(
         self,
@@ -838,13 +849,13 @@ class NexusDashboardHttpsTransport(BoundedHttpsTransport):
         """End the Nexus Dashboard session."""
         self._request_json("POST", "/logout")
 
-    def _read_identity(self) -> tuple[str, str]:
+    def _read_identity(self) -> dict[str, Any]:
         """Read the product version. Neither API reports a cluster identity here."""
         data = self._request_json("GET", self._paths["version"])
         version = data.get("version") or ".".join(
             str(data[part]) for part in ("major", "minor", "maintenance") if part in data
         )
-        return "", str(version or "")
+        return {"identity": "", "version": str(version or "")}
 
     def fetch_dataset_pages(
         self,

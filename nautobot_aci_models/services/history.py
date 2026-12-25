@@ -61,7 +61,7 @@ def refresh_events(source: Source, *, transport: BaseControllerTransport | None 
     Returns:
         Number of new events.
     """
-    if source.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+    if source.fabric is None or source.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
         return 0
     client = transport or build_source_transport(source)
     try:

@@ -237,7 +237,7 @@ class DesignWizardTests(TestCase):
         self._create_fabric("wiz-west")
         viewer = get_user_model().objects.create_user(username="wizard-viewer", password="unused")  # noqa: S106
         self.client.force_login(viewer)
-        self.assertContains(self.client.get(reverse(WIZARD_URL)), "First, describe your fabric")
+        self.assertContains(self.client.get(reverse(WIZARD_URL)), "First, bring in your fabric")
 
         for model, constraints in ((Fabric, {"key": "wiz-east"}), (Domain, None), (AccessPath, None)):
             permission = ObjectPermission.objects.create(

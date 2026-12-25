@@ -1,0 +1,3 @@
+Added automatic fabrics for APIC discovery sources. The first connection finds the fabric in Nautobot, or creates it from what the APIC reports, so a source no longer needs a fabric to start with.
+Added linking of a fabric to the Nautobot controller that uses the source's external integration.
+Added a list of discovery sources that still wait for their first connection to the overview.

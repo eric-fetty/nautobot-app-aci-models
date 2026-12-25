@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -46,6 +48,7 @@ from nautobot_aci_models.models import (
 )
 from nautobot_aci_models.services.exporter import serialize_model_instance
 from nautobot_aci_models.services.history import EVENT_RETENTION_DAYS, collect_history
+from nautobot_aci_models.services.source_fabric import CREATED, SourceFabricError, bind_source
 from nautobot_aci_models.services.transport import (
     FAILOVER_CODES,
     BaseControllerTransport,
@@ -239,14 +242,47 @@ def source_metadata_label(adapter_profile: str) -> str:
     return "ACI Models: ND"
 
 
-def test_source_connection(source: Source, transport: BaseControllerTransport) -> dict[str, Any]:
+def connect_source(user: Any, source: Source, remote: dict[str, Any], log: Callable[[str], None] | None = None) -> str:
+    """Give a source its fabric and identity after a verified connection, and say what happened.
+
+    Args:
+        user: User whose permissions apply.
+        source: Source that was just connected.
+        remote: Verified result of ``test_connection()``.
+        log: Optional callback that receives one message when the source got a fabric.
+
+    Returns:
+        ``created``, ``linked``, or an empty string when the source already had what it needs.
+    """
+    action = bind_source(user, source, remote)
+    if action == CREATED:
+        MetadataStamper(source_metadata_label(source.adapter_profile)).stamp_created(
+            [(source.fabric, [])], names=("Discovered By",)
+        )
+    if action and log:
+        if action == CREATED:
+            log(f"Created fabric {source.fabric} from what the APIC reports.")
+        else:
+            log(f"This APIC's fabric is already in Nautobot: {source.fabric}. The source now uses it.")
+    return action
+
+
+def test_source_connection(
+    source: Source,
+    transport: BaseControllerTransport,
+    *,
+    user: Any = None,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
     """Run a read-only connection and identity verification test against ``source``.
 
-    Does not import any inventory or alter any intent records.
+    Does not import any inventory. The first test of an APIC source also finds or creates its fabric.
 
     Args:
         source: Target ``Source`` instance.
         transport: Live transport from ``build_source_transport`` or offline ``FixtureTransport``.
+        user: User whose permissions apply to the fabric.
+        log: Optional callback that receives a message when the source got a fabric.
 
     Returns:
         Sanitized verification result dictionary.
@@ -255,6 +291,9 @@ def test_source_connection(source: Source, transport: BaseControllerTransport) -
         res = transport.test_connection()
     finally:
         transport.close()
+    action = connect_source(user, source, res, log)
+    if source.fabric is not None:
+        res = {**res, "fabric": source.fabric.key, "fabric_action": action}
     now = timezone.now()
     Source.objects.filter(pk=source.pk).update(
         last_tested_at=now,
@@ -262,6 +301,39 @@ def test_source_connection(source: Source, transport: BaseControllerTransport) -
         last_updated=now,
     )
     return res
+
+
+@dataclass
+class Snapshot:
+    """Everything one run read from a controller, before any of it is stored."""
+
+    observations: list[DecodedObservation]
+    findings: list[FindingItem]
+    page_count: int
+    collected_classes: list[str]
+
+
+def choose_datasets(source: Source, requested: list[str] | None = None, scope_key: str = "all") -> list[str]:
+    """Return the datasets that a run reads.
+
+    Args:
+        source: Source to read.
+        requested: Dataset names; those enabled on the source when empty.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+
+    Returns:
+        Dataset names.
+
+    Raises:
+        TransportError: When a dataset or scope is not valid for this source.
+    """
+    adapter = get_adapter(source.adapter_profile)
+    datasets = resolve_datasets(adapter, list(source.enabled_datasets or []), requested)
+    if source.core_inventory == CoreInventoryModeChoices.FILL and scope_key == "all" and not requested:
+        # Interfaces, modules and optics are only read when something will use them.
+        datasets = [*datasets, *({"hardware"} - set(datasets))]
+    validate_scope(adapter, datasets, scope_key)
+    return datasets
 
 
 def collect_source_snapshot(
@@ -272,11 +344,13 @@ def collect_source_snapshot(
     datasets: list[str] | None = None,
     scope_key: str = "all",
     request_id: str | None = None,
+    connect: bool = True,
+    log: Callable[[str], None] | None = None,
 ) -> SyncRun:
     """Execute a staged, read-only controller collection and drift comparison.
 
     Guarantees:
-    - Never modifies local intent records
+    - Never modifies local intent records, apart from the source's own fabric on its first connection
     - Incomplete / failed / unauthorized runs never replace the last complete baseline or mark stale
     - Two identical complete reads produce zero inventory ``ObjectChange`` rows
     - Two consecutive complete misses in the identical ``scope_key`` mark tracked records stale (never prune)
@@ -289,43 +363,32 @@ def collect_source_snapshot(
         datasets: Dataset names to read (defaults to ``source.enabled_datasets``).
         scope_key: ``"all"`` or ``"tenant:<name>"``.
         request_id: Optional client request UUID.
+        connect: Settle the source's fabric and expected identity on its first connection. Previews leave them alone.
+        log: Optional callback that receives a message when the source got a fabric.
 
     Returns:
         Persisted ``SyncRun`` record, always in a final state.
 
     Raises:
         TransportError: Before any run is created, when a dataset or scope is not valid for this source.
+        SourceFabricError: After the run was recorded as failed, when the source cannot be given a fabric.
     """
-    adapter = get_adapter(source.adapter_profile)
-    target_datasets = resolve_datasets(adapter, list(source.enabled_datasets or []), datasets)
-    if source.core_inventory == CoreInventoryModeChoices.FILL and scope_key == "all" and not datasets:
-        # Interfaces, modules and optics are only read when something will use them.
-        target_datasets = [*target_datasets, *({"hardware"} - set(target_datasets))]
-    validate_scope(adapter, target_datasets, scope_key)
+    target_datasets = choose_datasets(source, datasets, scope_key)
+    run = start_run(source, target_datasets, scope_key, user=user, request_id=request_id)
 
-    run = SyncRun.objects.create(
-        source=source,
-        fabric=source.fabric,
-        orchestrator=source.orchestrator,
-        initiating_user=user,
-        request_id=request_id,
-        scope_key=scope_key,
-        datasets=target_datasets,
-        status=SyncRunStatusChoices.COLLECTING,
-        adapter_version=source.adapter_profile,
-        started_at=timezone.now(),
-    )
+    def _connected(remote: dict[str, Any]) -> None:
+        if connect:
+            connect_source(user, source, remote, log)
+
     try:
-        observations, findings, page_count = _read_snapshot(adapter, source, transport, target_datasets, scope_key)
-        run.status = SyncRunStatusChoices.VALIDATING
-        run.page_count = page_count
-        expected = adapter.expected_classes(target_datasets, scope_key)
-        run.collected_classes = sorted(set(expected) - transport.unsupported_classes)
-        run.save(update_fields=["status", "page_count", "collected_classes", "last_updated"])
-        _stage_snapshot(run, adapter, observations, findings)
+        store_snapshot(run, read_snapshot(source, transport, target_datasets, scope_key, on_connect=_connected))
         if run.is_complete_baseline:
             run.summary["history"] = collect_history(run, transport)
             run.save(update_fields=["summary", "last_updated"])
+    except SourceFabricError as exc:
+        # The full message can name fabrics that other people who can open this run may not view.
+        _fail_run(run, exc.code, exc.public_message)
+        raise
     except TransportError as exc:
         _fail_run(run, exc.code, exc.message)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -337,6 +400,49 @@ def collect_source_snapshot(
     return run
 
 
+def start_run(
+    source: Source, datasets: list[str], scope_key: str, *, user: Any = None, request_id: str | None = None
+) -> SyncRun:
+    """Record that a collection started.
+
+    Args:
+        source: Source to read.
+        datasets: Datasets that the run reads.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+        user: Initiating user.
+        request_id: Optional client request UUID.
+
+    Returns:
+        New run.
+    """
+    return SyncRun.objects.create(
+        source=source,
+        fabric=source.fabric,
+        orchestrator=source.orchestrator,
+        initiating_user=user,
+        request_id=request_id,
+        scope_key=scope_key,
+        datasets=datasets,
+        status=SyncRunStatusChoices.COLLECTING,
+        adapter_version=source.adapter_profile,
+        started_at=timezone.now(),
+    )
+
+
+def store_snapshot(run: SyncRun, snapshot: Snapshot) -> None:
+    """Store what a run read, and compare it with Nautobot.
+
+    Args:
+        run: Started run.
+        snapshot: Everything the run read.
+    """
+    run.status = SyncRunStatusChoices.VALIDATING
+    run.page_count = snapshot.page_count
+    run.collected_classes = snapshot.collected_classes
+    run.save(update_fields=["status", "page_count", "collected_classes", "last_updated"])
+    _stage_snapshot(run, get_adapter(run.source.adapter_profile), snapshot.observations, snapshot.findings)
+
+
 def _fail_run(run: SyncRun, code: str, message: str) -> None:
     """Record a failed run without touching the previous baseline or any miss counter."""
     run.status = SyncRunStatusChoices.FAILED
@@ -345,11 +451,12 @@ def _fail_run(run: SyncRun, code: str, message: str) -> None:
     run.completed_at = timezone.now()
     run.summary = {"error": redact_text(message)}
     run.save()
+    root = run.source.get_root_object()
     Finding.objects.create(
         fabric=run.fabric,
         orchestrator=run.orchestrator,
         sync_run=run,
-        record_key=run.source.get_root_object().get_intent_key(),
+        record_key=root.get_intent_key() if root is not None else None,
         code=FindingCode.PARTIAL_SNAPSHOT,
         severity=FindingSeverityChoices.ERROR,
         message=redact_text(message),
@@ -357,28 +464,50 @@ def _fail_run(run: SyncRun, code: str, message: str) -> None:
     )
 
 
-def _read_snapshot(
-    adapter: BaseVendorAdapter,
+def read_snapshot(
     source: Source,
     transport: BaseControllerTransport,
     datasets: list[str],
     scope_key: str,
-) -> tuple[list[DecodedObservation], list[FindingItem], int]:
-    """Read and decode every dataset from one peer, starting over on the next peer if it becomes unreachable."""
-    root_key = source.get_root_object().get_intent_key()
+    *,
+    on_connect: Callable[[dict[str, Any]], None],
+) -> Snapshot:
+    """Read and decode every dataset from one peer, starting over on the next peer if it becomes unreachable.
+
+    Args:
+        source: Source to read.
+        transport: Client for its controller.
+        datasets: Datasets to read.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+        on_connect: Receives the verified connection result. It must leave the source with a fabric or orchestrator.
+
+    Returns:
+        Everything that was read. Nothing is stored.
+    """
+    adapter = get_adapter(source.adapter_profile)
     while True:
         observations: list[DecodedObservation] = []
         findings: list[FindingItem] = []
         page_count = 0
         try:
-            transport.test_connection()
+            remote = transport.test_connection()
+            # A peer that takes over must belong to the same cluster, even before the source has an identity.
+            transport.expected_identity = transport.expected_identity or str(remote.get("identity") or "")
+            on_connect(remote)
+            root_key = source.get_root_object().get_intent_key()
             for dataset in datasets:
                 for page in transport.fetch_dataset_pages(dataset, scope_filter=scope_key):
                     page_count += 1
                     page_observations, page_findings = adapter.decode(root_key, page)
                     observations.extend(page_observations)
                     findings.extend(page_findings)
-            return observations, findings, page_count
+            expected = adapter.expected_classes(datasets, scope_key)
+            return Snapshot(
+                observations=observations,
+                findings=findings,
+                page_count=page_count,
+                collected_classes=sorted(set(expected) - transport.unsupported_classes),
+            )
         except TransportError as exc:
             if exc.code not in FAILOVER_CODES or not transport.failover():
                 raise

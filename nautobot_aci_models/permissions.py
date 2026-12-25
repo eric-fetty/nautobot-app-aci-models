@@ -180,7 +180,8 @@ def user_can_access_root_and_object(user: Any, obj: Model, action: str = "view")
 def can_manage_source(user: Any, source: Model) -> bool:
     """Return True if ``user`` can test, collect, or schedule a discovery source.
 
-    Requires ``change`` on the source and ``view`` on its target root.
+    Requires ``change`` on the source and ``view`` on its target root. A source that has no fabric yet needs only
+    the former; its first connection checks access to the fabric that it finds or creates.
 
     Args:
         user: Requesting user.

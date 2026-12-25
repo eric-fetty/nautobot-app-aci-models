@@ -239,11 +239,29 @@ class Source(PrimaryModel):
         return f"{self.name} ({self.adapter_profile})"
 
     def get_root_object(self) -> Any:
-        """Return the bound Fabric or Orchestrator instance."""
+        """Return the bound Fabric or Orchestrator instance, or ``None`` before the first connection."""
         return self.fabric or self.orchestrator
 
-    def clean(self) -> None:
-        """Enforce root match and prohibit overlapping active sources for the same root and datasets."""
+    @property
+    def awaits_fabric(self) -> bool:
+        """Return whether the first connection still has to find or create this source's fabric."""
+        return (
+            self.fabric_id is None
+            and self.orchestrator_id is None
+            and self.root_kind == RootKindChoices.FABRIC
+            and self.adapter_profile in AdapterProfileChoices.APIC_PROFILES
+        )
+
+    def _clean_root(self) -> None:
+        """Require a matching root, except from an APIC, which states its own fabric."""
+        if self.awaits_fabric:
+            if Ownership.objects.filter(source_id=self.pk).exists():
+                raise ValidationError(
+                    {"fabric": "This source already manages records of its fabric, so the fabric cannot be blank."}
+                )
+            return
+        if self.root_kind == RootKindChoices.FABRIC and self.fabric is None and self.orchestrator is None:
+            raise ValidationError({"fabric": "Choose a fabric. Only an APIC source can find or create its own."})
         chosen = ensure_exactly_one(
             {"fabric": self.fabric, "orchestrator": self.orchestrator},
             "Source must target exactly one Fabric or Orchestrator.",
@@ -252,6 +270,19 @@ class Source(PrimaryModel):
             raise ValidationError({"fabric": "root_kind='Fabric' requires a Fabric reference."})
         if self.root_kind == RootKindChoices.ORCHESTRATOR and chosen != "orchestrator":
             raise ValidationError({"orchestrator": "root_kind='Orchestrator' requires an Orchestrator reference."})
+
+    def _competitors(self) -> models.QuerySet:
+        """Return the other active sources that read the same root, or the same controller when there is no root yet."""
+        others = Source.objects.filter(active=True).exclude(pk=self.pk)
+        if self.awaits_fabric:
+            if self.primary_integration_id is None:
+                return others.none()
+            return others.filter(primary_integration_id=self.primary_integration_id)
+        return others.filter(fabric_id=self.fabric_id, orchestrator_id=self.orchestrator_id)
+
+    def clean(self) -> None:
+        """Enforce root match and prohibit overlapping active sources for the same root and datasets."""
+        self._clean_root()
         if self.deploy_integration_id and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"deploy_integration": "Changes can be deployed to APIC sources only."})
         if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
@@ -271,12 +302,7 @@ class Source(PrimaryModel):
             )
         if self.active:
             my_datasets = set(self.enabled_datasets or ["all"])
-            peers = Source.objects.filter(
-                active=True,
-                fabric_id=self.fabric_id,
-                orchestrator_id=self.orchestrator_id,
-            ).exclude(pk=self.pk)
-            for other in peers:
+            for other in self._competitors():
                 other_datasets = set(other.enabled_datasets or ["all"])
                 if my_datasets & other_datasets or "all" in my_datasets or "all" in other_datasets:
                     raise ValidationError(

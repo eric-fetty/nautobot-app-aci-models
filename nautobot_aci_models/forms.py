@@ -66,8 +66,26 @@ def _source_text(name: str) -> dict[str, Any]:
 
 
 class _SourceFormMixin(forms.Form):
-    """Replace the raw JSON dataset field with a list to choose from."""
+    """Explain what the first connection fills in, and offer datasets as a list instead of raw JSON."""
 
+    fabric = DynamicModelChoiceField(
+        queryset=Fabric.objects.all(),
+        required=False,
+        label="Fabric",
+        help_text=(
+            "Leave blank for an APIC. The first connection finds its fabric in Nautobot, or creates it from what the "
+            "APIC reports. Choose one only if you already designed this fabric under another name."
+        ),
+    )
+    expected_remote_identity = forms.CharField(
+        required=False,
+        max_length=Source._meta.get_field("expected_remote_identity").max_length,
+        label="Expected Cluster / Controller Identity",
+        help_text=(
+            "The APIC's fabric domain name. Leave blank to remember the first cluster that answers. Runs stop if a "
+            "different one answers later."
+        ),
+    )
     enabled_datasets = forms.MultipleChoiceField(
         required=False,
         choices=_dataset_choices,
