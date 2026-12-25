@@ -24,7 +24,7 @@
                     </td>
                     <td class="text-nowrap">{{ row.label }} <code class="aci-expert-only small">{{ row.apic_class }}</code></td>
                     <td>
-                        <strong>{{ row.name }}</strong>
+                        {% if row.url %}<a href="{{ row.url }}"><strong>{{ row.name }}</strong></a>{% else %}<strong>{{ row.name }}</strong>{% endif %}
                         {% if row.scope %}<div class="aci-guided-only small text-secondary">in {{ row.scope }}</div>{% endif %}
                         <div class="aci-expert-only"><code class="small text-break">{{ row.dn }}</code></div>
                     </td>

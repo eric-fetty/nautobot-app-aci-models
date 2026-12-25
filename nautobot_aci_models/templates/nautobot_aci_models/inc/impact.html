@@ -9,7 +9,7 @@
     <details{% if impact.epg_total <= 5 %} open{% endif %}>
         <summary>EPGs ({{ impact.epg_total }})</summary>
         <ul class="mb-8">
-            {% for epg in impact.epgs %}<li><a href="{{ epg.get_absolute_url }}">{{ epg.name }}</a> <span class="text-secondary">tenant {{ epg.application.tenant.name }}</span></li>{% endfor %}
+            {% for epg in impact.epgs %}<li><a href="{{ epg.get_absolute_url }}">{{ epg.name }}</a> <span class="text-secondary">tenant</span> <a href="{{ epg.application.tenant.get_absolute_url }}">{{ epg.application.tenant.name }}</a></li>{% endfor %}
             {% if impact.hidden_epgs %}<li>{{ impact.hidden_epgs }} more that you don't have permission to see</li>{% endif %}
         </ul>
     </details>
@@ -20,7 +20,7 @@
     <details>
         <summary>Ports ({{ impact.port_total }})</summary>
         <ul class="mb-8">
-            {% for port in impact.ports %}<li><a href="{{ port.url }}">{{ port.label }}</a> <span class="text-secondary">VLAN {{ port.vlan }}, EPG {{ port.epg }}</span></li>{% endfor %}
+            {% for port in impact.ports %}<li><a href="{{ port.url }}">{{ port.label }}</a> <span class="text-secondary">VLAN {{ port.vlan }}, EPG</span> <a href="{{ port.epg_url }}">{{ port.epg }}</a></li>{% endfor %}
             {% if impact.port_total > impact.ports|length %}<li>and more</li>{% endif %}
         </ul>
     </details>

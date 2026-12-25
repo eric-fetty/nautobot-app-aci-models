@@ -4,7 +4,7 @@
     <form method="post" class="card">
         {% csrf_token %}
         <div class="card-body">
-            <p>Tenant <strong>{{ tenant.name }}</strong> on {{ tenant.fabric }}. You can deploy changes to it either way.</p>
+            <p>Tenant <a href="{{ tenant.get_absolute_url }}"><strong>{{ tenant.name }}</strong></a> on <a href="{{ tenant.fabric.get_absolute_url }}">{{ tenant.fabric }}</a>. You can deploy changes to it either way.</p>
             <div class="form-check mb-16">
                 <input class="form-check-input" type="radio" name="in_charge" value="apic" id="aci-apic"{% if not in_nautobot %} checked{% endif %}>
                 <label class="form-check-label" for="aci-apic"><strong>Follow the APIC</strong><br>Nautobot mirrors the fabric. When somebody changes the APIC by hand, Nautobot updates itself the next time it reads the fabric.</label>

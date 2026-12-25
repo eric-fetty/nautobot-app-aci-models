@@ -408,7 +408,7 @@ class FirstRunWizardView(LoginRequiredMixin, View):
         if saved is not None:
             context = {
                 "saved": saved,
-                "operations": describe_operations(saved),
+                "operations": describe_operations(saved, request.user),
                 "next_query": self._next_network_query(saved),
                 **saved_design_links(request.user, saved),
             }
@@ -448,7 +448,7 @@ class FirstRunWizardView(LoginRequiredMixin, View):
             form,
             step=self.review_step,
             change=change,
-            operations=describe_operations(change) if change else [],
+            operations=describe_operations(change, request.user) if change else [],
             findings=visible_findings(findings),
             is_saveable=bool(writes and not change.counts["blocked"]),
             is_mirrored=bool(change and any(op.get("mirrored") for op in change.operations)),

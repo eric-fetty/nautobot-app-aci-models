@@ -14,27 +14,27 @@
             <div class="card-body">
                 <dl class="row mb-0">
                     <dt class="col-sm-3">Fabric</dt>
-                    <dd class="col-sm-9"><code>{{ trace.fabric }}</code></dd>
+                    <dd class="col-sm-9"><a class="font-monospace" href="{{ binding.fabric.get_absolute_url }}">{{ trace.fabric }}</a></dd>
                     <dt class="col-sm-3">Access Path</dt>
-                    <dd class="col-sm-9"><code>{{ trace.path }}</code> (VLAN {{ trace.vlan }}, mode: {{ trace.mode }})</dd>
+                    <dd class="col-sm-9"><a class="font-monospace" href="{{ binding.path.get_absolute_url }}">{{ trace.path }}</a> (VLAN {{ trace.vlan }}, mode: {{ trace.mode }})</dd>
                     <dt class="col-sm-3">Resolving Domain</dt>
-                    <dd class="col-sm-9">{% if trace.domain %}{{ trace.domain.name }} ({{ trace.domain.kind }}) / VLAN Pool: {{ trace.domain.vlan_pool|default:"None" }}{% else %}No domain on this EPG supplies the VLAN{% endif %}</dd>
+                    <dd class="col-sm-9">{% if trace.domain %}<a href="{{ binding.domain.get_absolute_url }}">{{ trace.domain.name }}</a> ({{ trace.domain.kind }}) / VLAN Pool: {% if trace.domain.vlan_pool %}<a href="{{ binding.domain.vlan_pool.get_absolute_url }}">{{ trace.domain.vlan_pool }}</a>{% else %}None{% endif %}{% else %}No domain on this EPG supplies the VLAN{% endif %}</dd>
                     <dt class="col-sm-3">EPG</dt>
-                    <dd class="col-sm-9">{{ trace.epg.tenant }} / {{ trace.epg.application }} / <strong>{{ trace.epg.name }}</strong></dd>
+                    <dd class="col-sm-9"><a href="{{ binding.epg.application.tenant.get_absolute_url }}">{{ trace.epg.tenant }}</a> / <a href="{{ binding.epg.application.get_absolute_url }}">{{ trace.epg.application }}</a> / <a href="{{ binding.epg.get_absolute_url }}"><strong>{{ trace.epg.name }}</strong></a></dd>
                     <dt class="col-sm-3">Bridge Domain (BD)</dt>
-                    <dd class="col-sm-9">{{ trace.bridge_domain.name }} (Unicast Routing: {{ trace.bridge_domain.unicast_routing }})</dd>
+                    <dd class="col-sm-9"><a href="{{ binding.epg.bridge_domain.get_absolute_url }}">{{ trace.bridge_domain.name }}</a> (Unicast Routing: {{ trace.bridge_domain.unicast_routing }})</dd>
                     <dt class="col-sm-3">VRF (Context)</dt>
-                    <dd class="col-sm-9">{% if trace.context.name %}{{ trace.context.name }} (Enforcement: {{ trace.context.enforcement }}){% else %}None. Its VRF does not exist on the controller.{% endif %}</dd>
+                    <dd class="col-sm-9">{% if trace.context.name %}<a href="{{ binding.epg.bridge_domain.context.get_absolute_url }}">{{ trace.context.name }}</a> (Enforcement: {{ trace.context.enforcement }}){% else %}None. Its VRF does not exist on the controller.{% endif %}</dd>
                     <dt class="col-sm-3">Gateway Subnets</dt>
                     <dd class="col-sm-9">
                         {% for sub in trace.subnets %}
-                            <code>{{ sub.address }}</code>
+                            <a class="font-monospace" href="{{ sub.url }}">{{ sub.address }}</a>
                         {% empty %}
                             None (L2-Only)
                         {% endfor %}
                     </dd>
                     <dt class="col-sm-3">Associated L3Outs</dt>
-                    <dd class="col-sm-9">{{ trace.l3outs|join:", "|default:"None" }}</dd>
+                    <dd class="col-sm-9">{% for item in trace.l3outs %}<a href="{{ item.url }}">{{ item.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}</dd>
                 </dl>
                 <p class="small text-muted mt-3 mb-0">{{ trace.note }}</p>
             </div>
