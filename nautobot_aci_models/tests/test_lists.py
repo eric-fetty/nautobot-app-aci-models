@@ -104,7 +104,8 @@ class EveryListTests(TestCase):
             shown = [name for name in table.Meta.default_columns if name not in ("pk", "actions")]
             own = [name for name in shown if not model._meta.get_field(name).is_relation]
             linked = [name for name in own if getattr(table.base_columns[name], "link", None)]
-            always_filled = [name for name in linked if not model._meta.get_field(name).blank]
+            # A key may be left out of a form, but every saved record has one.
+            always_filled = [name for name in linked if name == "key" or not model._meta.get_field(name).blank]
             with self.subTest(model=model.__name__):
                 self.assertTrue(always_filled)
 
@@ -248,6 +249,10 @@ class FilterResultTests(TestCase):
         ):
             with self.subTest(params=params):
                 self.assertEqual(self.found(StaticBinding, **params), expected)
+
+    def test_switches_are_found_by_node_id(self) -> None:
+        found = FILTERSETS_BY_MODEL[FabricNode]({"q": "103"}, FabricNode.objects.all()).qs
+        self.assertCountEqual(found, [self.east["leaves"][2], self.west["leaves"][2]])
 
     def test_scope_is_found_through_any_parent(self) -> None:
         east = self.east

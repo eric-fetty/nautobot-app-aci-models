@@ -253,7 +253,9 @@ class EveryFormTests(TestCase):
                 field = fields[db_field.name]
                 with self.subTest(model=model.__name__, field=db_field.name):
                     self.assertEqual(field.required, not db_field.blank)
-                    self.assertEqual(str(field.help_text), str(db_field.help_text))
+                    # The source form explains what happens when its fabric is left blank.
+                    if (model, db_field.name) != (Source, "fabric"):
+                        self.assertEqual(str(field.help_text), str(db_field.help_text))
                     self.assertEqual(str(field.label).lower(), str(db_field.verbose_name).lower())
                     self.assertEqual(field.get_limit_choices_to() or {}, db_field.get_limit_choices_to())
 
