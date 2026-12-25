@@ -23,6 +23,7 @@ from nautobot_aci_models.choices import (
 )
 from nautobot_aci_models.intent.graph import detect_graph_cycles
 from nautobot_aci_models.models.base import (
+    AciAliasModel,
     AciFabricScopedModel,
     clean_aci_name,
     clean_ip_address,
@@ -31,6 +32,7 @@ from nautobot_aci_models.models.base import (
     clean_strict_prefix,
     ensure_exactly_one,
     ensure_same_fabric,
+    in_different_contexts,
 )
 
 
@@ -632,7 +634,7 @@ class GraphBinding(AciFabricScopedModel):
         if self.node_id and self.node.mode == GraphNodeModeChoices.REDIRECT and not self.redirect_policy_id:
             raise ValidationError({"redirect_policy": "GraphNode in 'redirect' (PBR) mode requires a RedirectPolicy."})
         if self.context_id and self.connector_id and self.connector.bridge_domain_id:
-            if self.connector.bridge_domain.context_id != self.context_id:
+            if in_different_contexts(self.connector.bridge_domain.context_id, self.context_id):
                 raise ValidationError(
                     {
                         "connector": "Cross-context service redirection is prohibited; connector BD must match VRF Context."
@@ -777,7 +779,7 @@ class StorageAttachment(AciFabricScopedModel):
         if self.mode == StorageModeChoices.FCOE and self.fcoe_vlan is None:
             raise ValidationError({"fcoe_vlan": "FCoE StorageAttachment requires an FCoE VLAN ID."})
 
-        if self.path_id and self.path.protection_group_id is not None:
+        if self.path_id and len(self.path.leaf_ids) > 1:
             raise ValidationError(
                 {"path": "FC / FCoE storage path must remain local to a single leaf (no vPC/spine traversal)."}
             )
@@ -809,7 +811,7 @@ class StorageAttachment(AciFabricScopedModel):
         super().clean()
 
 
-class ManagementEpg(AciFabricScopedModel):
+class ManagementEpg(AciAliasModel):
     """In-band or Out-of-Band (OOB) management EPG scoped to the fabric's ``mgmt`` tenant."""
 
     intent_type = "ManagementEpg"
@@ -982,7 +984,7 @@ _FORBIDDEN_SECRET_KEYS = frozenset(
 )
 
 
-class FabricPolicy(AciFabricScopedModel):
+class FabricPolicy(AciAliasModel):
     """Typed fabric operational policy (DNS, NTP, Syslog, Monitoring, Maintenance, Firmware); never stores secrets."""
 
     intent_type = "FabricPolicy"
@@ -1102,7 +1104,7 @@ class PolicyAssignment(AciFabricScopedModel):
         super().clean()
 
 
-class RelayPolicy(AciFabricScopedModel):
+class RelayPolicy(AciAliasModel):
     """Tenant DHCP Relay policy referencing DHCP server IPs and optional provider EPGs."""
 
     intent_type = "RelayPolicy"

@@ -19,6 +19,7 @@ from nautobot_aci_models.intent import (
     evaluate_back_to_back_multipod,
     evaluate_release_and_form_factor,
     extract_rspath_target,
+    make_slug_key,
     normalize_ip_interface,
     normalize_mac_address,
     normalize_strict_prefix,
@@ -30,6 +31,7 @@ from nautobot_aci_models.intent import (
     sort_records_topologically,
     split_dn_segments,
     validate_intent_document,
+    validate_slug_key,
 )
 
 
@@ -60,6 +62,12 @@ class IntentCodecTests(TestCase):
             normalize_strict_prefix("192.0.2.1/24")
         self.assertEqual(normalize_mac_address("AA-BB-CC-DD-EE-FF"), "aa:bb:cc:dd:ee:ff")
         self.assertEqual(normalize_mac_address("aabb.ccdd.eeff"), "aa:bb:cc:dd:ee:ff")
+
+    def test_slug_key_from_display_name(self) -> None:
+        self.assertEqual(make_slug_key("East ACI Fabric 1.0"), "east-aci-fabric-1-0")
+        self.assertEqual(make_slug_key("Zürich / Prod"), "zurich-prod")
+        self.assertEqual(make_slug_key("***"), "")
+        self.assertEqual(validate_slug_key(make_slug_key("a" * 62 + " b")), "a" * 62)
 
     def test_access_path_dn_round_trip_and_bracket_depth(self) -> None:
         fixtures = [

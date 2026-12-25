@@ -155,6 +155,7 @@ def _measure(user: Any, condition: Q, port_digests: list[str]) -> Impact:
             "label": sentence(describe_port(row.path.path_key)),
             "vlan": row.encap_vid,
             "epg": row.epg.name,
+            "epg_url": row.epg.get_absolute_url(),
             "url": row.get_absolute_url(),
         }
         for row in shown

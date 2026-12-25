@@ -13,6 +13,7 @@ from nautobot.apps.models import PrimaryModel
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import (
     AdapterProfileChoices,
+    CoreInventoryModeChoices,
     DriftStatusChoices,
     FindingSeverityChoices,
     RootKindChoices,
@@ -25,7 +26,11 @@ from nautobot_aci_models.models.base import ensure_exactly_one
 
 
 class CoreAlias(PrimaryModel):
-    """Portable alias mapping ``(root, core_model, alias) -> local Nautobot UUID`` for intent exports/imports."""
+    """Portable alias mapping ``(root, core_model, alias) -> local Nautobot UUID``, or the decision to have none.
+
+    Documents use aliases to refer to Nautobot objects. Discovery and the Mapping Checklist use them to remember which
+    object somebody chose. An alias that starts with ``tenant:`` holds for a whole ACI tenant.
+    """
 
     natural_key_field_names = ["pk"]
 
@@ -48,6 +53,11 @@ class CoreAlias(PrimaryModel):
     core_model = models.CharField(max_length=128, verbose_name="Core Model Label (app.model)")
     alias = models.CharField(max_length=255, verbose_name="Portable Alias")
     target_uuid = models.UUIDField(null=True, blank=True, verbose_name="Local Core Object UUID")
+    not_needed = models.BooleanField(
+        default=False,
+        verbose_name="Not Needed",
+        help_text="Nautobot should have no object for this, so the Mapping Checklist stops asking.",
+    )
 
     class Meta:
         """Meta attributes."""
@@ -84,6 +94,8 @@ class CoreAlias(PrimaryModel):
         ).exclude(pk=self.pk)
         if qs.exists():
             raise ValidationError("CoreAlias already exists for this root, core_model, and alias.")
+        if self.not_needed and self.target_uuid:
+            raise ValidationError({"not_needed": "Leave the object blank when none is needed."})
         super().clean()
 
 
@@ -160,6 +172,66 @@ class Source(PrimaryModel):
         verbose_name="Populate After Collection",
         help_text="Create and refresh discovered records after every complete collection. APIC sources only.",
     )
+    core_inventory = models.CharField(
+        max_length=16,
+        choices=CoreInventoryModeChoices,
+        default=CoreInventoryModeChoices.LINK,
+        verbose_name="Nautobot Inventory",
+        help_text=(
+            "What population may do with Nautobot's own devices, interfaces, addresses, VRFs and VLANs. Existing "
+            "values are never overwritten, and nothing is deleted. APIC sources only."
+        ),
+    )
+    core_namespace = models.ForeignKey(
+        to="ipam.Namespace",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_sources",
+        verbose_name="IPAM Namespace",
+        help_text="Where addresses belong when their VRF has no IPAM VRF. Without one, such addresses are skipped.",
+    )
+    leaf_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_leaf_sources",
+        verbose_name="Leaf Device Role",
+        help_text="Role for leaf switches that population creates. Without one, leaves are only linked.",
+    )
+    spine_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_spine_sources",
+        verbose_name="Spine Device Role",
+        help_text="Role for spine switches that population creates. Without one, spines are only linked.",
+    )
+    controller_role = models.ForeignKey(
+        to="extras.Role",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_controller_sources",
+        verbose_name="APIC Device Role",
+        help_text="Role for APICs that population creates. Without one, APICs are only linked.",
+    )
+    device_location = models.ForeignKey(
+        to="dcim.Location",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="aci_sources",
+        verbose_name="Device Location",
+        help_text="Where population puts devices that it creates. A pod with exactly one location uses that instead.",
+    )
+    core_components = models.BooleanField(
+        default=False,
+        verbose_name="Include Hardware Components",
+        help_text="Also record line cards, supervisors, power supplies, fans and optics as inventory items.",
+    )
     last_success_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Successful Collection (UTC)")
     last_tested_at = models.DateTimeField(null=True, blank=True, verbose_name="Last Connection Test (UTC)")
     last_verified_version = models.CharField(
@@ -178,11 +250,29 @@ class Source(PrimaryModel):
         return f"{self.name} ({self.adapter_profile})"
 
     def get_root_object(self) -> Any:
-        """Return the bound Fabric or Orchestrator instance."""
+        """Return the bound Fabric or Orchestrator instance, or ``None`` before the first connection."""
         return self.fabric or self.orchestrator
 
-    def clean(self) -> None:
-        """Enforce root match and prohibit overlapping active sources for the same root and datasets."""
+    @property
+    def awaits_fabric(self) -> bool:
+        """Return whether the first connection still has to find or create this source's fabric."""
+        return (
+            self.fabric_id is None
+            and self.orchestrator_id is None
+            and self.root_kind == RootKindChoices.FABRIC
+            and self.adapter_profile in AdapterProfileChoices.APIC_PROFILES
+        )
+
+    def _clean_root(self) -> None:
+        """Require a matching root, except from an APIC, which states its own fabric."""
+        if self.awaits_fabric:
+            if Ownership.objects.filter(source_id=self.pk).exists():
+                raise ValidationError(
+                    {"fabric": "This source already manages records of its fabric, so the fabric cannot be blank."}
+                )
+            return
+        if self.root_kind == RootKindChoices.FABRIC and self.fabric is None and self.orchestrator is None:
+            raise ValidationError({"fabric": "Choose a fabric. Only an APIC source can find or create its own."})
         chosen = ensure_exactly_one(
             {"fabric": self.fabric, "orchestrator": self.orchestrator},
             "Source must target exactly one Fabric or Orchestrator.",
@@ -191,10 +281,32 @@ class Source(PrimaryModel):
             raise ValidationError({"fabric": "root_kind='Fabric' requires a Fabric reference."})
         if self.root_kind == RootKindChoices.ORCHESTRATOR and chosen != "orchestrator":
             raise ValidationError({"orchestrator": "root_kind='Orchestrator' requires an Orchestrator reference."})
+
+    def _competitors(self) -> models.QuerySet:
+        """Return the other active sources that read the same root, or the same controller when there is no root yet."""
+        others = Source.objects.filter(active=True).exclude(pk=self.pk)
+        if self.awaits_fabric:
+            if self.primary_integration_id is None:
+                return others.none()
+            return others.filter(primary_integration_id=self.primary_integration_id)
+        return others.filter(fabric_id=self.fabric_id, orchestrator_id=self.orchestrator_id)
+
+    def clean(self) -> None:
+        """Enforce root match and prohibit overlapping active sources for the same root and datasets."""
+        self._clean_root()
         if self.deploy_integration_id and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"deploy_integration": "Changes can be deployed to APIC sources only."})
         if self.auto_populate and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
             raise ValidationError({"auto_populate": "Population is available for APIC sources only."})
+        if self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+            if self.core_inventory == CoreInventoryModeChoices.LINK:
+                # The default for new sources, which means nothing for other products.
+                self.core_inventory = CoreInventoryModeChoices.OFF
+        if (
+            self.core_inventory != CoreInventoryModeChoices.OFF
+            and self.adapter_profile not in AdapterProfileChoices.APIC_PROFILES
+        ):
+            raise ValidationError({"core_inventory": "Nautobot inventory can be filled from APIC sources only."})
         # An unknown profile is reported against its own field by clean_fields().
         known_profile = self.adapter_profile in AdapterProfileChoices.values()
         supported = get_adapter(self.adapter_profile).datasets if known_profile else ()
@@ -205,12 +317,7 @@ class Source(PrimaryModel):
             )
         if self.active:
             my_datasets = set(self.enabled_datasets or ["all"])
-            peers = Source.objects.filter(
-                active=True,
-                fabric_id=self.fabric_id,
-                orchestrator_id=self.orchestrator_id,
-            ).exclude(pk=self.pk)
-            for other in peers:
+            for other in self._competitors():
                 other_datasets = set(other.enabled_datasets or ["all"])
                 if my_datasets & other_datasets or "all" in my_datasets or "all" in other_datasets:
                     raise ValidationError(
@@ -265,6 +372,12 @@ class SyncRun(PrimaryModel):
     request_id = models.UUIDField(null=True, blank=True, db_index=True, verbose_name="Client Request ID")
     scope_key = models.CharField(max_length=255, default="all", db_index=True, verbose_name="Collection Scope")
     datasets = models.JSONField(default=list, blank=True, verbose_name="Requested Datasets")
+    collected_classes = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Classes Read",
+        help_text="Object classes that the controller supports and this run read completely.",
+    )
     status = models.CharField(
         max_length=16,
         choices=SyncRunStatusChoices,

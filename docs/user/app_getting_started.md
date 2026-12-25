@@ -21,6 +21,8 @@ Go to **Cisco ACI > ACI Overview**. With no fabrics yet, you see the first-run p
 
 ![First-run overview page with four starting options](../images/overview-first-run.png)
 
+If your fabric already runs, choose **Add Discovery Source** and follow [Populate From an APIC](discovery.md) instead. This tutorial designs a fabric by hand.
+
 ## Step 2: Create the foundation
 
 The foundation is the physical side: the fabric, a switch, a port, and the VLANs allowed there. The Design Wizard in step 3 offers these records as choices, so create them first.
@@ -31,9 +33,11 @@ Choose **one** method. Both lead to the same result for this tutorial.
 
     Create these ten records in order. Each menu item has a **+** button. Leave any field not listed at its default.
 
+    Choose the fabric first, because the other lists then show only its records. If a record you need is missing, select **+** next to the list to create it without leaving the form.
+
     | # | Menu item | Values |
     | --- | --- | --- |
-    | 1 | Fabrics & Paths > Fabrics | Fabric Key `east`, Display Name `East`, APIC Release String `6.1(1f)`, APIC Cluster Kind `Physical` |
+    | 1 | Fabrics & Paths > Fabrics | Display Name `East`, Fabric Key `east` (filled in for you), APIC Release String `6.1(1f)`, APIC Cluster Kind `Physical` |
     | 2 | Fabrics & Paths > Pods | Fabric `east`, Pod ID `1`, Pod Name `Pod 1` |
     | 3 | Fabrics & Paths > Fabric Nodes | Fabric `east`, Pod `Pod 1`, Node ID `101`, Node Name `leaf-101`, Node Role `Leaf` |
     | 4 | Access > VLAN Pools | Fabric `east`, name `pool-static`, allocation `Static` |
@@ -137,7 +141,7 @@ The confirmation page suggests what to do next:
 
 On the confirmation page, select **Check the fabric**. You can also get there later from the overview: select **Mapping Checklist** next to `east`.
 
-- **Optional Nautobot Core Inventory Links** counts records not yet linked to devices, VRFs, and VLANs. `Unmapped Draft` is normal for a new design. You can ignore it or [link them later](app_use_cases.md#link-aci-records-to-nautobot-inventory).
+- **Links to Nautobot objects** counts records that are linked to devices, VRFs, and VLANs. **No match** is normal for a new design. You can ignore it or [link them later](app_use_cases.md#link-aci-records-to-nautobot-inventory).
 - **Live Semantic Validation Findings** lists real problems. You want to see "No blocking or advisory findings detected for this Fabric."
 
 The wizard already checked this one network. The checklist checks the whole fabric, including records made with the forms or the API, so run it after any change.

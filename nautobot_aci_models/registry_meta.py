@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from django.db.models import Model
+from django.db.models import Field, JSONField, Model, UUIDField
 
 from nautobot_aci_models.models import (
     ALL_MODELS,
@@ -134,6 +134,18 @@ class ModelRouteSpec:
     search_fields: tuple[str, ...] = ("description",)
 
 
+def is_internal_field(field: Field) -> bool:
+    """Return whether a field only serves the app itself, so list columns and filter forms leave it out.
+
+    Args:
+        field: Model field.
+
+    Returns:
+        ``True`` for raw JSON, UUIDs, digests and canonical keys.
+    """
+    return isinstance(field, (JSONField, UUIDField)) or field.name.endswith("digest") or field.name == "canonical_key"
+
+
 MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
     # Fabrics & Paths
     ModelRouteSpec(Fabric, "fabrics", "Fabrics & Paths", False, ("key", "display_name", "raw_release", "description")),
@@ -142,7 +154,11 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
         ControllerMember, "controller-members", "Fabrics & Paths", False, ("fabric__key", "role", "description")
     ),
     ModelRouteSpec(
-        FabricNode, "fabric-nodes", "Fabrics & Paths", False, ("name", "fabric__key", "planned_serial", "tep")
+        FabricNode,
+        "fabric-nodes",
+        "Fabrics & Paths",
+        False,
+        ("name", "node_id", "fabric__key", "planned_serial", "tep"),
     ),
     ModelRouteSpec(NodeLink, "node-links", "Fabrics & Paths", False, ("endpoint_a", "endpoint_b", "role")),
     ModelRouteSpec(

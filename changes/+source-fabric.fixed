@@ -1,0 +1,1 @@
+Fixed the setup steps of a discovery source, which still asked for a connection test after a complete run.

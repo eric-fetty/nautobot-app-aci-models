@@ -1,0 +1,3 @@
+Changed new discovery sources to link exact matches by default. Existing sources keep their setting, and creating objects is still a separate choice.
+Changed discovery to link VRFs and business tenants whose name is unique, and to look for VLAN groups named after the controller and ACI tenant before those named after a pool.
+Changed discovery to create one VLAN group per ACI tenant instead of one per VLAN pool. Pools that are already linked keep their group.

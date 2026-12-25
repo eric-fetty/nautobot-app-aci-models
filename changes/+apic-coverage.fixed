@@ -1,0 +1,4 @@
+Fixed settings that stayed in Nautobot after somebody removed them on the APIC.
+Fixed the last verified release of a discovery source, which could show the release of a switch.
+Fixed the fabric ID of an existing fabric, which could not be changed.
+Fixed ESG tag selectors, which were all stored under the same hidden key.

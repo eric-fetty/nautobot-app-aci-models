@@ -8,11 +8,14 @@ import json
 import re
 from typing import Any
 
+from django.utils.text import slugify
+
 MAX_INTERACTIVE_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_INTERACTIVE_RECORDS = 10_000
 MAX_JSON_DEPTH = 64
 MAX_NAME_LENGTH = 255
 
+_MAX_SLUG_LENGTH = 63
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -36,6 +39,20 @@ def validate_slug_key(value: str, field_name: str = "key") -> str:
             f"{field_name} must be lowercase ASCII alphanumeric with '-' or '_', starting with [a-z0-9], max 63 chars."
         )
     return value
+
+
+def make_slug_key(text: str, suffix: str = "") -> str:
+    """Return a slug key for a display name, using the same rules as Nautobot's own slugs.
+
+    Args:
+        text: Name to convert, such as ``East DC 1.0``.
+        suffix: Text to end the key with, which the name makes room for.
+
+    Returns:
+        Key that ``validate_slug_key`` accepts, or an empty string when the name has no usable characters.
+    """
+    slug = slugify(text.replace(".", "-"))[: _MAX_SLUG_LENGTH - len(suffix)].strip("-_")
+    return f"{slug}{suffix}" if slug else ""
 
 
 def validate_aci_name(value: str, field_name: str = "name", allow_empty: bool = False) -> str:

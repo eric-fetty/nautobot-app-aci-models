@@ -1,0 +1,2 @@
+Fixed list pages running extra database queries for each row.
+Fixed lists without a link to the record itself when its description was empty.

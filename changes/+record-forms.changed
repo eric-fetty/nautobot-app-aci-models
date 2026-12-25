@@ -1,0 +1,3 @@
+Changed keys of fabrics, orchestrators, sites and other Multi-Site records to be made from the name when they are left out, in the UI, the REST API and imports. Existing keys stay as they are.
+Changed Status to be required on fabrics and orchestrators, with Active as the default. Existing records without one become Active.
+Changed related records in forms to searchable lists that show only what fits the chosen fabric, orchestrator or parent, instead of loading every record into the page.

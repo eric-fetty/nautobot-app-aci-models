@@ -1,5 +1,7 @@
 """Concrete model re-exports and canonical intent-type registry for nautobot_aci_models."""
 
+from nautobot.apps.models import extras_features
+
 from nautobot_aci_models.models.access import (
     AttachableEntityProfile,
     DirectPort,
@@ -258,6 +260,12 @@ ALL_MODELS = INTENT_MODELS + OPERATIONAL_MODELS
 INTENT_MODEL_REGISTRY = {model.intent_type: model for model in INTENT_MODELS}
 
 STATUS_BEARING_MODELS = (Fabric, Orchestrator)
+
+# Nautobot detects custom fields, relationships, contacts, dynamic groups and saved views by itself. These it only
+# offers for registered models. GraphQL is left out: type names such as "FilterType" could clash with another app's,
+# which breaks the schema of the whole site.
+for _model in ALL_MODELS:
+    extras_features("custom_links", "custom_validators", "export_templates", "webhooks")(_model)
 
 __all__ = tuple(m.__name__ for m in ALL_MODELS) + (
     "ALL_MODELS",

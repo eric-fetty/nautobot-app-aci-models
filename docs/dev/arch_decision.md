@@ -42,6 +42,8 @@ This replaces the original decision that the app never writes to a controller, a
 
 **Why:** The app has more than 100 models. Generating these keeps them consistent and avoids thousands of lines of repeated code.
 
+**Keys:** Nautobot's `AutoSlugField` fills a slug while saving, which is too late here, because a record's identity is computed from its key and checked before that. `fill_key()` in `models/base.py` therefore does it during validation, by the same rules. The form has its own script for the same reason: Nautobot's suggests `a1_east` where the server makes `1-east`, and does not work in inline forms.
+
 **Cost:** The classes are harder to find by searching, and pages are generic unless they are customized.
 
 ## 6. Unsupported objects block a deployment
@@ -64,10 +66,11 @@ This replaces the original decision that the app never writes to a controller, a
 
 **Decision:** Population creates records with the authority `discovered` and refreshes only those. It never changes a local record or deletes anything. If an object refers to something the controller does not have, it is skipped and reported.
 
-There are two exceptions, because real fabrics need them:
+There are exceptions, because real fabrics need them:
 
 - A switch that configuration names but that has not joined the fabric becomes a placeholder. Its node ID is known, and without it every binding on that switch would be lost.
-- A discovered static binding can have no domain. APIC accepts that, although it raises a fault. Local designs still require one.
+- A discovered record can lack what the APIC accepts it without: the VRF of a bridge domain or L3Out, the domain of a binding or L3Out, or the protection group of a vPC path. A finding says so. Local designs still require all of them.
+- The fabric record belongs to people, so discovery only fills in its blank fields.
 
 **Why:** People must be able to trust both halves: that their own design is safe, and that discovered records describe the controller. A made-up vPC group ID or VRF would break that.
 
@@ -104,3 +107,27 @@ There are two exceptions, because real fabrics need them:
 **Why:** Administrators already know that system, and can add groups and stages without this app. The second check matters because jobs can also be started from code.
 
 **Cost:** Approvals follow Nautobot's rules for scheduled jobs, such as one definition per job.
+
+## 13. Discovery may fill in Nautobot's inventory, but only when asked
+
+**Decision:** Each discovery source has a setting for Nautobot's own objects: off, link, or link and fill. It starts as off. Only exact matches count, blank fields are filled in but nothing is overwritten, and nothing is deleted. VRFs and tenants are linked only through a mapping that a person made.
+
+**Why:** Devices and addresses often come from another source of truth, so writing to them must be a choice. Discovered records are read-only, so without this nobody could link them to a device.
+
+**Cost:** What discovery filled in earlier counts as an entry too. After an upgrade, a device keeps its old software version, and a finding says that it runs another one.
+
+## 14. A field is blank only if it is blank on the APIC
+
+**Decision:** `adapters/apic_coverage.py` lists every field and class that discovery does not import, with the reason. A test fails when something is neither imported nor listed. A setting that is removed on the APIC becomes blank in Nautobot, but only if the run read the class that would carry it.
+
+**Why:** Earlier versions ignored settings silently, so people could not tell a missing value from a blank one.
+
+**Cost:** Adding a field takes one more decision. Runs have to record which classes they read, because releases differ.
+
+## 15. The first connection gives a source its fabric
+
+**Decision:** An APIC source can be saved without a fabric. Its first verified connection links the fabric that is clearly the same, or creates one, and remembers the cluster's identity. It takes no fabric that another source reads, and does not choose between two. A dry run creates nothing: it reads the APIC, does the first run in a transaction, and undoes it.
+
+**Why:** The APIC already states its fabric's name, release, and ID. Asking people to type them first was extra work, and invited mistakes.
+
+**Cost:** Everything that reads a source has to expect one without a fabric. Fabrics that share the APIC's default name need one manual step. A run that stops for such a reason stores no names, because people who may not see those fabrics can open the run. The names are in the job log.

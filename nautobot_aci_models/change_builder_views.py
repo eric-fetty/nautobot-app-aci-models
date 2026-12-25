@@ -11,7 +11,7 @@ from django.core.exceptions import BadRequest
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views import View
-from nautobot.apps.forms import BootstrapMixin, DynamicModelChoiceField
+from nautobot.apps.forms import BootstrapMixin, DynamicModelChoiceField, EmbeddedActionsFormMixin
 
 from nautobot_aci_models.change_views import WORKFLOW_ERRORS, error_text
 from nautobot_aci_models.choices import DomainKindChoices
@@ -40,8 +40,13 @@ def _open_draft(request: HttpRequest, change: Change) -> HttpResponse:
     return redirect(change.get_absolute_url())
 
 
-class _RestrictedForm(BootstrapMixin, forms.Form):
+class _RestrictedForm(BootstrapMixin, EmbeddedActionsFormMixin, forms.Form):
     """Form whose choices are limited to what the user may see."""
+
+    class Meta:
+        """These pages work on what exists, so pickers offer search but no inline create."""
+
+        embedded_create = ()
 
     def __init__(self, *args: Any, user: Any, **kwargs: Any) -> None:
         """Limit every model choice."""
@@ -53,6 +58,11 @@ class _RestrictedForm(BootstrapMixin, forms.Form):
 
 class BulkForm(_RestrictedForm):
     """Where the networks go, and the values shared by most rows."""
+
+    class Meta:
+        """New networks need a domain, so it can be created here."""
+
+        embedded_create = ("domain",)
 
     fabric = DynamicModelChoiceField(queryset=Fabric.objects.all(), label="Fabric")
     domain = DynamicModelChoiceField(

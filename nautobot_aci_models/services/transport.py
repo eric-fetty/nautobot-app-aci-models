@@ -24,6 +24,7 @@ from nautobot_aci_models.adapters import (
     ND_4_2_OPENAPI_OPERATIONS,
     NDO_OPENAPI_OPERATIONS,
     OPT_IN_APIC_CLASSES,
+    OPTIONAL_APIC_CLASSES,
     BaseVendorAdapter,
     get_adapter,
 )
@@ -45,6 +46,9 @@ MAX_SINGLE_READS = 40
 MAX_RETRY_AFTER_SECONDS = 10
 # APIC and Nexus Dashboard sessions can expire after 10 minutes; a run may last 15.
 SESSION_REFRESH_SECONDS = 8 * 60
+# Built-in APIC login domain for local accounts. APIC can refuse it while its remote servers are
+# reachable (the "Fallback Check" setting), so a domain named "local" is preferred when there is one.
+APIC_FALLBACK_DOMAIN = "fallback"
 
 _FALLBACK_ACCESS_TYPES = (
     SecretsGroupAccessTypeChoices.TYPE_HTTP,
@@ -72,9 +76,10 @@ _KNOWN_TRAILING_PREFIXES = ("/api", "/api/v0", "/api/v1", "/mso/api/v1")
 class TransportError(RuntimeError):
     """Sanitized transport failure with stable machine error code."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Initialize transport error with code and redacted message."""
+    def __init__(self, code: str, message: str, *, status: int = 0) -> None:
+        """Initialize transport error with code, redacted message and the HTTP status, if there was one."""
         self.code = code
+        self.status = status
         self.message = redact_text(message)
         super().__init__(self.message)
 
@@ -286,6 +291,11 @@ def _retry_delay(header: str | None) -> float:
 class BaseControllerTransport:
     """Protocol shared by live HTTPS transport and offline ``FixtureTransport``."""
 
+    # Classes that the controller rejected because its release does not have them.
+    unsupported_classes: frozenset[str] = frozenset()
+    # Cluster that must answer. Blank accepts any cluster.
+    expected_identity: str = ""
+
     def close(self) -> None:
         """Release any open controller session."""
 
@@ -324,6 +334,7 @@ class FixtureTransport(BaseControllerTransport):
         pages_by_dataset: dict[str, list[dict[str, Any]]] | None = None,
         error_by_dataset: dict[str, Exception] | None = None,
         expected_identity: str = "",
+        fabric_id: int | None = None,
     ) -> None:
         """Initialize offline synthetic fixture transport."""
         self.identity = identity
@@ -331,6 +342,7 @@ class FixtureTransport(BaseControllerTransport):
         self.pages_by_dataset = pages_by_dataset or {}
         self.error_by_dataset = error_by_dataset or {}
         self.expected_identity = expected_identity
+        self.fabric_id = fabric_id
 
     def test_connection(self) -> dict[str, Any]:
         """Verify synthetic cluster identity and return sanitized connection test summary."""
@@ -343,6 +355,7 @@ class FixtureTransport(BaseControllerTransport):
             "verified": True,
             "identity": self.identity,
             "version": self.version,
+            "fabric_id": self.fabric_id,
             "transport": "fixture",
         }
 
@@ -403,8 +416,8 @@ class BoundedHttpsTransport(BaseControllerTransport):
         """End the current authenticated session."""
         raise NotImplementedError
 
-    def _read_identity(self) -> tuple[str, str]:
-        """Return ``(cluster identity, version)`` reported by the controller."""
+    def _read_identity(self) -> dict[str, Any]:
+        """Return the ``identity`` and ``version`` that the controller reports, and any other facts about it."""
         raise NotImplementedError
 
     # Session lifecycle
@@ -418,7 +431,8 @@ class BoundedHttpsTransport(BaseControllerTransport):
         self._session = requests.Session()
         self._login(integration, self._credentials)
         self._session_started = time.monotonic()
-        identity, version = self._read_identity()
+        reported = self._read_identity()
+        identity = reported["identity"]
         if self.expected_identity and not identity:
             raise TransportError(
                 "IDENTITY_UNAVAILABLE",
@@ -426,7 +440,7 @@ class BoundedHttpsTransport(BaseControllerTransport):
             )
         if self.expected_identity and identity != self.expected_identity:
             raise TransportError("IDENTITY_MISMATCH", "Remote cluster identity did not match expected source identity.")
-        self._remote = {"verified": True, "identity": identity, "version": version, "transport": "https"}
+        self._remote = {"verified": True, **reported, "transport": "https"}
 
     def _connect(self) -> None:
         """Ensure a verified session exists, trying peers in order when one is unreachable."""
@@ -527,9 +541,15 @@ class BoundedHttpsTransport(BaseControllerTransport):
         if 300 <= resp.status_code < 400:
             raise TransportError("REDIRECT_FORBIDDEN", "HTTP redirects are forbidden on controller endpoints.")
         if resp.status_code in (401, 403):
-            raise TransportError("UNAUTHORIZED", f"Controller rejected credentials (HTTP {resp.status_code}).")
+            raise TransportError(
+                "UNAUTHORIZED",
+                f"Controller rejected credentials (HTTP {resp.status_code}).",
+                status=resp.status_code,
+            )
         if resp.status_code >= 500:
             raise TransportError("SERVER_ERROR", f"Controller returned HTTP {resp.status_code}.")
+        if resp.status_code == 400:
+            raise TransportError("BAD_REQUEST", "Controller did not understand the request (HTTP 400).")
         if resp.status_code != 200:
             raise TransportError("HTTP_ERROR", f"Controller returned unexpected HTTP {resp.status_code}.")
         body = bytearray()
@@ -551,13 +571,52 @@ class BoundedHttpsTransport(BaseControllerTransport):
 class ApicHttpsTransport(BoundedHttpsTransport):
     """APIC class-query client."""
 
+    # Username that only worked as a local account, so later logins skip the default domain.
+    _local_username = ""
+
     def _login(self, integration: Any, credentials: TransportCredentials) -> None:
-        """Log in with ``aaaLogin``, or use a configured bearer token."""
+        """Log in with ``aaaLogin``, or use a configured bearer token.
+
+        APIC checks a plain username only against its default login domain, such as TACACS+. When that
+        returns 401, the login is tried once more as a local account. A username that names its own
+        login domain (``apic:<domain>``) is used as is.
+        """
         del integration
         if credentials.token:
             self._session.headers["Authorization"] = f"Bearer {credentials.token}"
             return
-        payload = {"aaaUser": {"attributes": {"name": credentials.username, "pwd": credentials.password}}}
+        username = credentials.username
+        if username != self._local_username:
+            try:
+                self._send_login(username, credentials.password)
+                return
+            except TransportError as exc:
+                if exc.status != 401 or "\\" in username:
+                    raise
+        try:
+            self._send_login(f"apic:{self._local_domain()}\\{username}", credentials.password)
+        except TransportError as exc:
+            if exc.status != 401:
+                raise
+            raise TransportError(
+                "UNAUTHORIZED",
+                "APIC rejected the credentials in its default login domain and as a local account (HTTP 401).",
+                status=401,
+            ) from exc
+        self._local_username = username
+
+    def _local_domain(self) -> str:
+        """Return the login domain for local accounts, from the list APIC shows on its login page."""
+        try:
+            rows = self._request_json("GET", "/api/aaaListDomains.json").get("imdata")
+        except TransportError:
+            return APIC_FALLBACK_DOMAIN
+        names = [str(row.get("name") or "") for row in rows or [] if isinstance(row, dict)]
+        return next((name for name in names if name.casefold() == "local"), APIC_FALLBACK_DOMAIN)
+
+    def _send_login(self, name: str, password: str) -> None:
+        """Send one ``aaaLogin`` request."""
+        payload = {"aaaUser": {"attributes": {"name": name, "pwd": password}}}
         self._request_json("POST", "/api/aaaLogin.json", payload=payload)
 
     def _logout(self) -> None:
@@ -565,13 +624,21 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         payload = {"aaaUser": {"attributes": {"name": self._credentials.username}}}
         self._request_json("POST", "/api/aaaLogout.json", payload=payload)
 
-    def _read_identity(self) -> tuple[str, str]:
-        """Read the fabric domain and version from ``topSystem``."""
-        data = self._request_json("GET", "/api/class/topSystem.json?page=0&page-size=1")
+    def _read_identity(self) -> dict[str, Any]:
+        """Read the fabric domain, fabric ID and release of an APIC. Switches report a release of their own."""
+        condition = quote('eq(topSystem.role,"controller")')
+        data = self._request_json(
+            "GET", f"/api/class/topSystem.json?query-target-filter={condition}&page=0&page-size=1"
+        )
         imdata = data.get("imdata") or [{}]
         first = imdata[0] if isinstance(imdata, list) and isinstance(imdata[0], dict) else {}
         attrs = (first.get("topSystem") or {}).get("attributes") or {}
-        return str(attrs.get("fabricDomain") or ""), str(attrs.get("version") or "")
+        fabric_id = str(attrs.get("fabricId") or "")
+        return {
+            "identity": str(attrs.get("fabricDomain") or ""),
+            "version": str(attrs.get("version") or ""),
+            "fabric_id": (int(fabric_id) or None) if fabric_id.isdecimal() else None,
+        }
 
     def fetch_dataset_pages(
         self,
@@ -586,8 +653,15 @@ class ApicHttpsTransport(BoundedHttpsTransport):
         tenant = validate_scope(adapter, [dataset], scope_filter or "all")
         pages: list[dict[str, Any]] = []
         for cls_name in APIC_DATASET_CLASSES[dataset]:
-            if cls_name not in OPT_IN_APIC_CLASSES:
+            if cls_name in OPT_IN_APIC_CLASSES or cls_name in self.unsupported_classes:
+                continue
+            try:
                 pages.extend(self._fetch_class(cls_name, tenant, page_size))
+            except TransportError as exc:
+                # A release that lacks a class rejects the request. The rest of the snapshot is still complete.
+                if exc.code != "BAD_REQUEST" or cls_name not in OPTIONAL_APIC_CLASSES:
+                    raise
+                self.unsupported_classes |= {cls_name}
         return pages
 
     def read_objects(self, dns: list[str]) -> dict[str, dict[str, str] | None]:
@@ -775,13 +849,13 @@ class NexusDashboardHttpsTransport(BoundedHttpsTransport):
         """End the Nexus Dashboard session."""
         self._request_json("POST", "/logout")
 
-    def _read_identity(self) -> tuple[str, str]:
+    def _read_identity(self) -> dict[str, Any]:
         """Read the product version. Neither API reports a cluster identity here."""
         data = self._request_json("GET", self._paths["version"])
         version = data.get("version") or ".".join(
             str(data[part]) for part in ("major", "minor", "maintenance") if part in data
         )
-        return "", str(version or "")
+        return {"identity": "", "version": str(version or "")}
 
     def fetch_dataset_pages(
         self,

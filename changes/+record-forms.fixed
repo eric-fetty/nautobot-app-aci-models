@@ -1,0 +1,2 @@
+Fixed the Status form not listing ACI fabrics and orchestrators as content types.
+Fixed the lists on the fabric, orchestrator and site forms not opening on Nautobot 3.1, because the key field stopped Nautobot's form script.

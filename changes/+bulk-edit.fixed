@@ -1,0 +1,2 @@
+Fixed a server error when opening bulk edit for any record type.
+Fixed bulk edit failing for the whole selection when it included read-only records. They are now left out.

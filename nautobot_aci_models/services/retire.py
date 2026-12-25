@@ -84,6 +84,8 @@ def plan_retirement(user: Any, target: ApplicationProfile | EndpointGroup) -> Re
         outside = BdOutside.objects.filter(bridge_domain=bridge_domain).select_related("l3out")
         users += name_users(user, outside, lambda row: f"L3Out {row.l3out.name}")
         _take(bridge_domain, users)
+        if bridge_domain.context is None:
+            continue
         note = {
             "name": sentence(record_label(bridge_domain.context.get_intent_key())),
             "reason": "VRFs always stay. Remove an empty one on the APIC if you no longer need it.",

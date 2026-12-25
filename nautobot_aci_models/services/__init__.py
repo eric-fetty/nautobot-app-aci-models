@@ -1,5 +1,6 @@
 """Service layer exports for nautobot_aci_models."""
 
+from nautobot_aci_models.services.core_mapping import build_areas
 from nautobot_aci_models.services.csv_export import render_safe_csv, sanitize_csv_cell
 from nautobot_aci_models.services.dashboard import get_dashboard_metrics
 from nautobot_aci_models.services.exporter import (
@@ -24,7 +25,6 @@ from nautobot_aci_models.services.reconciliation import (
 from nautobot_aci_models.services.schedules import sync_source_schedule
 from nautobot_aci_models.services.trace import preview_esg_migration, trace_contract, trace_workload_path
 from nautobot_aci_models.services.validation import (
-    build_core_mapping_checklist,
     resolve_effective_policy_groups_for_path,
     validate_fabric,
     validate_orchestrator,
@@ -35,7 +35,7 @@ __all__ = (
     "ChangeConflictError",
     "ChangePermissionError",
     "adopt_or_track_object",
-    "build_core_mapping_checklist",
+    "build_areas",
     "collect_source_snapshot",
     "save_design",
     "compute_base_revision",

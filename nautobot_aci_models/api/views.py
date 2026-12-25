@@ -43,6 +43,7 @@ from nautobot_aci_models.services.exporter import export_intent_document
 from nautobot_aci_models.services.planner import ChangeConflictError
 from nautobot_aci_models.services.reconciliation import collect_source_snapshot, test_source_connection
 from nautobot_aci_models.services.schedules import sync_source_schedule
+from nautobot_aci_models.services.source_fabric import SourceFabricError
 from nautobot_aci_models.services.transport import TransportError, build_source_transport
 
 
@@ -166,6 +167,14 @@ class DesignAPIView(APIView):
         return private_no_store(Response(document))
 
 
+def _source_error(exc: TransportError, request_id: Any) -> Response:
+    """Describe why a source could not be read, or could not be given a fabric."""
+    code = status.HTTP_400_BAD_REQUEST
+    if isinstance(exc, SourceFabricError):
+        code = status.HTTP_403_FORBIDDEN if exc.code == "FABRIC_FORBIDDEN" else status.HTTP_409_CONFLICT
+    return workflow_error(code, exc.code, exc.message, request_id=request_id)
+
+
 class SourceTestAPIView(APIView):
     """``POST sources/{id}/test/`` — Read-only authentication & cluster identity verification."""
 
@@ -187,9 +196,9 @@ class SourceTestAPIView(APIView):
         req_id = ser.validated_data.get("request_id")
 
         try:
-            result = test_source_connection(source, build_source_transport(source))
+            result = test_source_connection(source, build_source_transport(source), user=request.user)
         except TransportError as exc:
-            return workflow_error(status.HTTP_400_BAD_REQUEST, exc.code, exc.message, request_id=req_id)
+            return _source_error(exc, req_id)
         return private_no_store(Response(result, status=status.HTTP_200_OK))
 
 
@@ -230,7 +239,7 @@ class SourceCollectAPIView(APIView):
                 request_id=str(req_id) if req_id else None,
             )
         except TransportError as exc:
-            return workflow_error(status.HTTP_400_BAD_REQUEST, exc.code, exc.message, request_id=req_id)
+            return _source_error(exc, req_id)
         return private_no_store(
             Response(
                 {

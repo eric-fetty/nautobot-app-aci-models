@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -24,6 +26,7 @@ from nautobot_aci_models.adapters.base import (
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import (
     AuthorityChoices,
+    CoreInventoryModeChoices,
     DriftStatusChoices,
     FindingSeverityChoices,
     SyncRunStatusChoices,
@@ -45,6 +48,7 @@ from nautobot_aci_models.models import (
 )
 from nautobot_aci_models.services.exporter import serialize_model_instance
 from nautobot_aci_models.services.history import EVENT_RETENTION_DAYS, collect_history
+from nautobot_aci_models.services.source_fabric import CREATED, SourceFabricError, bind_source
 from nautobot_aci_models.services.transport import (
     FAILOVER_CODES,
     BaseControllerTransport,
@@ -147,17 +151,20 @@ class MetadataStamper:
                 # Direct .update() avoids generating ObjectChange audit noise on unchanged runs.
                 ObjectMetadata.objects.filter(pk=existing_ld.pk).update(_value=now_iso)
 
-    def stamp_created(self, tracked: list[tuple[Any, list[str]]]) -> None:
+    def stamp_created(self, tracked: list[tuple[Any, list[str]]], names: tuple[str, ...] = ()) -> None:
         """Stamp many newly tracked objects at once.
 
         Args:
             tracked: ``(object, managed field names)`` pairs that have no metadata from this source yet.
+            names: Metadata types to stamp; all of them when empty.
         """
         now_iso = timezone.now().isoformat()
         by_type: dict[ContentType, list[tuple[Any, list[str]]]] = {}
         for obj, managed_fields in tracked:
             by_type.setdefault(self._get_ct(obj), []).append((obj, managed_fields))
         for name, metadata_type in self.types.items():
+            if names and name not in names:
+                continue
             rows = []
             for ct, pairs in by_type.items():
                 if ct.pk not in self.allowed_cts[name]:
@@ -179,6 +186,22 @@ class MetadataStamper:
                     if obj.pk not in stamped
                 )
             ObjectMetadata.objects.bulk_create(rows, batch_size=WRITE_BATCH_SIZE)
+
+    def update_managed(self, model_cls: type, object_ids: list[Any], managed_fields: list[str]) -> None:
+        """Change the list of managed fields for many objects without creating change-log entries.
+
+        Args:
+            model_cls: Model that every ID belongs to.
+            object_ids: Primary keys of the objects.
+            managed_fields: Field names that discovery manages now.
+        """
+        if "Managed By Discovery" in self.types:
+            ObjectMetadata.objects.filter(
+                metadata_type=self.types["Managed By Discovery"],
+                assigned_object_type=ContentType.objects.get_for_model(model_cls),
+                assigned_object_id__in=object_ids,
+                _value=self.source_label,
+            ).update(scoped_fields=managed_fields)
 
     def stamp_seen(self, model_cls: type, object_ids: list[Any]) -> None:
         """Refresh ``Last Discovered`` for many objects without creating change-log entries.
@@ -219,14 +242,47 @@ def source_metadata_label(adapter_profile: str) -> str:
     return "ACI Models: ND"
 
 
-def test_source_connection(source: Source, transport: BaseControllerTransport) -> dict[str, Any]:
+def connect_source(user: Any, source: Source, remote: dict[str, Any], log: Callable[[str], None] | None = None) -> str:
+    """Give a source its fabric and identity after a verified connection, and say what happened.
+
+    Args:
+        user: User whose permissions apply.
+        source: Source that was just connected.
+        remote: Verified result of ``test_connection()``.
+        log: Optional callback that receives one message when the source got a fabric.
+
+    Returns:
+        ``created``, ``linked``, or an empty string when the source already had what it needs.
+    """
+    action = bind_source(user, source, remote)
+    if action == CREATED:
+        MetadataStamper(source_metadata_label(source.adapter_profile)).stamp_created(
+            [(source.fabric, [])], names=("Discovered By",)
+        )
+    if action and log:
+        if action == CREATED:
+            log(f"Created fabric {source.fabric} from what the APIC reports.")
+        else:
+            log(f"This APIC's fabric is already in Nautobot: {source.fabric}. The source now uses it.")
+    return action
+
+
+def test_source_connection(
+    source: Source,
+    transport: BaseControllerTransport,
+    *,
+    user: Any = None,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
     """Run a read-only connection and identity verification test against ``source``.
 
-    Does not import any inventory or alter any intent records.
+    Does not import any inventory. The first test of an APIC source also finds or creates its fabric.
 
     Args:
         source: Target ``Source`` instance.
         transport: Live transport from ``build_source_transport`` or offline ``FixtureTransport``.
+        user: User whose permissions apply to the fabric.
+        log: Optional callback that receives a message when the source got a fabric.
 
     Returns:
         Sanitized verification result dictionary.
@@ -235,6 +291,9 @@ def test_source_connection(source: Source, transport: BaseControllerTransport) -
         res = transport.test_connection()
     finally:
         transport.close()
+    action = connect_source(user, source, res, log)
+    if source.fabric is not None:
+        res = {**res, "fabric": source.fabric.key, "fabric_action": action}
     now = timezone.now()
     Source.objects.filter(pk=source.pk).update(
         last_tested_at=now,
@@ -242,6 +301,39 @@ def test_source_connection(source: Source, transport: BaseControllerTransport) -
         last_updated=now,
     )
     return res
+
+
+@dataclass
+class Snapshot:
+    """Everything one run read from a controller, before any of it is stored."""
+
+    observations: list[DecodedObservation]
+    findings: list[FindingItem]
+    page_count: int
+    collected_classes: list[str]
+
+
+def choose_datasets(source: Source, requested: list[str] | None = None, scope_key: str = "all") -> list[str]:
+    """Return the datasets that a run reads.
+
+    Args:
+        source: Source to read.
+        requested: Dataset names; those enabled on the source when empty.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+
+    Returns:
+        Dataset names.
+
+    Raises:
+        TransportError: When a dataset or scope is not valid for this source.
+    """
+    adapter = get_adapter(source.adapter_profile)
+    datasets = resolve_datasets(adapter, list(source.enabled_datasets or []), requested)
+    if source.core_inventory == CoreInventoryModeChoices.FILL and scope_key == "all" and not requested:
+        # Interfaces, modules and optics are only read when something will use them.
+        datasets = [*datasets, *({"hardware"} - set(datasets))]
+    validate_scope(adapter, datasets, scope_key)
+    return datasets
 
 
 def collect_source_snapshot(
@@ -252,11 +344,13 @@ def collect_source_snapshot(
     datasets: list[str] | None = None,
     scope_key: str = "all",
     request_id: str | None = None,
+    connect: bool = True,
+    log: Callable[[str], None] | None = None,
 ) -> SyncRun:
     """Execute a staged, read-only controller collection and drift comparison.
 
     Guarantees:
-    - Never modifies local intent records
+    - Never modifies local intent records, apart from the source's own fabric on its first connection
     - Incomplete / failed / unauthorized runs never replace the last complete baseline or mark stale
     - Two identical complete reads produce zero inventory ``ObjectChange`` rows
     - Two consecutive complete misses in the identical ``scope_key`` mark tracked records stale (never prune)
@@ -269,38 +363,32 @@ def collect_source_snapshot(
         datasets: Dataset names to read (defaults to ``source.enabled_datasets``).
         scope_key: ``"all"`` or ``"tenant:<name>"``.
         request_id: Optional client request UUID.
+        connect: Settle the source's fabric and expected identity on its first connection. Previews leave them alone.
+        log: Optional callback that receives a message when the source got a fabric.
 
     Returns:
         Persisted ``SyncRun`` record, always in a final state.
 
     Raises:
         TransportError: Before any run is created, when a dataset or scope is not valid for this source.
+        SourceFabricError: After the run was recorded as failed, when the source cannot be given a fabric.
     """
-    adapter = get_adapter(source.adapter_profile)
-    target_datasets = resolve_datasets(adapter, list(source.enabled_datasets or []), datasets)
-    validate_scope(adapter, target_datasets, scope_key)
+    target_datasets = choose_datasets(source, datasets, scope_key)
+    run = start_run(source, target_datasets, scope_key, user=user, request_id=request_id)
 
-    run = SyncRun.objects.create(
-        source=source,
-        fabric=source.fabric,
-        orchestrator=source.orchestrator,
-        initiating_user=user,
-        request_id=request_id,
-        scope_key=scope_key,
-        datasets=target_datasets,
-        status=SyncRunStatusChoices.COLLECTING,
-        adapter_version=source.adapter_profile,
-        started_at=timezone.now(),
-    )
+    def _connected(remote: dict[str, Any]) -> None:
+        if connect:
+            connect_source(user, source, remote, log)
+
     try:
-        observations, findings, page_count = _read_snapshot(adapter, source, transport, target_datasets, scope_key)
-        run.status = SyncRunStatusChoices.VALIDATING
-        run.page_count = page_count
-        run.save(update_fields=["status", "page_count", "last_updated"])
-        _stage_snapshot(run, adapter, observations, findings)
+        store_snapshot(run, read_snapshot(source, transport, target_datasets, scope_key, on_connect=_connected))
         if run.is_complete_baseline:
             run.summary["history"] = collect_history(run, transport)
             run.save(update_fields=["summary", "last_updated"])
+    except SourceFabricError as exc:
+        # The full message can name fabrics that other people who can open this run may not view.
+        _fail_run(run, exc.code, exc.public_message)
+        raise
     except TransportError as exc:
         _fail_run(run, exc.code, exc.message)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -312,6 +400,49 @@ def collect_source_snapshot(
     return run
 
 
+def start_run(
+    source: Source, datasets: list[str], scope_key: str, *, user: Any = None, request_id: str | None = None
+) -> SyncRun:
+    """Record that a collection started.
+
+    Args:
+        source: Source to read.
+        datasets: Datasets that the run reads.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+        user: Initiating user.
+        request_id: Optional client request UUID.
+
+    Returns:
+        New run.
+    """
+    return SyncRun.objects.create(
+        source=source,
+        fabric=source.fabric,
+        orchestrator=source.orchestrator,
+        initiating_user=user,
+        request_id=request_id,
+        scope_key=scope_key,
+        datasets=datasets,
+        status=SyncRunStatusChoices.COLLECTING,
+        adapter_version=source.adapter_profile,
+        started_at=timezone.now(),
+    )
+
+
+def store_snapshot(run: SyncRun, snapshot: Snapshot) -> None:
+    """Store what a run read, and compare it with Nautobot.
+
+    Args:
+        run: Started run.
+        snapshot: Everything the run read.
+    """
+    run.status = SyncRunStatusChoices.VALIDATING
+    run.page_count = snapshot.page_count
+    run.collected_classes = snapshot.collected_classes
+    run.save(update_fields=["status", "page_count", "collected_classes", "last_updated"])
+    _stage_snapshot(run, get_adapter(run.source.adapter_profile), snapshot.observations, snapshot.findings)
+
+
 def _fail_run(run: SyncRun, code: str, message: str) -> None:
     """Record a failed run without touching the previous baseline or any miss counter."""
     run.status = SyncRunStatusChoices.FAILED
@@ -320,11 +451,12 @@ def _fail_run(run: SyncRun, code: str, message: str) -> None:
     run.completed_at = timezone.now()
     run.summary = {"error": redact_text(message)}
     run.save()
+    root = run.source.get_root_object()
     Finding.objects.create(
         fabric=run.fabric,
         orchestrator=run.orchestrator,
         sync_run=run,
-        record_key=run.source.get_root_object().get_intent_key(),
+        record_key=root.get_intent_key() if root is not None else None,
         code=FindingCode.PARTIAL_SNAPSHOT,
         severity=FindingSeverityChoices.ERROR,
         message=redact_text(message),
@@ -332,28 +464,50 @@ def _fail_run(run: SyncRun, code: str, message: str) -> None:
     )
 
 
-def _read_snapshot(
-    adapter: BaseVendorAdapter,
+def read_snapshot(
     source: Source,
     transport: BaseControllerTransport,
     datasets: list[str],
     scope_key: str,
-) -> tuple[list[DecodedObservation], list[FindingItem], int]:
-    """Read and decode every dataset from one peer, starting over on the next peer if it becomes unreachable."""
-    root_key = source.get_root_object().get_intent_key()
+    *,
+    on_connect: Callable[[dict[str, Any]], None],
+) -> Snapshot:
+    """Read and decode every dataset from one peer, starting over on the next peer if it becomes unreachable.
+
+    Args:
+        source: Source to read.
+        transport: Client for its controller.
+        datasets: Datasets to read.
+        scope_key: ``"all"`` or ``"tenant:<name>"``.
+        on_connect: Receives the verified connection result. It must leave the source with a fabric or orchestrator.
+
+    Returns:
+        Everything that was read. Nothing is stored.
+    """
+    adapter = get_adapter(source.adapter_profile)
     while True:
         observations: list[DecodedObservation] = []
         findings: list[FindingItem] = []
         page_count = 0
         try:
-            transport.test_connection()
+            remote = transport.test_connection()
+            # A peer that takes over must belong to the same cluster, even before the source has an identity.
+            transport.expected_identity = transport.expected_identity or str(remote.get("identity") or "")
+            on_connect(remote)
+            root_key = source.get_root_object().get_intent_key()
             for dataset in datasets:
                 for page in transport.fetch_dataset_pages(dataset, scope_filter=scope_key):
                     page_count += 1
                     page_observations, page_findings = adapter.decode(root_key, page)
                     observations.extend(page_observations)
                     findings.extend(page_findings)
-            return observations, findings, page_count
+            expected = adapter.expected_classes(datasets, scope_key)
+            return Snapshot(
+                observations=observations,
+                findings=findings,
+                page_count=page_count,
+                collected_classes=sorted(set(expected) - transport.unsupported_classes),
+            )
         except TransportError as exc:
             if exc.code not in FAILOVER_CODES or not transport.failover():
                 raise
@@ -375,7 +529,9 @@ def _stage_snapshot(
         unique_obs[(ob.vendor_class, ob.external_key_digest)] = ob
 
     record_set = build_snapshot_records(
-        source, [(ob.vendor_class, ob.external_key, ob.normalized_fields) for ob in unique_obs.values()]
+        source,
+        [(ob.vendor_class, ob.external_key, ob.normalized_fields) for ob in unique_obs.values()],
+        run.collected_classes,
     )
     keys = [ob.resolved_intent_key for ob in unique_obs.values()] + [r.key for r in record_set.records.values()]
     local_objects = load_local_objects(keys)
@@ -430,7 +586,7 @@ def _stage_snapshot(
             observed_external_keys = {ob.external_key for ob in unique_obs.values()}
             observed_external_keys.update(record.external_key for record in record_set.records.values())
             drift_counts[DriftStatusChoices.MISSING_REMOTE] = _update_ownership_staleness(
-                source, run.scope_key, observed_external_keys, _covered_record_types(adapter, run.datasets), now
+                source, run.scope_key, observed_external_keys, _covered_record_types(adapter, run), now
             )
             _sync_drift_findings(run, differences, compared, now)
             Source.objects.filter(pk=source.pk).update(last_success_at=now, last_updated=now)
@@ -441,12 +597,17 @@ def _stage_snapshot(
         run.save()
 
 
-def build_snapshot_records(source: Source, observations: list[tuple[str, str, dict[str, Any]]]) -> RecordSet:
+def build_snapshot_records(
+    source: Source,
+    observations: list[tuple[str, str, dict[str, Any]]],
+    collected_classes: list[str] | None = None,
+) -> RecordSet:
     """Translate a snapshot into intent records, using vPC pairs already modeled for the fabric.
 
     Args:
         source: Discovery source that was read.
         observations: ``(vendor class, external key, attributes)`` for every collected object.
+        collected_classes: Classes the run read completely. Runs from before 1.1 did not record them.
 
     Returns:
         Records, contributions and findings.
@@ -458,7 +619,10 @@ def build_snapshot_records(source: Source, observations: list[tuple[str, str, di
         )
     }
     return get_adapter(source.adapter_profile).build_records(
-        source.get_root_object().get_intent_key(), observations, known_vpc_pairs=pairs
+        source.get_root_object().get_intent_key(),
+        observations,
+        known_vpc_pairs=pairs,
+        collected_classes=collected_classes or None,
     )
 
 
@@ -505,6 +669,10 @@ def with_key_relations(queryset: Any, record_type: str) -> Any:
 def compare_record(local_obj: Any, record: IntentRecord, adapter: BaseVendorAdapter) -> list[tuple[str, Any, Any]]:
     """Return ``(name, desired, observed)`` for each field or reference the controller reports differently.
 
+    A blank value in a design accepts the controller's default. Discovered records show what the controller has,
+    so there a blank value is a difference. Records that people own but discovery completes, such as the fabric,
+    differ only where somebody entered something else.
+
     Args:
         local_obj: Record in Nautobot.
         record: The same record as described by the controller.
@@ -520,7 +688,10 @@ def compare_record(local_obj: Any, record: IntentRecord, adapter: BaseVendorAdap
             desired = local[section].get(name)
             desired = None if desired in ("", []) else desired
             observed = None if observed in ("", []) else observed
-            if desired is None and observed == adapter.vendor_defaults.get((record.key[0], name)):
+            if desired is None and record.fill_blank:
+                continue
+            is_default = observed == adapter.vendor_defaults.get((record.key[0], name))
+            if desired is None and is_default and local_obj.authority != AuthorityChoices.DISCOVERED:
                 continue
             if desired != observed:
                 changes.append((name, desired, observed))
@@ -576,9 +747,14 @@ def _classify_unmapped(ob: DecodedObservation, local_objects: dict[str, Any]) ->
     return DriftStatusChoices.UNVERIFIED
 
 
-def _covered_record_types(adapter: BaseVendorAdapter, datasets: list[str]) -> set[str]:
-    """Return the record types whose absence is proven by a complete read of ``datasets``."""
-    return {rtype for rtype, names in adapter.record_type_datasets.items() if names <= set(datasets)}
+def _covered_record_types(adapter: BaseVendorAdapter, run: SyncRun) -> set[str]:
+    """Return the record types whose absence is proven by what a run read completely."""
+    datasets, classes = set(run.datasets), set(run.collected_classes)
+    return {
+        rtype
+        for rtype, names in adapter.record_type_datasets.items()
+        if names <= datasets and adapter.record_type_classes.get(rtype, frozenset()) <= classes
+    }
 
 
 def _sync_drift_findings(

@@ -186,11 +186,34 @@ class RecordBuilderTests(PlainTestCase):
         objects = snapshot()
         objects["ports"] = []
         by_type, record_set = build(objects)
-        self.assertNotIn("StaticBinding", by_type)
+        self.assertIsNone(by_type["AccessPath"][0].refs["protection_group"])
+        self.assertEqual(by_type["StaticBinding"][0].key[2][2], VPC_PATH)
         self.assertIn("leaves 101 and 102", record_set.findings[0].message)
 
         by_type, record_set = build(objects, known_vpc_pairs={(101, 102): 10})
-        self.assertEqual(by_type["StaticBinding"][0].key[2][2], VPC_PATH)
+        self.assertEqual(by_type["AccessPath"][0].refs["protection_group"], ["ProtectionGroup", FABRIC, 10])
+        self.assertEqual(record_set.findings, [])
+
+    def test_spine_and_fex_profiles_are_left_out(self) -> None:
+        selectors = ("accportprof-leaf/hports-a", "fexprof-fex/hports-a", "spaccportprof-spine/shports-a")
+        objects = snapshot()
+        objects["ports"] += [
+            mo("infraAccPortP", "uni/infra/accportprof-leaf", name="leaf"),
+            mo("infraHPortS", "uni/infra/accportprof-leaf/hports-a-typ-range", name="a"),
+            mo("infraHPortS", "uni/infra/fexprof-fex/hports-a-typ-range", name="a"),
+            *(
+                mo("infraPortBlk", f"uni/infra/{selector}-typ-range/portblk-b", fromCard="1", fromPort="1")
+                for selector in selectors
+            ),
+            mo("infraNodeP", "uni/infra/nprof-leaf", name="leaf"),
+            mo("infraLeafS", "uni/infra/nprof-leaf/leaves-a-typ-range", name="a"),
+            mo("infraNodeBlk", "uni/infra/nprof-leaf/leaves-a-typ-range/nodeblk-b", from_="101", to_="101"),
+            mo("infraNodeBlk", "uni/infra/spprof-spine/spines-a-typ-range/nodeblk-b", from_="201", to_="201"),
+        ]
+        by_type, record_set = build(objects)
+        for record_type in ("PortSelector", "PortBlock", "NodeBlock"):
+            self.assertEqual(len(by_type[record_type]), 1, record_type)
+        self.assertEqual(by_type["StaticBinding"][0].refs["domain"][4], "servers")
         self.assertEqual(record_set.findings, [])
 
     def test_contract_variants_and_security_groups(self) -> None:
@@ -309,18 +332,24 @@ class PopulationTests(PopulationTestCase):
     def test_missing_vrf_is_one_finding_that_closes_when_fixed(self) -> None:
         good = self.objects["tenant"][3]
         self.objects["tenant"][3] = mo("fvRsCtx", "uni/tn-shop/BD-web/rsctx", tnFvCtxName="gone", tDn="")
-        result = self.populate()
-        self.assertFalse(BridgeDomain.objects.exists() or EndpointGroup.objects.exists())
-        self.assertTrue(AciTenant.objects.exists())
-        finding = Finding.objects.get(code="NOT_IMPORTED")
+        self.populate()
+        self.assertIsNone(BridgeDomain.objects.get().context)
+        self.assertTrue(EndpointGroup.objects.exists() and StaticBinding.objects.exists())
+        finding = Finding.objects.get(code="INCOMPLETE_ON_CONTROLLER")
         self.assertIn("VRF 'gone' does not exist on the controller", finding.message)
-        self.assertIn(f"{result.totals()['skipped'] - 1} record(s) that depend on them", finding.message)
 
         self.objects["tenant"][3] = good
         self.populate()
         finding.refresh_from_db()
         self.assertTrue(finding.resolved)
-        self.assertTrue(StaticBinding.objects.exists())
+        self.assertEqual(BridgeDomain.objects.get().context.name, "prod")
+
+    def test_a_missing_application_profile_is_one_finding_for_all_that_depend_on_it(self) -> None:
+        self.objects["tenant"] = [e for e in self.objects["tenant"] if "fvAp" not in e]
+        result = self.populate()
+        self.assertFalse(EndpointGroup.objects.exists())
+        finding = Finding.objects.get(code="NOT_IMPORTED")
+        self.assertIn(f"{result.totals()['skipped'] - 1} record(s) that depend on them", finding.message)
 
     def test_removed_objects_go_stale_and_are_not_deleted(self) -> None:
         self.populate()

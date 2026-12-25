@@ -10,16 +10,25 @@ from nautobot.apps.forms import (
     BootstrapMixin,
     DynamicModelChoiceField,
     DynamicModelMultipleChoiceField,
+    EmbeddedActionsFormMixin,
     NautobotBulkEditForm,
     NautobotFilterForm,
     NautobotModelForm,
     StaticSelect2Multiple,
+    StatusModelBulkEditFormMixin,
+    TagsBulkEditFormMixin,
 )
+from nautobot.dcim.models import Location
+from nautobot.extras.models import Role
+from nautobot.ipam.models import Namespace
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, BindingModeChoices, DomainKindChoices, ImmediacyChoices
+from nautobot_aci_models.filter_forms import build_filter_form
+from nautobot_aci_models.form_fields import AciModelForm, build_form_field
 from nautobot_aci_models.intent.canonical import CanonicalCodecError, normalize_ip_interface
 from nautobot_aci_models.models import (
+    STATUS_BEARING_MODELS,
     AccessPath,
     BridgeDomain,
     Context,
@@ -38,6 +47,7 @@ from nautobot_aci_models.permissions import restrict_queryset
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 
 _NON_EDITABLE_FIELDS = {"canonical_key", "key_digest"}
+_DEVICE_ROLES = {"content_types": "dcim.device"}
 
 
 def _dataset_choices() -> list[tuple[str, list[tuple[str, str]]]]:
@@ -52,15 +62,57 @@ def _dataset_choices() -> list[tuple[str, list[tuple[str, str]]]]:
     ]
 
 
-class _SourceFormMixin(forms.Form):
-    """Replace the raw JSON dataset field with a list to choose from."""
+def _source_text(name: str) -> dict[str, Any]:
+    """Return the label and help text that the model gives a discovery source field."""
+    model_field = Source._meta.get_field(name)
+    return {"label": model_field.verbose_name, "help_text": model_field.help_text}
 
+
+class _SourceFormMixin(forms.Form):
+    """Explain what the first connection fills in, and offer datasets as a list instead of raw JSON."""
+
+    fabric = DynamicModelChoiceField(
+        queryset=Fabric.objects.all(),
+        required=False,
+        label="Fabric",
+        help_text=(
+            "Leave blank for an APIC. The first connection finds its fabric in Nautobot, or creates it from what the "
+            "APIC reports. Choose one only if you already designed this fabric under another name."
+        ),
+    )
+    expected_remote_identity = forms.CharField(
+        required=False,
+        max_length=Source._meta.get_field("expected_remote_identity").max_length,
+        label="Expected Cluster / Controller Identity",
+        help_text=(
+            "The APIC's fabric domain name. Leave blank to remember the first cluster that answers. Runs stop if a "
+            "different one answers later."
+        ),
+    )
     enabled_datasets = forms.MultipleChoiceField(
         required=False,
         choices=_dataset_choices,
         label="Datasets",
         widget=StaticSelect2Multiple(),
         help_text="Leave empty to read all configuration, which population needs. Faults and health are never read by default.",
+    )
+    core_namespace = DynamicModelChoiceField(
+        queryset=Namespace.objects.all(), required=False, **_source_text("core_namespace")
+    )
+    device_location = DynamicModelChoiceField(
+        queryset=Location.objects.all(),
+        required=False,
+        query_params={"content_type": "dcim.device"},
+        **_source_text("device_location"),
+    )
+    leaf_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("leaf_role")
+    )
+    spine_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("spine_role")
+    )
+    controller_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, query_params=_DEVICE_ROLES, **_source_text("controller_role")
     )
 
 
@@ -76,50 +128,30 @@ def _build_model_form(spec: ModelRouteSpec) -> type[NautobotModelForm]:
     model_cls = spec.model
     # Operational records are written by workflows; closing a finding is the only edit users make to them.
     fields: object = ["resolved"] if model_cls is Finding else "__all__"
-    meta_cls = type("Meta", (), {"model": model_cls, "fields": fields, "exclude": ["authority"]})
+    meta_cls = type(
+        "Meta",
+        (),
+        {
+            "model": model_cls,
+            "fields": fields,
+            "exclude": ["authority"],
+            "formfield_callback": staticmethod(build_form_field),
+        },
+    )
     if model_cls is Source:
         # Written by connection tests and collection runs.
         meta_cls.exclude = ["last_success_at", "last_tested_at", "last_verified_version"]
     return type(
         f"{model_cls.__name__}Form",
-        (_SourceFormMixin, NautobotModelForm) if model_cls is Source else (NautobotModelForm,),
+        (_SourceFormMixin, AciModelForm) if model_cls is Source else (AciModelForm,),
         {
             "__module__": __name__,
             "__doc__": f"Create/edit form for {model_cls._meta.verbose_name}.",
             "Meta": meta_cls,
+            # The scope decides what the other pickers offer, and the name suggests the key.
+            "field_order": (getattr(model_cls, "scope_field", ""), *getattr(model_cls, "key_source", ()), "key"),
         },
     )
-
-
-def _build_filter_form(spec: ModelRouteSpec) -> type[NautobotFilterForm]:
-    """Build a ``NautobotFilterForm`` subclass with explicit acronym labels.
-
-    Args:
-        spec: ``ModelRouteSpec``.
-
-    Returns:
-        Concrete ``NautobotFilterForm`` subclass.
-    """
-    model_cls = spec.model
-    attrs: dict[str, object] = {
-        "__module__": __name__,
-        "__doc__": f"Filter form for {model_cls._meta.verbose_name}.",
-        "model": model_cls,
-        "q": forms.CharField(required=False, label="Search"),
-    }
-    if hasattr(model_cls, "authority"):
-        attrs["authority"] = forms.ChoiceField(
-            required=False,
-            label="Authority",
-            choices=[
-                ("", "---------"),
-                ("local", "Local"),
-                ("discovered", "Discovered"),
-                ("orchestrated", "Orchestrated"),
-                ("system", "System"),
-            ],
-        )
-    return type(f"{model_cls.__name__}FilterForm", (NautobotFilterForm,), attrs)
 
 
 def _build_bulk_edit_form(spec: ModelRouteSpec) -> type[NautobotBulkEditForm]:
@@ -132,14 +164,21 @@ def _build_bulk_edit_form(spec: ModelRouteSpec) -> type[NautobotBulkEditForm]:
         Concrete ``NautobotBulkEditForm`` subclass.
     """
     model_cls = spec.model
+    nullable_fields: list[str] = []
     attrs: dict[str, object] = {
         "__module__": __name__,
         "__doc__": f"Bulk edit form for {model_cls._meta.verbose_name}.",
         "pk": forms.ModelMultipleChoiceField(queryset=model_cls.objects.all(), widget=forms.MultipleHiddenInput),
-        "description": forms.CharField(required=False, label="Description"),
-        "nullable_fields": ["description"],
+        "Meta": type("Meta", (), {"model": model_cls, "nullable_fields": nullable_fields}),
     }
-    return type(f"{model_cls.__name__}BulkEditForm", (NautobotBulkEditForm,), attrs)
+    if any(field.name == "description" for field in model_cls._meta.concrete_fields):
+        max_length = model_cls._meta.get_field("description").max_length
+        attrs["description"] = forms.CharField(required=False, max_length=max_length, label="Description")
+        nullable_fields.append("description")
+    bases: tuple[type, ...] = (TagsBulkEditFormMixin, NautobotBulkEditForm)
+    if model_cls in STATUS_BEARING_MODELS:
+        bases = (TagsBulkEditFormMixin, StatusModelBulkEditFormMixin, NautobotBulkEditForm)
+    return type(f"{model_cls.__name__}BulkEditForm", bases, attrs)
 
 
 FORMS_BY_MODEL: dict[type, type[NautobotModelForm]] = {}
@@ -148,7 +187,7 @@ BULK_FORMS_BY_MODEL: dict[type, type[NautobotBulkEditForm]] = {}
 
 for _spec in MODEL_ROUTE_SPECS:
     _mf = _build_model_form(_spec)
-    _ff = _build_filter_form(_spec)
+    _ff = build_filter_form(_spec)
     _bf = _build_bulk_edit_form(_spec)
     FORMS_BY_MODEL[_spec.model] = _mf
     FILTER_FORMS_BY_MODEL[_spec.model] = _ff
@@ -223,8 +262,13 @@ class AciSettingsForm(forms.Form):
     )
 
 
-class NetworkSegmentWizardForm(BootstrapMixin, forms.Form):
+class NetworkSegmentWizardForm(BootstrapMixin, EmbeddedActionsFormMixin, forms.Form):
     """Design Wizard form that places one network on existing fabric ports."""
+
+    class Meta:
+        """Pickers that can create what is missing. A new fabric has no switches yet, so it would be of no use here."""
+
+        embedded_create = ("domain", "paths")
 
     WHERE_FIELDS = ("fabric", "domain", "paths")
     NETWORK_FIELDS = ("tenant", "context", "application", "segment", "bd_name", "epg_name")

@@ -38,7 +38,7 @@ def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
             "vendor_class", "external_key", "normalized_fields", "drift_status"
         )
     )
-    record_set = build_snapshot_records(run.source, [row[:3] for row in observations])
+    record_set = build_snapshot_records(run.source, [row[:3] for row in observations], run.collected_classes)
     drift = {
         record_set.contributions[(vendor_class, external_key)]: drift_status
         for vendor_class, external_key, _attrs, drift_status in observations
@@ -55,6 +55,8 @@ def list_adoption_candidates(run: SyncRun) -> dict[bytes, dict[str, Any]]:
             "drift_status": drift.get(record_id, DriftStatusChoices.UNVERIFIED),
         }
         for record_id, record in record_set.records.items()
+        # The fabric belongs to people. Discovery only completes it.
+        if not record.fill_blank
     }
     return candidates
 
@@ -87,6 +89,9 @@ def preview_adoption(
     """
     if not run.is_complete_baseline:
         raise ChangeConflictError("INCOMPLETE_RUN", "Only a complete collection run can be tracked or adopted.")
+    root_obj = run.source.get_root_object()
+    if root_obj is None:
+        raise ChangeConflictError("NO_FABRIC", "This source has no fabric yet. Test its connection first.")
 
     candidates = list_adoption_candidates(run)
     findings: list[FindingItem] = []
@@ -105,7 +110,6 @@ def preview_adoption(
     if findings:
         return None, findings
 
-    root_obj = run.source.get_root_object()
     operations = [_describe_candidate(user, run, root_obj, c, mode, set(fields or [])) for c in selected]
     operations, sort_findings = _order_operations(user, root_obj, operations)
     findings.extend(sort_findings)

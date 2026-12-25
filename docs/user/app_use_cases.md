@@ -20,37 +20,73 @@ Each section is a separate task. The examples continue from [Getting Started](ap
 !!! warning "Zero blocking findings does not mean zero problems"
     This tile does not include design problems found by the Mapping Checklist, which are worked out when you open that page. In the screenshot, `west` has a blocking problem while the tile shows 0. Always open the checklist.
 
+## Find records in a list
+
+Every list links to the records it mentions, both ACI records and core ones such as devices, VRFs, and VLANs. The record's own name or number opens the record itself.
+
+**To narrow a list,** select the funnel icon. For example, to find the ports of one EPG that still have no VLAN record, open **Tenants & Policy > Static Path Bindings** and choose:
+
+1. The fabric. The other pickers then offer only records of that fabric.
+2. The tenant, then the EPG.
+3. **Has Linked VLAN:** No.
+
+| Filter | How it works |
+| --- | --- |
+| Related record | Choose one or more |
+| Tenant, application, VRF, or L3Out | Also works where the record is only indirectly part of it. The tenant of a static binding is the tenant of its EPG |
+| Has ... | Finds records with or without a related record. **Has Linked VLAN** and similar ones are about Nautobot inventory |
+| Name or key | Matches the whole name. Use the search box for part of a name |
+| (Contains) | Matches part of the text |
+| (From) and (Until) | Limits a date, in the time zone of your Nautobot |
+
+Use the **Advanced** tab to exclude values, or to find several numbers at once.
+
+**To add columns,** select the gear icon at the right of the column names. All settings of a record are available except internal ones. Nautobot remembers your choice for each list.
+
 ## Check a fabric for problems
 
 Select **Mapping Checklist** next to the fabric on the overview. The page has two parts.
 
 ![Mapping Checklist with one blocking finding](../images/mapping-checklist-findings.png)
 
-- **Optional Nautobot Core Inventory Links:** progress on linking to core records. Unmapped items are not errors.
+- **Links to Nautobot objects:** which ACI records are linked to devices, VRFs, and VLANs, and [help to link the rest](#link-aci-records-to-nautobot-inventory). Links are optional, so a missing one is not an error.
 - **Live Semantic Validation Findings:** problems in designs. Records discovered from a controller are not checked, but a design that reuses one of their VLANs is reported. Here, VLAN 250 is used on a port, but the VLAN pool only allows 100-199.
 
 To fix this example, either add a VLAN block that includes 250, or change the binding to an allowed VLAN. Then reload the page. [Troubleshooting](troubleshooting.md#finding-codes) explains every code.
 
 ## Link ACI records to Nautobot inventory
 
-Linking lets people move between a device or VRF and its ACI role. Create the core record first, then edit the ACI record. Records in a tenant that follows the APIC are read-only, so [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of it before you link them. For switches and ports, [adopt the record](api_guide.md#track-or-adopt-discovered-records).
+Linking lets people move between a device or VRF and its ACI role. Once linked, the core page shows a Cisco ACI panel. The Mapping Checklist finds the matching objects for you, so nobody has to link thousands of bindings by hand.
 
-| To link | Edit this ACI record | Set this field |
-| --- | --- | --- |
-| An APIC controller | Fabric | Controller |
-| A leaf or spine switch | Fabric Node | DCIM Device |
-| A business tenant | ACI Tenant | Business Tenant |
-| A VRF | VRF (Context) | IPAM VRF |
-| A VLAN | Static Path Binding | IPAM VLAN |
-| A gateway prefix | Gateway Subnet | IPAM Prefix |
-| A switch interface | Path Member | DCIM Interface |
+![Mapping Checklist with counts for each kind of link](../images/mapping-checklist.png)
 
-The core page then shows a Cisco ACI panel, and the checklist marks the item as mapped:
+| Column | Meaning |
+| --- | --- |
+| Linked | Done |
+| Ready to link | Exactly one object fits. [The rules](discovery.md#fill-in-nautobots-own-inventory) are the same as in discovery |
+| Needs a decision | Several objects could fit, or one looks similar |
+| No match | Nautobot has no such object, or something else must be linked first. Open the section to see why |
+| Not applicable | Built in to ACI, Layer 2 only, or marked as not needed |
 
-![Mapping Checklist with most items mapped](../images/mapping-checklist.png)
+**1. Decide what is unclear.** Sections that need a decision are open. Each candidate has a reason. When two ACI tenants have VRFs with the same names, choose the namespace for one whole tenant. That usually settles the other one too.
+
+**2. Link the rest.** Select **Preview linking all exact matches**, check the numbers, then select **Link these**. Large fabrics run as the job **ACI: Link Fabric To Nautobot Objects**, which an administrator must enable first. You can also run or schedule that job yourself. It starts as a dry run.
+
+**3. Create what is missing, if you want to.** Open **Create what is missing**, choose the kinds of objects, and fill in the namespace, location, or roles they need. You see the result before anything is saved.
+
+**4. Dismiss what you don't need.** Select an item, or **Mark all without a match as not needed**.
+
+Good to know:
+
+- VLANs are matched per ACI tenant. The bindings follow the VLAN group of their tenant, or of their VLAN pool if you link that.
+- Records that follow the APIC stay read-only and keep following it. You don't have to take them over.
+- Filled links and values are never replaced, and nothing is deleted. Only **Change**, next to a link, replaces that one link.
+- You can still link a single record by hand: edit it and choose the Nautobot object, or create that object with the **+** next to the list. This works for records that Nautobot is in charge of.
+- Decisions are remembered, and every later discovery run applies them. They are listed under **Saved decisions**. Delete one there to undo it.
+- You need permission to change the ACI records and to view the Nautobot objects. Creating an object needs permission to add it, and saving a decision needs permission to add core object aliases.
 
 !!! tip "When two fabrics reuse the same addresses"
-    Create a separate Nautobot namespace for each ACI VRF. The checklist suggests the pattern `aci-<fabric>-<tenant>-<context>`, for example `aci-east-shop-blue`.
+    A namespace can hold each network only once. Put the VRFs of each fabric or tenant in a namespace of their own, then choose that namespace for the tenant on the checklist.
 
 ## Add another network
 

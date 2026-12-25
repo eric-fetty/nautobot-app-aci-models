@@ -15,6 +15,7 @@ from nautobot_aci_models.adapters.apic_mapping import (
     decode_attributes,
     describe_unrendered,
     encode_attributes,
+    writable_maps,
 )
 from nautobot_aci_models.intent.canonical import canonical_json_bytes
 from nautobot_aci_models.intent.describe import record_label, record_noun, sentence, tenant_name
@@ -300,7 +301,7 @@ def watched_attributes(cls: str, attributes: Attrs | None) -> Attrs | None:
     """
     if attributes is None:
         return None
-    names = {item.attr for item in APIC_ATTRIBUTE_MAPS.get(cls, ("", ()))[1]}
+    names = {item.attr for item in writable_maps(cls)}
     names.update(APIC_FLAG_MAPS.get(cls, {}))
     names.update(("tnFvCtxName", "tnFvBDName", "tDn", "name", "annotation", "extMngdBy"))
     return {name: str(value) for name, value in sorted(attributes.items()) if name in names}
@@ -311,14 +312,14 @@ def _attributes_for_fields(cls: str, fields: set[str]) -> set[str]:
     if cls in _IMPLIED_FIELDS:
         field_name, attr = _IMPLIED_FIELDS[cls]
         return {attr} if field_name in fields else set()
-    names = {item.attr for item in APIC_ATTRIBUTE_MAPS.get(cls, ("", ()))[1] if item.field in fields}
+    names = {item.attr for item in writable_maps(cls) if item.field in fields}
     names.update(attr for attr, flags in APIC_FLAG_MAPS.get(cls, {}).items() if fields & set(flags.values()))
     return names
 
 
 def _unset_value(cls: str, attr: str) -> str:
     """Return the value that clears an attribute."""
-    for item in APIC_ATTRIBUTE_MAPS.get(cls, ("", ()))[1]:
+    for item in writable_maps(cls):
         if item.attr == attr:
             return item.unset[0] if item.unset else ""
     return ""

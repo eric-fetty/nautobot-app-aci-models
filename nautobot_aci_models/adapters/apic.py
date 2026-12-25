@@ -5,10 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from nautobot_aci_models.adapters.apic_mapping import (
-    APIC_DEFAULTS,
-)
-from nautobot_aci_models.adapters.apic_records import build_apic_records, resolve_key
+from nautobot_aci_models.adapters.apic_mapping import APIC_EQUIVALENTS
+from nautobot_aci_models.adapters.apic_records import resolve_key
+from nautobot_aci_models.adapters.apic_snapshot import build_apic_records
 from nautobot_aci_models.adapters.base import (
     BaseVendorAdapter,
     DecodedObservation,
@@ -30,6 +29,9 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "fabricLink",
         "l1PhysIf",
         "fabricPathEp",
+        "fabricSetupP",
+        "fabricExtRoutablePodSubnet",
+        "bgpRRNodePEp",
     ),
     "access": (
         "fvnsVlanInstP",
@@ -38,6 +40,7 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "vmmDomP",
         "l2extDomP",
         "l3extDomP",
+        "fcDomP",
         "infraRsVlanNs",
         "infraAttEntityP",
         "infraRsDomP",
@@ -55,8 +58,11 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "infraRsAccBaseGrp",
         "infraAccPortGrp",
         "infraAccBndlGrp",
+        "infraSpAccPortGrp",
+        "infraBrkoutPortGrp",
         "infraRsAttEntP",
         "infraPortConfig",
+        "fabricRsOosPath",
         "fabricExplicitGEp",
         "fabricNodePEp",
         "fabricHIfPol",
@@ -90,6 +96,11 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "fvRsDomAtt",
         "fvRsPathAtt",
         "infraRsFuncToEpg",
+        "fvRsSecInherited",
+        "bgpRtTarget",
+        "dhcpRelayP",
+        "dhcpRsProv",
+        "dhcpLbl",
     ),
     "policy": (
         "vzFilter",
@@ -119,6 +130,7 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "fvEPgSelector",
         "fvEPSelector",
         "fvTagSelector",
+        "fvRsIntraEpg",
     ),
     "external": (
         "l2extOut",
@@ -141,6 +153,11 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "bgpExtP",
         "ospfExtP",
         "eigrpExtP",
+        "l3extInfraNodeP",
+        "ospfRsIfPol",
+        "ospfIfPol",
+        "eigrpRsIfPol",
+        "bfdRsIfPol",
     ),
     "routing": (
         "bgpPeerP",
@@ -148,8 +165,70 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "bgpLocalAsnP",
         "ipRouteP",
         "ipNexthopP",
+        "bgpRsPeerPfxPol",
+        "bgpPeerPfxPol",
+        "bgpRsBgpNodeCtxPol",
+        "ipRsRouteTrack",
         "rtctrlProfile",
         "rtctrlCtxP",
+        "rtctrlSubjP",
+        "rtctrlRsCtxPToSubjP",
+        "rtctrlMatchRtDest",
+        "rtctrlMatchCommFactor",
+        "rtctrlRsScopeToAttrP",
+        "rtctrlAttrP",
+        "rtctrlSetRtMetric",
+        "rtctrlSetPref",
+        "rtctrlSetTag",
+        "rtctrlSetComm",
+        "rtctrlSetAddComm",
+        "rtctrlSetASPathASN",
+        "bgpRsPeerToProfile",
+        "l3extRsInstPToProfile",
+        "l3extRsSubnetToProfile",
+        "fvRsBDToProfile",
+    ),
+    "management": (
+        "mgmtOoB",
+        "mgmtInB",
+        "mgmtRsMgmtBD",
+        "mgmtRsOoBStNode",
+        "mgmtRsInBStNode",
+        "mgmtRsOoBProv",
+        "mgmtRsOoBCons",
+        "mgmtInstP",
+        "mgmtSubnet",
+    ),
+    "fabric_policies": (
+        "datetimePol",
+        "datetimeNtpProv",
+        "dnsProfile",
+        "dnsProv",
+        "dnsDomain",
+        "syslogGroup",
+        "syslogRemoteDest",
+        "firmwareFwP",
+        "firmwareFwGrp",
+        "firmwareRsFwgrpp",
+        "maintMaintP",
+        "maintMaintGrp",
+        "maintRsMgrpp",
+        "fabricNodeBlk",
+        "fabricPodS",
+        "fabricRsPodPGrp",
+        "fabricRsTimePol",
+    ),
+    "hardware": (
+        "eqptCh",
+        "eqptSupC",
+        "eqptLC",
+        "eqptPsu",
+        "eqptFt",
+        "ethpmPhysIf",
+        "ethpmFcot",
+        "mgmtMgmtIf",
+        "cnwPhysIf",
+        "lldpAdjEp",
     ),
     "services": (
         "vnsAbsGraph",
@@ -162,10 +241,8 @@ APIC_DATASET_CLASSES: dict[str, tuple[str, ...]] = {
         "fvCEp",
     ),
     "distribution": (
-        "fabricSetupP",
         "fabricSetupPol",
         "bgpRRP",
-        "bgpRRNodePEp",
     ),
 }
 
@@ -174,8 +251,49 @@ ALL_KNOWN_APIC_CLASSES: frozenset[str] = frozenset(cls for classes in APIC_DATAS
 # Endpoint telemetry is opt-in and is never part of a configuration snapshot.
 OPT_IN_APIC_CLASSES = frozenset({"fvCEp"})
 
+# Classes that every supported release has. A controller that rejects any other class still gives a usable snapshot.
+_REQUIRED_APIC_CLASSES = frozenset(
+    """
+    fabricPod fabricNode fabricNodeIdentP topSystem firmwareRunning fabricLink l1PhysIf fabricPathEp
+    fvnsVlanInstP fvnsEncapBlk physDomP vmmDomP l2extDomP l3extDomP infraRsVlanNs infraAttEntityP infraRsDomP
+    infraProvAcc infraNodeP infraLeafS infraNodeBlk infraRsAccPortP infraAccPortP infraHPortS infraPortBlk
+    infraSubPortBlk infraRsAccBaseGrp infraAccPortGrp infraAccBndlGrp infraRsAttEntP infraPortConfig
+    fabricExplicitGEp fabricNodePEp fabricHIfPol cdpIfPol lldpIfPol lacpLagPol stpIfPol mcpIfPol l2IfPol
+    stormctrlIfPol infraRsHIfPol infraRsCdpIfPol infraRsLldpIfPol infraRsLacpPol infraRsStpIfPol infraRsMcpIfPol
+    infraRsL2IfPol infraRsStormctrlIfPol pcAggrIf pcRsMbrIfs
+    fvTenant fvCtx fvBD fvRsCtx fvSubnet fvAp fvAEPg fvRsBd fvRsDomAtt fvRsPathAtt infraRsFuncToEpg
+    vzFilter vzEntry vzBrCP vzSubj vzRsSubjFiltAtt vzInTerm vzOutTerm vzRsFiltAtt fvRsProv fvRsCons fvRsConsIf
+    fvRsProtBy vzAny vzRsAnyToProv vzRsAnyToCons vzRsAnyToConsIf vzTaboo vzTSubj vzRsDenyRule vzOOBBrCP vzCPIf
+    vzRsIf fvESg fvRsScope fvEPgSelector fvEPSelector fvTagSelector
+    l2extOut l2extRsEBd l2extRsL2DomAtt l2extInstP l3extOut l3extRsEctx l3extRsL3DomAtt l3extLNodeP
+    l3extRsNodeL3OutAtt l3extLoopBackIfP l3extLIfP l3extRsPathL3OutAtt l3extMember l3extIp l3extInstP l3extSubnet
+    fvRsBDToOut bgpExtP ospfExtP eigrpExtP bgpPeerP bgpAsP bgpLocalAsnP ipRouteP ipNexthopP rtctrlProfile rtctrlCtxP
+    """.split()
+)
+OPTIONAL_APIC_CLASSES = ALL_KNOWN_APIC_CLASSES - _REQUIRED_APIC_CLASSES
+
 # "scope" is a generated VNID on most classes but configured policy on these.
 _CONFIGURED_SCOPE_CLASSES = frozenset({"vzBrCP", "fvSubnet", "l3extSubnet"})
+
+# Generated identifiers that are stored for troubleshooting. They never count as configuration.
+APIC_FACT_ATTRIBUTES: dict[str, frozenset[str]] = {
+    "fvCtx": frozenset({"scope", "pcTag"}),
+    "fvBD": frozenset({"seg"}),
+    "fvAEPg": frozenset({"pcTag"}),
+    "fvESg": frozenset({"pcTag"}),
+    "l3extInstP": frozenset({"pcTag"}),
+}
+# Counters, clocks and sensor values, which would make every snapshot different.
+_VOLATILE_ATTRS = frozenset(
+    {"clusterTimeDiff", "currentTime", "systemUpTime", "drawnCurr", "volt", "almReg", "resetCtr"}
+)
+# Names that look like secrets but are not.
+_PUBLIC_ATTRIBUTES = {
+    "fvTagSelector": frozenset({"matchKey"}),
+    "rtctrlMatchCommFactor": frozenset({"community"}),
+    "rtctrlSetAddComm": frozenset({"community"}),
+    "rtctrlSetComm": frozenset({"community"}),
+}
 
 # Operational / generated APIC attributes stripped during normalized intent comparison.
 _STRIPPED_OPERATIONAL_ATTRS = frozenset(
@@ -209,8 +327,9 @@ def _parent_dn(dn: str) -> str:
 
 def _normalize_apic_attributes(cls_name: str, raw_attrs: dict[str, Any]) -> dict[str, Any]:
     """Strip operational/volatile attributes and redact any sensitive fields."""
-    sanitized = redact_structure(raw_attrs)
-    stripped = _STRIPPED_OPERATIONAL_ATTRS
+    public = _PUBLIC_ATTRIBUTES.get(cls_name, frozenset())
+    sanitized = redact_structure(raw_attrs) | {name: raw_attrs[name] for name in public if name in raw_attrs}
+    stripped = (_STRIPPED_OPERATIONAL_ATTRS | _VOLATILE_ATTRS) - APIC_FACT_ATTRIBUTES.get(cls_name, frozenset())
     if cls_name in _CONFIGURED_SCOPE_CLASSES:
         stripped = stripped - {"scope"}
     cleaned = {k: v for k, v in sanitized.items() if k not in stripped}
@@ -218,6 +337,9 @@ def _normalize_apic_attributes(cls_name: str, raw_attrs: dict[str, Any]) -> dict
         cleaned["encap"] = str(cleaned["encap"]).strip()
     return cleaned
 
+
+# Classes whose meaning depends on other tenants, so reading a single tenant does not prove anything.
+CROSS_TENANT_CLASSES = frozenset({"dhcpLbl", "dhcpRsProv", "fvRsBDToProfile", "fvRsConsIf"})
 
 # Record type -> datasets that must all be read before a missing record can be called missing.
 _RECORD_TYPE_DATASETS: dict[str, frozenset[str]] = {
@@ -278,8 +400,32 @@ _RECORD_TYPE_DATASETS: dict[str, frozenset[str]] = {
         ),
         (("external", "ports"), ("RoutedAttachment", "RoutedAddress")),
         (("external", "ports", "routing"), ("BgpPeer", "StaticRoute", "NextHop")),
+        (("external", "ports", "routing", "tenant"), ("RouteProfile", "RouteTerm", "RouteAssignment")),
+        (("inventory", "ports", "tenant"), ("DirectPort",)),
+        (("access", "tenant"), ("AaepBinding",)),
+        (("tenant",), ("ContractInheritance", "RelayPolicy")),
+        (("inventory",), ("TepPool",)),
+        (("inventory", "management", "tenant"), ("ManagementEpg", "ManagementAddress")),
+        (("fabric_policies",), ("FabricPolicy",)),
+        (("fabric_policies", "inventory"), ("PolicyAssignment",)),
     )
     for rtype in rtypes
+}
+
+
+# Record type -> classes that some releases may not have. Without them, a missing record proves nothing.
+_RECORD_TYPE_CLASSES: dict[str, frozenset[str]] = {
+    "ContractInheritance": frozenset({"fvRsSecInherited"}),
+    "DirectPort": frozenset({"infraPortConfig", "fabricRsOosPath"}),
+    "FabricPolicy": frozenset({"datetimePol", "dnsProfile", "syslogGroup", "firmwareFwP", "maintMaintP"}),
+    "ManagementAddress": frozenset({"mgmtRsOoBStNode", "mgmtRsInBStNode"}),
+    "ManagementEpg": frozenset({"mgmtOoB", "mgmtInB"}),
+    "PolicyAssignment": frozenset({"firmwareRsFwgrpp", "maintRsMgrpp", "fabricNodeBlk", "fabricRsPodPGrp"}),
+    "RelayPolicy": frozenset({"dhcpRelayP"}),
+    "RouteAssignment": frozenset(
+        {"bgpRsPeerToProfile", "l3extRsInstPToProfile", "l3extRsSubnetToProfile", "rtctrlProfile"}
+    ),
+    "TepPool": frozenset({"fabricSetupP", "fabricExtRoutablePodSubnet"}),
 }
 
 
@@ -288,11 +434,22 @@ class ApicAdapter(BaseVendorAdapter):
 
     product = "APIC"
     datasets = tuple(APIC_DATASET_CLASSES)
-    # Everything population reads. Services (faults and health) and distribution are opt-in.
-    default_datasets = ("inventory", "access", "ports", "tenant", "policy", "external", "routing")
+    # Everything population reads. Services (faults and health), distribution and hardware are opt-in.
+    default_datasets = (
+        "inventory",
+        "access",
+        "ports",
+        "tenant",
+        "policy",
+        "external",
+        "routing",
+        "management",
+        "fabric_policies",
+    )
     tenant_scoped_datasets = frozenset({"tenant", "policy", "external", "routing", "services"})
     record_type_datasets = _RECORD_TYPE_DATASETS
-    vendor_defaults = APIC_DEFAULTS
+    record_type_classes = _RECORD_TYPE_CLASSES
+    vendor_defaults = APIC_EQUIVALENTS
 
     def __init__(self, profile_id: str = "apic-6.1") -> None:
         """Initialize adapter for the requested APIC release profile."""
@@ -304,9 +461,17 @@ class ApicAdapter(BaseVendorAdapter):
         observations: Iterable[tuple[str, str, dict[str, Any]]],
         *,
         known_vpc_pairs: dict[tuple[int, int], int] | None = None,
+        collected_classes: Iterable[str] | None = None,
     ) -> RecordSet:
         """Translate one APIC snapshot into the intent records it describes."""
-        return build_apic_records(root_key, observations, known_vpc_pairs=known_vpc_pairs)
+        return build_apic_records(
+            root_key, observations, known_vpc_pairs=known_vpc_pairs, collected_classes=collected_classes
+        )
+
+    def expected_classes(self, datasets: Iterable[str], scope_key: str = "all") -> list[str]:
+        """Return the classes that a complete read of ``datasets`` covers, without endpoint telemetry."""
+        left_out = OPT_IN_APIC_CLASSES if scope_key == "all" else OPT_IN_APIC_CLASSES | CROSS_TENANT_CLASSES
+        return [name for item in datasets for name in APIC_DATASET_CLASSES[item] if name not in left_out]
 
     def decode(
         self,
@@ -422,6 +587,7 @@ class ApicAdapter(BaseVendorAdapter):
                     normalized_fields=norm_fields,
                     resolved_intent_key=resolved_key,
                     is_unknown_class=False,
+                    fact_names=APIC_FACT_ATTRIBUTES.get(cls_name, frozenset()),
                 )
             )
 

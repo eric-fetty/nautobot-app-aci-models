@@ -757,7 +757,6 @@ def _assign_key_parts_to_model(obj: Any, rtype: str, parts: list[Any], get_ref: 
         "ContractInterface",
         "L2Out",
         "L3Out",
-        "RouteProfile",
         "ServiceCluster",
         "ServiceGraph",
         "RedirectPolicy",
@@ -860,6 +859,9 @@ def _assign_key_parts_to_model(obj: Any, rtype: str, parts: list[Any], get_ref: 
         obj.name = parts[1]
     elif rtype == "ExternalSubnet":
         obj.external_epg, obj.prefix = get_ref(parts[0]), parts[1]
+    elif rtype == "RouteProfile":
+        setattr(obj, "l3out" if parts[0][0] == "L3Out" else "tenant", get_ref(parts[0]))
+        obj.name = parts[1]
     elif rtype == "RouteTerm":
         obj.profile, obj.sequence = get_ref(parts[0]), parts[1]
     elif rtype == "RouteAssignment":
@@ -982,7 +984,7 @@ def apply_operations(
         Number of records created, updated, deleted and left alone.
     """
     counts = {"created": 0, "updated": 0, "deleted": 0, "noop": 0}
-    default_status = Status.objects.filter(name="Planned").first()
+    default_status = Status.objects.get_for_model(Fabric).filter(name="Planned").first()
     resolver = CoreAliasResolver(user, root_obj)
     saved: dict[bytes, Any] = {}
     for op in operations:

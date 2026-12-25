@@ -39,7 +39,7 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
     bd = epg.bridge_domain
     ctx = bd.context
     subnets = list(
-        restrict_queryset(GatewaySubnet.objects.filter(bridge_domain_id=bd.pk), user, "view").values_list(
+        restrict_queryset(GatewaySubnet.objects.filter(bridge_domain_id=bd.pk), user, "view").only(
             "address_with_mask", "scope_public", "scope_shared"
         )
     )
@@ -48,7 +48,7 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
             BdOutside.objects.filter(bridge_domain_id=bd.pk).select_related("l3out"),
             user,
             "view",
-        ).values_list("l3out__name", flat=True)
+        )
     )
 
     direct_contracts = list(
@@ -67,7 +67,9 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
     )
     vzany_contracts = list(
         restrict_queryset(
-            ContractBinding.objects.filter(context_id=ctx.pk).select_related("contract", "contract_interface"),
+            ContractBinding.objects.filter(context__isnull=False, context=ctx).select_related(
+                "contract", "contract_interface"
+            ),
             user,
             "view",
         )
@@ -106,12 +108,20 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
             "arp_flooding": bd.arp_flooding,
         },
         "context": {
-            "name": ctx.name,
-            "enforcement": ctx.enforcement,
-            "preferred_group_enabled": ctx.preferred_group_enabled,
+            "name": ctx.name if ctx else "",
+            "enforcement": ctx.enforcement if ctx else "",
+            "preferred_group_enabled": bool(ctx and ctx.preferred_group_enabled),
         },
-        "subnets": [{"address": s[0], "public": s[1], "shared": s[2]} for s in subnets],
-        "l3outs": l3outs,
+        "subnets": [
+            {
+                "address": subnet.address_with_mask,
+                "public": subnet.scope_public,
+                "shared": subnet.scope_shared,
+                "url": subnet.get_absolute_url(),
+            }
+            for subnet in subnets
+        ],
+        "l3outs": [{"name": link.l3out.name, "url": link.l3out.get_absolute_url()} for link in l3outs],
         "contracts": {
             "direct": [
                 {"role": cb.role, "target": str(cb.contract or cb.contract_interface)} for cb in direct_contracts
@@ -122,6 +132,12 @@ def trace_workload_path(user: Any, binding: StaticBinding) -> dict[str, Any]:
         "findings": [f.to_dict() for f in findings],
         "note": "Configured relationship trace only (not a hardware forwarding simulator).",
     }
+
+
+def _links(records: list[Any]) -> list[dict[str, str]]:
+    """Return the name and page of each record once, in name order."""
+    urls = {str(record): record.get_absolute_url() for record in records}
+    return [{"name": name, "url": urls[name]} for name in sorted(urls)]
 
 
 def trace_contract(user: Any, contract: Contract) -> dict[str, Any]:
@@ -153,7 +169,9 @@ def trace_contract(user: Any, contract: Contract) -> dict[str, Any]:
     ifaces = list(restrict_queryset(ContractInterface.objects.filter(source_contract_id=contract.pk), user, "view"))
     iface_bindings = list(
         restrict_queryset(
-            ContractBinding.objects.filter(contract_interface__in=ifaces).select_related("epg", "esg", "external_epg"),
+            ContractBinding.objects.filter(contract_interface__in=ifaces).select_related(
+                "contract_interface", "epg", "esg", "external_epg"
+            ),
             user,
             "view",
         )
@@ -223,17 +241,12 @@ def trace_contract(user: Any, contract: Contract) -> dict[str, Any]:
             }
         )
 
-    affected_sites = sorted(
-        set(
-            restrict_queryset(
-                Realization.objects.filter(local_key=contract.canonical_key).select_related("site"),
-                user,
-                "view",
-            ).values_list("site__key", flat=True)
-        )
+    realizations = restrict_queryset(
+        Realization.objects.filter(local_key=contract.canonical_key).select_related("site"), user, "view"
     )
-    if not affected_sites:
-        affected_sites = [contract.fabric.key]
+    sites = {realization.site.key: realization.site for realization in realizations}
+    if not sites:
+        sites = {contract.fabric.key: contract.fabric}
 
     return {
         "contract": str(contract),
@@ -245,7 +258,22 @@ def trace_contract(user: Any, contract: Contract) -> dict[str, Any]:
         "intra_epg": sorted(set(intra)),
         "inherited_targets": [f"{i.epg} <- {i.source_epg}" for i in inherited],
         "subjects": subjects_data,
-        "affected_sites": affected_sites,
+        "affected_sites": sorted(sites),
+        "links": {
+            "providers": _links([b.target for b in bindings if b.role == "provide"]),
+            "consumers": _links([b.target for b in bindings if b.role in ("consume", "consume_interface")]),
+            "interface_consumers": [
+                {
+                    **link,
+                    "interface": b.contract_interface.name,
+                    "interface_url": b.contract_interface.get_absolute_url(),
+                }
+                for b in iface_bindings
+                for link in _links([b.target])
+            ],
+            "inherited": [{"epg": _links([i.epg])[0], "source": _links([i.source_epg])[0]} for i in inherited],
+            "sites": [{"name": key, "url": sites[key].get_absolute_url()} for key in sorted(sites)],
+        },
         "policy_verdict": "configured" if (providers and consumers) else "indeterminate",
     }
 

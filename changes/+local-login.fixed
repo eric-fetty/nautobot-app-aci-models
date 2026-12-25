@@ -1,0 +1,1 @@
+Fixed APIC logins with a local account when the default login domain uses TACACS+, RADIUS, or LDAP. After a 401, the login is tried once as a local account.

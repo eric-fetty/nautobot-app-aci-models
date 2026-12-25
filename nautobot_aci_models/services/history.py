@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from nautobot_aci_models.adapters import APIC_DATASET_CLASSES
+from nautobot_aci_models.adapters.apic import APIC_FACT_ATTRIBUTES
 from nautobot_aci_models.adapters.apic_deploy import ancestors, class_of
 from nautobot_aci_models.adapters.apic_events import (
     AUDIT_ACTIONS,
@@ -60,7 +61,7 @@ def refresh_events(source: Source, *, transport: BaseControllerTransport | None 
     Returns:
         Number of new events.
     """
-    if source.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
+    if source.fabric is None or source.adapter_profile not in AdapterProfileChoices.APIC_PROFILES:
         return 0
     client = transport or build_source_transport(source)
     try:
@@ -252,9 +253,11 @@ def record_snapshot_events(run: SyncRun) -> int:
         .order_by("-created")
         .first()
     )
-    if previous is None or sorted(previous.datasets) != sorted(run.datasets):
+    if previous is None:
         return 0
-    before, after = _snapshot_digests(previous), _snapshot_digests(run)
+    # An upgrade can add classes. Objects of a class that was not read before are not new.
+    shared = _classes_read(previous) & _classes_read(run)
+    before, after = _snapshot_digests(previous, shared), _snapshot_digests(run, shared)
     changed = {dn for dn in set(before) | set(after) if before.get(dn) != after.get(dn)}
     if not changed:
         return 0
@@ -297,10 +300,19 @@ def record_snapshot_events(run: SyncRun) -> int:
     return len(events)
 
 
-def _snapshot_digests(run: SyncRun) -> dict[str, str]:
-    """Return the content digest of every configuration object in a snapshot."""
-    rows = run.observations.exclude(vendor_class__in=_STATUS_CLASSES).values_list("external_key", "content_digest")
-    return dict(rows.iterator(chunk_size=5000))
+def _classes_read(run: SyncRun) -> set[str]:
+    """Return the classes a run read. Runs from before 1.1 only show the classes that had objects."""
+    if run.collected_classes:
+        return set(run.collected_classes)
+    if run.datasets:
+        return set(run.observations.order_by().values_list("vendor_class", flat=True).distinct())
+    return set()
+
+
+def _snapshot_digests(run: SyncRun, classes: set[str]) -> dict[str, str]:
+    """Return the content digest of every configuration object of some classes in a snapshot."""
+    rows = run.observations.filter(vendor_class__in=classes - _STATUS_CLASSES)
+    return dict(rows.values_list("external_key", "content_digest").iterator(chunk_size=5000))
 
 
 def _snapshot_values(run: SyncRun, dns: list[str]) -> dict[str, dict[str, Any]]:
@@ -309,7 +321,9 @@ def _snapshot_values(run: SyncRun, dns: list[str]) -> dict[str, dict[str, Any]]:
     for start in range(0, len(dns), _BATCH):
         digests = [sha256_canonical(dn) for dn in dns[start : start + _BATCH]]
         rows = run.observations.filter(external_key_digest__in=digests)
-        values.update(rows.values_list("external_key", "normalized_fields"))
+        for vendor_class, dn, attributes in rows.values_list("vendor_class", "external_key", "normalized_fields"):
+            facts = APIC_FACT_ATTRIBUTES.get(vendor_class, frozenset())
+            values[dn] = {name: value for name, value in attributes.items() if name not in facts}
     return values
 
 

@@ -13,6 +13,7 @@ from nautobot_aci_models.choices import (
     AddressFamilyChoices,
     AddressKindChoices,
     AddressSideChoices,
+    AuthorityChoices,
     BindingModeChoices,
     DomainKindChoices,
     FilterActionChoices,
@@ -24,6 +25,7 @@ from nautobot_aci_models.choices import (
     RouteMatchModeChoices,
 )
 from nautobot_aci_models.models.base import (
+    AciAliasModel,
     AciFabricScopedModel,
     clean_aci_name,
     clean_ip_address,
@@ -32,10 +34,11 @@ from nautobot_aci_models.models.base import (
     clean_strict_prefix,
     ensure_exactly_one,
     ensure_same_fabric,
+    in_different_contexts,
 )
 
 
-class L2Out(AciFabricScopedModel):
+class L2Out(AciAliasModel):
     """External Layer 2 network (``l2extOut``)."""
 
     intent_type = "L2Out"
@@ -172,7 +175,7 @@ class L2Attachment(AciFabricScopedModel):
         super().clean()
 
 
-class L3Out(AciFabricScopedModel):
+class L3Out(AciAliasModel):
     """External Layer 3 Routed Network (``l3extOut``)."""
 
     intent_type = "L3Out"
@@ -187,8 +190,11 @@ class L3Out(AciFabricScopedModel):
     context = models.ForeignKey(
         to="nautobot_aci_models.Context",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="l3outs",
         verbose_name="VRF (Context)",
+        help_text="Required for designs. A discovered L3Out can name a VRF that no longer exists.",
     )
     domain = models.ForeignKey(
         to="nautobot_aci_models.Domain",
@@ -250,7 +256,10 @@ class L3Out(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.domain, "domain")
         if self.domain_id and self.domain.kind != DomainKindChoices.L3_EXTERNAL:
             raise ValidationError({"domain": "L3Out domain must have kind='l3_external'."})
-        if self.purpose == L3OutPurposeChoices.TENANT and not self.domain_id:
+        is_design = self.authority != AuthorityChoices.DISCOVERED
+        if self.context_id is None and is_design:
+            raise ValidationError({"context": "An L3Out requires a VRF."})
+        if self.purpose == L3OutPurposeChoices.TENANT and not self.domain_id and is_design:
             raise ValidationError({"domain": "Tenant L3Out requires an L3 External Domain."})
         if self.context_id and self.tenant_id:
             if self.context.tenant_id != self.tenant_id and self.context.tenant.name != "common":
@@ -261,7 +270,7 @@ class L3Out(AciFabricScopedModel):
         super().clean()
 
 
-class RouteProfile(AciFabricScopedModel):
+class RouteProfile(AciAliasModel):
     """Route-control profile (``rtctrlProfile``) scoped to an AciTenant."""
 
     intent_type = "RouteProfile"
@@ -271,6 +280,15 @@ class RouteProfile(AciFabricScopedModel):
         on_delete=models.PROTECT,
         related_name="route_profiles",
         verbose_name="ACI Tenant",
+    )
+    l3out = models.ForeignKey(
+        to="nautobot_aci_models.L3Out",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="route_profiles",
+        verbose_name="L3Out",
+        help_text="Only for a profile that belongs to one L3Out, such as default-export.",
     )
     name = models.CharField(max_length=255, verbose_name="Route Profile Name")
 
@@ -286,16 +304,18 @@ class RouteProfile(AciFabricScopedModel):
 
     def __str__(self) -> str:
         """Return display representation."""
-        return f"{self.tenant} / {self.name}"
+        return f"{self.l3out or self.tenant} / {self.name}"
 
     def sync_derived_scope(self) -> None:
-        """Derive fabric from tenant."""
+        """Derive tenant from the L3Out, and fabric from the tenant."""
+        if self.l3out_id:
+            self.tenant_id = self.l3out.tenant_id
         if self.tenant_id:
             self.fabric_id = self.tenant.fabric_id
 
     def get_intent_key(self) -> list[Any]:
         """Return canonical RouteProfile key."""
-        return ["RouteProfile", self.tenant.get_intent_key(), self.name]
+        return ["RouteProfile", (self.l3out or self.tenant).get_intent_key(), self.name]
 
     def clean_fields(self, exclude: Any = None) -> None:
         """Validate name."""
@@ -361,7 +381,7 @@ class BdOutside(AciFabricScopedModel):
         ensure_same_fabric(self.fabric_id, self.route_profile, "route_profile")
         if self.bridge_domain_id and self.l3out_id:
             if (
-                self.bridge_domain.context_id != self.l3out.context_id
+                in_different_contexts(self.bridge_domain.context_id, self.l3out.context_id)
                 and self.l3out.tenant.name != "common"
                 and self.bridge_domain.tenant.name != "common"
             ):
@@ -371,7 +391,7 @@ class BdOutside(AciFabricScopedModel):
         super().clean()
 
 
-class LogicalNodeProfile(AciFabricScopedModel):
+class LogicalNodeProfile(AciAliasModel):
     """L3Out Logical Node Profile (``l3extLNodeP``)."""
 
     intent_type = "LogicalNodeProfile"
@@ -490,7 +510,7 @@ class RoutedNode(AciFabricScopedModel):
         super().clean()
 
 
-class LogicalInterfaceProfile(AciFabricScopedModel):
+class LogicalInterfaceProfile(AciAliasModel):
     """L3Out Logical Interface Profile (``l3extLIfP``)."""
 
     intent_type = "LogicalInterfaceProfile"
@@ -643,11 +663,7 @@ class RoutedAttachment(AciFabricScopedModel):
                 selected_nodes = set(
                     RoutedNode.objects.filter(profile_id=self.profile.node_profile_id).values_list("node_id", flat=True)
                 )
-                required_nodes = (
-                    {self.path.protection_group.node_a_id, self.path.protection_group.node_b_id}
-                    if self.path.protection_group_id
-                    else ({self.path.node_id} if self.path.node_id else set())
-                )
+                required_nodes = set(self.path.leaf_ids)
                 if required_nodes and not required_nodes.issubset(selected_nodes):
                     raise ValidationError(
                         {
@@ -658,7 +674,7 @@ class RoutedAttachment(AciFabricScopedModel):
         super().clean()
 
 
-class RoutedAddress(AciFabricScopedModel):
+class RoutedAddress(AciAliasModel):
     """IPv4/IPv6 address assigned to a RoutedAttachment (single, vPC side A/B, or virtual secondary)."""
 
     intent_type = "RoutedAddress"
@@ -733,7 +749,7 @@ class RoutedAddress(AciFabricScopedModel):
         super().clean()
 
 
-class BgpPeer(AciFabricScopedModel):
+class BgpPeer(AciAliasModel):
     """BGP peer connectivity profile on exactly one RoutedNode or RoutedAttachment (no auth secrets)."""
 
     intent_type = "BgpPeer"
@@ -772,6 +788,11 @@ class BgpPeer(AciFabricScopedModel):
     route_control_directions = models.JSONField(default=list, blank=True, verbose_name="Route Control Directions")
     max_prefixes = models.PositiveIntegerField(null=True, blank=True, verbose_name="Maximum Prefixes")
     auth_required = models.BooleanField(default=False, verbose_name="Authentication Required (No Secret Stored)")
+
+    admin_enabled = models.BooleanField(default=True, verbose_name="Enabled")
+    peer_controls = models.JSONField(default=list, blank=True, verbose_name="BGP Controls")
+    allowed_self_as_count = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="Allowed Own-AS Count")
+    weight = models.PositiveIntegerField(null=True, blank=True, verbose_name="Route Weight")
 
     class Meta:
         """Meta attributes."""
@@ -837,7 +858,7 @@ class BgpPeer(AciFabricScopedModel):
         super().clean()
 
 
-class StaticRoute(AciFabricScopedModel):
+class StaticRoute(AciAliasModel):
     """Static route configured on a RoutedNode (``ipRouteP``)."""
 
     intent_type = "StaticRoute"
@@ -885,7 +906,7 @@ class StaticRoute(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
-class NextHop(AciFabricScopedModel):
+class NextHop(AciAliasModel):
     """Next hop on a StaticRoute (IP address or explicit discard without fabricated next-hop IP)."""
 
     intent_type = "NextHop"
@@ -945,7 +966,7 @@ class NextHop(AciFabricScopedModel):
         super().clean()
 
 
-class ExternalEpg(AciFabricScopedModel):
+class ExternalEpg(AciAliasModel):
     """External EPG / Network Instance Profile (``l2extInstP`` or ``l3extInstP``)."""
 
     intent_type = "ExternalEpg"
@@ -967,6 +988,12 @@ class ExternalEpg(AciFabricScopedModel):
         verbose_name="L3Out",
     )
     name = models.CharField(max_length=255, verbose_name="External EPG Name")
+
+    qos_class = models.CharField(max_length=32, blank=True, default="", verbose_name="QoS Class")
+    preferred_group_member = models.BooleanField(default=False, verbose_name="Preferred Group Member")
+    dscp = models.CharField(max_length=32, blank=True, default="", verbose_name="Target DSCP")
+    # Generated by the controller, for troubleshooting. Never part of a design.
+    pc_tag = models.PositiveIntegerField(null=True, blank=True, editable=False, verbose_name="Policy Tag (pcTag)")
 
     class Meta:
         """Meta attributes."""
@@ -1026,7 +1053,7 @@ class ExternalEpg(AciFabricScopedModel):
         super().clean()
 
 
-class ExternalSubnet(AciFabricScopedModel):
+class ExternalSubnet(AciAliasModel):
     """L3Out External EPG subnet (``l3extSubnet``) with independent classification and route-control flags."""
 
     intent_type = "ExternalSubnet"
@@ -1099,7 +1126,7 @@ class ExternalSubnet(AciFabricScopedModel):
         super().clean()
 
 
-class RouteTerm(AciFabricScopedModel):
+class RouteTerm(AciAliasModel):
     """Ordered route-control context/term inside a RouteProfile (``rtctrlCtxP``)."""
 
     intent_type = "RouteTerm"
@@ -1110,7 +1137,7 @@ class RouteTerm(AciFabricScopedModel):
         related_name="terms",
         verbose_name="Route Profile",
     )
-    sequence = models.PositiveIntegerField(validators=[MinValueValidator(1)], verbose_name="Sequence")
+    sequence = models.PositiveIntegerField(verbose_name="Sequence", help_text="APIC numbers terms from 0.")
     match_mode = models.CharField(
         max_length=16, choices=RouteMatchModeChoices, default=RouteMatchModeChoices.ALL, verbose_name="Match Mode"
     )
@@ -1124,6 +1151,8 @@ class RouteTerm(AciFabricScopedModel):
     set_tag = models.PositiveBigIntegerField(null=True, blank=True, verbose_name="Set Route Tag")
     set_communities = models.JSONField(default=list, blank=True, verbose_name="Set Communities")
     as_prepends = models.JSONField(default=list, blank=True, verbose_name="AS Path Prepends")
+
+    name = models.CharField(max_length=255, blank=True, default="", verbose_name="Term Name")
 
     class Meta:
         """Meta attributes."""

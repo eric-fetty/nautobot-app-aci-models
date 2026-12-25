@@ -12,7 +12,7 @@ Your account has no ACI permissions. Ask an administrator to assign a [permissio
 
 The Design Wizard offers only records that already exist and that you may view. If a list is empty:
 
-- **The records may not exist yet.** You need a fabric, a physical domain, and at least one access path. See [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation).
+- **The records may not exist yet.** You need a fabric, a physical domain, and at least one access path. See [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation). With a fabric chosen, you can also create the domain and paths with the **+** next to each list.
 - **Your account may not be able to view them.** Ask an administrator for the Operator profile.
 
 ### The wizard says nothing was saved or sent
@@ -56,6 +56,8 @@ You get `404 Not Found`. You can open the changes you created. To open other peo
 
 It follows a controller, so it is read-only in the forms. Use [New Change](changes.md), or [take it over](discovery.md#take-over-a-discovered-record) first.
 
+The same applies to bulk actions. Lists that hold only read-only records have no **Edit Selected** or **Delete Selected** button. If you select a mix for bulk edit, the read-only records are left out, and a message says how many.
+
 ### What Changed does not say who did it
 
 The change was found by comparing two reads, not in the audit log. Either the audit log no longer had it, or the APIC account may not read it. Collect more often, and check the message on the page.
@@ -76,10 +78,15 @@ The source page shows the last error, and the job log has the detail.
 | --- | --- | --- |
 | `MISSING_SECRETS` | The integration has no secrets group, or the group has no username and password for HTTP(S) | Check [step 1](discovery.md#step-1-store-the-credentials). The secret types must be **Username** and **Password** |
 | `SECRET_PROVIDER_ERROR` | Nautobot could not read a secret | Set the variable, file, or vault entry on the web server *and* every worker, then restart them |
-| `UNAUTHORIZED` | The APIC refused the login | Check the account. A login domain other than the default goes in the username, as `apic:<domain>\<user>` |
+| `UNAUTHORIZED` | The APIC refused the login, both in its default login domain and as a local account | Check the username and password. For any other login domain, put it in the username, as `apic:<domain>\<user>` |
 | `TIMEOUT`, `CONNECTION_ERROR` | The APIC could not be reached, or its certificate was not trusted | Test from the worker, not from your computer. See [Use a private certificate authority](discovery.md#use-a-private-certificate-authority) |
 | `TLS_VERIFICATION_REQUIRED` | The integration turns certificate checks off | Turn **Verify SSL** back on and set **CA File Path** |
-| `IDENTITY_MISMATCH` | A different cluster answered | Check the address and the source's expected identity |
+| `IDENTITY_MISMATCH` | A different cluster answered | Check the address. If the cluster was replaced or renamed on purpose, clear the source's expected identity |
+| `FABRIC_AMBIGUOUS` | More than one fabric in Nautobot could be this APIC's | Edit the source and choose the fabric. The job log names them |
+| `FABRIC_IN_USE` | The matching fabric already has a discovery source | Use that source. If this is another fabric with the same name, add a fabric by hand and choose it on the source |
+| `FABRIC_MISMATCH` | A fabric has this APIC's name, but another fabric ID or controller | Edit the source and choose the right fabric, or correct the fabric |
+| `FABRIC_FORBIDDEN` | You may not add or view this APIC's fabric | Ask an administrator to run the job once, or to choose the fabric on the source |
+| `FABRIC_UNKNOWN`, `FABRIC_INVALID` | The APIC's fabric domain name is missing or cannot be used | Add a fabric by hand and choose it on the source |
 | `INCOMPLETE_RESULT`, `COUNT_DRIFT` | The configuration changed during the read | Run the job again |
 | `DEADLINE_EXCEEDED` | The read took more than 15 minutes | Read fewer datasets, or run it when the APIC is less busy |
 
@@ -179,7 +186,10 @@ See [Read what was not imported](discovery.md#read-what-was-not-imported) for th
 | --- | --- |
 | `NOT_IMPORTED` | Records could not be created. The message gives the reason |
 | `UNREGISTERED_NODE` | Configuration names a switch that has not joined the fabric |
-| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair that has no protection group |
+| `INCOMPLETE_ON_CONTROLLER` | Records were created, but the APIC lacks something they refer to. The message says what |
+| `UNSUPPORTED_CLASS` | The APIC release does not have some of the data that the app can read |
+| `CORE_NOT_LINKED` | A Nautobot object, such as a device or VLAN, could not be linked or created. The message gives the reason |
+| `MISSING_PROTECTION_GROUP` | Ports use a vPC pair that has no protection group. They show both leaves instead |
 | `CONFIG_DRIFT` | A record of yours differs from the controller |
 | `PARTIAL_SNAPSHOT` | A run did not finish. The last complete result is kept |
 | `STALE_OBJECT` | A tracked object was missing from two complete runs |
@@ -197,6 +207,7 @@ Rejected requests include a `code` and `message`, or a list of `findings`. Inval
 | `403` | `FORBIDDEN` | You lack a permission. The message says which |
 | `403` | `COLLECTION_DISABLED` | Discovery is turned off in settings |
 | `404` | `NOT_FOUND` | It does not exist, or you are not allowed to see it |
+| `403`, `409` | `FABRIC_FORBIDDEN`, `FABRIC_IN_USE`, and other `FABRIC_` codes | A discovery source could not be given a fabric. See [Discovery problems](#discovery-problems) |
 | `409` | `STALE_REVISION` | Records changed after you drafted the change. Draft it again |
 | `409` | `DIGEST_MISMATCH` | The digest is not the one from the latest review. Read the change again |
 | `409` | `CHANGE_BLOCKED` | The change has blockers. Read `blockers` and `findings` |

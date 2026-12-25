@@ -13,7 +13,10 @@
                         <a href="{% url 'plugins:nautobot_aci_models:what_changed' %}" class="btn btn-outline-primary">What Changed</a>
                     {% endif %}
                 {% endif %}
-                {% if can_create_fabric %}
+                {% if can_manage_sources and not is_zero_state %}
+                    <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-outline-primary">Add Discovery Source</a>
+                {% endif %}
+                {% if can_create_fabric and not is_zero_state %}
                     <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-outline-primary">Create Fabric</a>
                 {% endif %}
                 <a href="{% url 'plugins:nautobot_aci_models:settings' %}" class="btn btn-outline-primary" title="Settings">
@@ -27,6 +30,12 @@
             </div>
         </div>
 
+        {% if waiting_sources %}
+            <div class="alert alert-info">
+                These discovery sources have no fabric yet. Their first connection finds or creates it:
+                {% for source in waiting_sources %}<a href="{{ source.get_absolute_url }}">{{ source.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+            </div>
+        {% endif %}
         {% if is_zero_state %}
             <div class="card mb-4">
                 <div class="card-header">
@@ -34,17 +43,30 @@
                 </div>
                 <div class="card-body">
                     <p class="mb-3">
-                        There are no fabrics here yet. Connect an APIC to bring in the fabric you already run, or start with an
-                        empty fabric and design it before it exists.
+                        There are no fabrics here yet. If yours already runs, add a discovery source for its APIC. The fabric is
+                        created for you.
                     </p>
                     <div class="row g-3">
                         <div class="col-md-3">
                             <div class="card h-100">
                                 <div class="card-body">
-                                    <h2 class="h5">Create Fabric</h2>
-                                    <p class="small">Define a Fabric key, display name, and Pod 1 offline — no hardware or controller required.</p>
+                                    <h2 class="h5">Connect an APIC</h2>
+                                    <p class="small">Add a discovery source. It creates the fabric with its tenants, EPGs, and ports here. Reading never changes the APIC.</p>
+                                    {% if can_manage_sources %}
+                                        <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-primary btn-sm">Add Discovery Source</a>
+                                    {% else %}
+                                        <span class="badge bg-warning">Requires Administrator permission</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <h2 class="h5">Design a Fabric Offline</h2>
+                                    <p class="small">For a fabric that does not exist yet. Create it by hand, with no hardware or controller.</p>
                                     {% if can_create_fabric %}
-                                        <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-primary btn-sm">Create Fabric</a>
+                                        <a href="{% url 'plugins:nautobot_aci_models:fabric_add' %}" class="btn btn-outline-primary btn-sm">Create Fabric</a>
                                     {% else %}
                                         <span class="badge bg-warning">Requires Operator / Admin permission</span>
                                     {% endif %}
@@ -57,19 +79,6 @@
                                     <h2 class="h5">Design a Network</h2>
                                     <p class="small">Once a fabric exists, add networks, copy applications, or retire them. You review every change first.</p>
                                     <a href="{% url 'plugins:nautobot_aci_models:new_change' %}" class="btn btn-outline-primary btn-sm">New Change</a>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-3">
-                            <div class="card h-100">
-                                <div class="card-body">
-                                    <h2 class="h5">Connect an APIC</h2>
-                                    <p class="small">Read an existing APIC and create its fabric, tenants, EPGs, and ports here. Reading never changes the APIC.</p>
-                                    {% if can_manage_sources %}
-                                        <a href="{% url 'plugins:nautobot_aci_models:source_add' %}" class="btn btn-outline-primary btn-sm">Add Discovery Source</a>
-                                    {% else %}
-                                        <span class="badge bg-warning">Requires Administrator permission</span>
-                                    {% endif %}
                                 </div>
                             </div>
                         </div>
@@ -126,7 +135,7 @@
                         <div class="card-body">
                             <div class="text-muted small">Unmapped Nodes</div>
                             <div class="h3 mb-1">{{ kpis.unmapped_nodes }}</div>
-                            <a href="{% url 'plugins:nautobot_aci_models:fabricnode_list' %}" class="small">View All ({{ kpis.total_nodes }})</a>
+                            <a href="{% url 'plugins:nautobot_aci_models:fabricnode_list' %}?has_device=False{% if selected_fabric %}&amp;fabric={{ selected_fabric }}{% endif %}" class="small">View Unmapped</a>
                         </div>
                     </div>
                 </div>
@@ -183,7 +192,7 @@
                                         <td class="text-nowrap">{{ event.occurred_at|date:"M j, H:i" }}</td>
                                         <td>{{ event.summary }}</td>
                                         <td>{% if event.change %}<a href="{{ event.change.get_absolute_url }}">{{ event.change }}</a>{% else %}{{ event.person|default:"Unknown" }}{% endif %}</td>
-                                        <td>{{ event.fabric.key }}</td>
+                                        <td><a href="{{ event.fabric.get_absolute_url }}">{{ event.fabric.key }}</a></td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
@@ -258,7 +267,7 @@
                                                 <span class="badge bg-info">{{ item.severity|upper }}</span>
                                             {% endif %}
                                         </td>
-                                        <td><code>{{ item.code }}</code></td>
+                                        <td><a class="font-monospace" href="{{ item.get_absolute_url }}">{{ item.code }}</a></td>
                                         <td>{{ item.message }}</td>
                                     </tr>
                                 {% endfor %}

@@ -1,0 +1,3 @@
+Changed population to import bridge domains and L3Outs whose VRF is missing, and vPC ports without a protection group, instead of leaving them out. A finding explains each case.
+Changed population to skip record types that a user may not write, instead of refusing to run.
+Changed collection to continue when an APIC release does not have some of the data.

@@ -20,10 +20,10 @@ from nautobot_aci_models.choices import (
     VlanScopeChoices,
     VmmProviderChoices,
 )
-from nautobot_aci_models.models.base import AciFabricScopedModel, clean_aci_name, ensure_same_fabric
+from nautobot_aci_models.models.base import AciAliasModel, AciFabricScopedModel, clean_aci_name, ensure_same_fabric
 
 
-class VlanPool(AciFabricScopedModel):
+class VlanPool(AciAliasModel):
     """VLAN encapsulation pool scoped to a Fabric."""
 
     intent_type = "VlanPool"
@@ -69,7 +69,7 @@ class VlanPool(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
-class VlanBlock(AciFabricScopedModel):
+class VlanBlock(AciAliasModel):
     """Inclusive VLAN ID range (1-4094) inside a VlanPool with no overlap within the pool."""
 
     intent_type = "VlanBlock"
@@ -147,7 +147,7 @@ class VlanBlock(AciFabricScopedModel):
         super().clean()
 
 
-class Domain(AciFabricScopedModel):
+class Domain(AciAliasModel):
     """ACI Access Domain (physical, VMM, L2 external, L3 external, or FC)."""
 
     intent_type = "Domain"
@@ -216,7 +216,7 @@ class Domain(AciFabricScopedModel):
         super().clean()
 
 
-class AttachableEntityProfile(AciFabricScopedModel):
+class AttachableEntityProfile(AciAliasModel):
     """Attachable Access Entity Profile (AAEP) linking Policy Groups to Domains."""
 
     intent_type = "AttachableEntityProfile"
@@ -267,7 +267,7 @@ _POLICY_KIND_FIELDS: dict[str, set[str]] = {
 }
 
 
-class InterfacePolicy(AciFabricScopedModel):
+class InterfacePolicy(AciAliasModel):
     """Typed discriminated Interface Policy (link, CDP, LLDP, LACP, STP, MCP, L2, storm control)."""
 
     intent_type = "InterfacePolicy"
@@ -308,6 +308,12 @@ class InterfacePolicy(AciFabricScopedModel):
     storm_unit = models.CharField(max_length=16, blank=True, default="", verbose_name="Storm Control Unit")
     storm_rate = models.PositiveIntegerField(null=True, blank=True, verbose_name="Storm Control Rate")
 
+    storm_broadcast_rate = models.PositiveIntegerField(null=True, blank=True, verbose_name="Broadcast Storm Rate")
+    storm_multicast_rate = models.PositiveIntegerField(null=True, blank=True, verbose_name="Multicast Storm Rate")
+    storm_unicast_rate = models.PositiveIntegerField(null=True, blank=True, verbose_name="Unknown Unicast Storm Rate")
+    storm_action = models.CharField(max_length=16, blank=True, default="", verbose_name="Storm Control Action")
+    lacp_controls = models.JSONField(default=list, blank=True, verbose_name="LACP Controls")
+
     class Meta:
         """Meta attributes."""
 
@@ -345,7 +351,7 @@ class InterfacePolicy(AciFabricScopedModel):
         super().clean()
 
 
-class PolicyGroup(AciFabricScopedModel):
+class PolicyGroup(AciAliasModel):
     """Interface Policy Group (access, PC, vPC, breakout, spine)."""
 
     intent_type = "PolicyGroup"
@@ -416,7 +422,7 @@ class PolicyGroup(AciFabricScopedModel):
         super().clean()
 
 
-class InterfaceProfile(AciFabricScopedModel):
+class InterfaceProfile(AciAliasModel):
     """Leaf Interface Profile grouping Port Selectors."""
 
     intent_type = "InterfaceProfile"
@@ -448,7 +454,7 @@ class InterfaceProfile(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
-class SwitchProfile(AciFabricScopedModel):
+class SwitchProfile(AciAliasModel):
     """Leaf Switch Profile linking Switch Selectors to Interface Profiles."""
 
     intent_type = "SwitchProfile"
@@ -486,7 +492,7 @@ class SwitchProfile(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
-class SwitchSelector(AciFabricScopedModel):
+class SwitchSelector(AciAliasModel):
     """Switch Selector within a SwitchProfile."""
 
     intent_type = "SwitchSelector"
@@ -529,7 +535,7 @@ class SwitchSelector(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
-class NodeBlock(AciFabricScopedModel):
+class NodeBlock(AciAliasModel):
     """Inclusive FabricNode ID range inside a SwitchSelector."""
 
     intent_type = "NodeBlock"
@@ -576,7 +582,7 @@ class NodeBlock(AciFabricScopedModel):
         super().clean()
 
 
-class PortSelector(AciFabricScopedModel):
+class PortSelector(AciAliasModel):
     """Access Port Selector within an InterfaceProfile binding PortBlocks to a PolicyGroup."""
 
     intent_type = "PortSelector"
@@ -643,7 +649,7 @@ class PortSelector(AciFabricScopedModel):
         super().clean()
 
 
-class PortBlock(AciFabricScopedModel):
+class PortBlock(AciAliasModel):
     """Port coordinate interval inside a PortSelector."""
 
     intent_type = "PortBlock"

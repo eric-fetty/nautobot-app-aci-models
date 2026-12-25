@@ -7,8 +7,10 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from nautobot.apps.models import extras_features
 
 from nautobot_aci_models.choices import (
+    AuthorityChoices,
     ClusterKindChoices,
     ControllerRoleChoices,
     DeploymentKindChoices,
@@ -29,21 +31,23 @@ from nautobot_aci_models.intent.paths import (
     parse_access_path_dn,
 )
 from nautobot_aci_models.models.base import (
+    AciAliasModel,
     AciFabricScopedModel,
     AciRootModel,
     clean_aci_name,
     clean_ip_address,
-    clean_slug_key,
     ensure_same_fabric,
 )
 
 
+@extras_features("statuses")
 class Fabric(AciRootModel):
     """One APIC policy domain root (standalone or Multi-Pod)."""
 
     intent_type = "Fabric"
+    key_source = ("display_name",)
 
-    key = models.CharField(max_length=63, unique=True, verbose_name="Fabric Key")
+    key = models.CharField(max_length=63, blank=True, unique=True, verbose_name="Fabric Key")
     display_name = models.CharField(max_length=255, verbose_name="Display Name")
     controller = models.OneToOneField(
         to="dcim.Controller",
@@ -120,9 +124,7 @@ class Fabric(AciRootModel):
         return self.pods.count() > 1
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and display name before field validation."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the display name, which the key is made from."""
         if self.display_name is not None:
             self.display_name = clean_aci_name(self.display_name, "display_name")
         super().clean_fields(exclude=exclude)
@@ -204,7 +206,7 @@ class Pod(AciFabricScopedModel):
         super().clean()
 
 
-class ControllerMember(AciFabricScopedModel):
+class ControllerMember(AciAliasModel):
     """Individual APIC cluster member (physical or virtual, active or standby)."""
 
     intent_type = "ControllerMember"
@@ -263,6 +265,14 @@ class ControllerMember(AciFabricScopedModel):
         verbose_name="OOB IP Address",
     )
 
+    # Facts from the controller. They describe the running system, so they are never part of a design.
+    node_name = models.CharField(max_length=255, blank=True, default="", editable=False, verbose_name="APIC Name")
+    serial = models.CharField(max_length=64, blank=True, default="", editable=False, verbose_name="Serial Number")
+    hardware_model = models.CharField(max_length=64, blank=True, default="", editable=False, verbose_name="Model")
+    running_release = models.CharField(
+        max_length=64, blank=True, default="", editable=False, verbose_name="Running Release"
+    )
+
     class Meta:
         """Meta attributes."""
 
@@ -309,7 +319,7 @@ class ControllerMember(AciFabricScopedModel):
         super().clean()
 
 
-class FabricNode(AciFabricScopedModel):
+class FabricNode(AciAliasModel):
     """Switch node (leaf or spine) registered in a Fabric; node_id is unique fabric-wide across pods."""
 
     intent_type = "FabricNode"
@@ -360,6 +370,12 @@ class FabricNode(AciFabricScopedModel):
         blank=True,
         related_name="nodes",
         verbose_name="Remote Location",
+    )
+
+    # Facts from the controller. They describe the running system, so they are never part of a design.
+    hardware_model = models.CharField(max_length=64, blank=True, default="", editable=False, verbose_name="Model")
+    running_release = models.CharField(
+        max_length=64, blank=True, default="", editable=False, verbose_name="Running Release"
     )
 
     class Meta:
@@ -697,6 +713,15 @@ class AccessPath(AciFabricScopedModel):
         related_name="access_paths",
         verbose_name="Leaf Node",
     )
+    peer_node = models.ForeignKey(
+        to="nautobot_aci_models.FabricNode",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="peer_access_paths",
+        verbose_name="vPC Peer Leaf",
+        help_text="Only for a discovered vPC whose leaves have no protection group on the controller.",
+    )
     protection_group = models.ForeignKey(
         to="nautobot_aci_models.ProtectionGroup",
         on_delete=models.PROTECT,
@@ -749,6 +774,20 @@ class AccessPath(AciFabricScopedModel):
         """Return a readable port name such as ``Leaf 101 · eth1/7 (Pod 1)``."""
         return describe_access_path(self.path_key)
 
+    @property
+    def leaves(self) -> list[FabricNode]:
+        """Return the leaf the path lands on, or both leaves of a vPC."""
+        if self.protection_group_id:
+            return [self.protection_group.node_a, self.protection_group.node_b]
+        return [node for node in (self.node, self.peer_node) if node is not None]
+
+    @property
+    def leaf_ids(self) -> list[Any]:
+        """Return the primary keys of :attr:`leaves`."""
+        if self.protection_group_id:
+            return [self.protection_group.node_a_id, self.protection_group.node_b_id]
+        return [pk for pk in (self.node_id, self.peer_node_id) if pk]
+
     def sync_derived_scope(self) -> None:
         """Derive fabric and canonical APIC path_key from structured path fields."""
         if self.pod_id:
@@ -756,19 +795,12 @@ class AccessPath(AciFabricScopedModel):
         if self.policy_group_id and not self.bundle_name:
             self.bundle_name = self.policy_group.name
         if self.pod_id:
+            leaves = self.leaves
             parsed = ParsedAccessPath(
                 pod_number=self.pod.number,
                 kind=self.kind,
-                node_id=(
-                    self.protection_group.node_a.node_id
-                    if self.kind == PathKindChoices.VPC and self.protection_group_id
-                    else (self.node.node_id if self.node_id else None)
-                ),
-                peer_node_id=(
-                    self.protection_group.node_b.node_id
-                    if self.kind == PathKindChoices.VPC and self.protection_group_id
-                    else None
-                ),
+                node_id=leaves[0].node_id if leaves else None,
+                peer_node_id=leaves[1].node_id if self.kind == PathKindChoices.VPC and len(leaves) == 2 else None,
                 fex_id=self.fex.fex_id if self.fex_id else None,
                 module=self.module,
                 port=self.port,
@@ -789,17 +821,23 @@ class AccessPath(AciFabricScopedModel):
         if self.pod_id:
             self.fabric_id = self.pod.fabric_id
         ensure_same_fabric(self.fabric_id, self.node, "node")
+        ensure_same_fabric(self.fabric_id, self.peer_node, "peer_node")
         ensure_same_fabric(self.fabric_id, self.protection_group, "protection_group")
         ensure_same_fabric(self.fabric_id, self.fex, "fex")
         ensure_same_fabric(self.fabric_id, self.policy_group, "policy_group")
 
         if self.kind == PathKindChoices.VPC:
-            if not self.protection_group_id or self.node_id is not None:
+            has_leaves = self.node_id is not None or self.peer_node_id is not None
+            if self.protection_group_id is None and self.authority == AuthorityChoices.DISCOVERED:
+                # APIC accepts vPC paths on leaves that were never paired, although they don't work.
+                if not self.node_id or not self.peer_node_id or self.node_id == self.peer_node_id:
+                    raise ValidationError("A vPC AccessPath without a protection_group requires two leaves.")
+            elif not self.protection_group_id or has_leaves:
                 raise ValidationError("vPC AccessPath requires protection_group and must not set node.")
-            if self.protection_group.node_a.pod_id != self.pod_id:
+            if any(leaf.pod_id != self.pod_id for leaf in self.leaves):
                 raise ValidationError({"protection_group": "ProtectionGroup must belong to the same Pod."})
         else:
-            if not self.node_id or self.protection_group_id is not None:
+            if not self.node_id or self.protection_group_id is not None or self.peer_node_id is not None:
                 raise ValidationError(f"{self.kind} AccessPath requires node and must not set protection_group.")
             if self.node.pod_id != self.pod_id:
                 raise ValidationError({"node": "Node must belong to the same Pod."})
@@ -819,10 +857,8 @@ class AccessPath(AciFabricScopedModel):
             parsed = ParsedAccessPath(
                 pod_number=self.pod.number,
                 kind=self.kind,
-                node_id=(
-                    self.protection_group.node_a.node_id if self.kind == PathKindChoices.VPC else self.node.node_id
-                ),
-                peer_node_id=self.protection_group.node_b.node_id if self.kind == PathKindChoices.VPC else None,
+                node_id=self.leaves[0].node_id,
+                peer_node_id=self.leaves[1].node_id if self.kind == PathKindChoices.VPC else None,
                 fex_id=self.fex.fex_id if self.fex_id else None,
                 module=self.module,
                 port=self.port,
@@ -918,8 +954,7 @@ class PathMember(AciFabricScopedModel):
 
         if self.path_id:
             if self.path.kind == PathKindChoices.VPC:
-                pg = self.path.protection_group
-                if self.node_id not in (pg.node_a_id, pg.node_b_id):
+                if self.node_id not in self.path.leaf_ids:
                     raise ValidationError({"node": "vPC PathMember node must be one of the ProtectionGroup peers."})
             else:
                 if self.node_id != self.path.node_id:

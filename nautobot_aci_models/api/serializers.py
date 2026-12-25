@@ -15,7 +15,7 @@ from nautobot_aci_models.intent.canonical import (
     normalize_strict_prefix,
 )
 from nautobot_aci_models.intent.registry import validate_record_key
-from nautobot_aci_models.models import AccessPath
+from nautobot_aci_models.models import STATUS_BEARING_MODELS, AccessPath
 from nautobot_aci_models.registry_meta import MODEL_ROUTE_SPECS, ModelRouteSpec
 
 _NORMALIZED_FIELD_FNS = {
@@ -85,6 +85,14 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
         ):
             read_only_names.append(hidden)
 
+    # The model fills these in for a new record. The framework requires every field of a unique constraint, unless it
+    # has a default.
+    extra_kwargs: dict[str, dict[str, Any]] = {}
+    if getattr(model_cls, "key_source", ()):
+        extra_kwargs["key"] = {"required": False, "default": serializers.CreateOnlyDefault("")}
+    if model_cls in STATUS_BEARING_MODELS:
+        extra_kwargs["status"] = {"required": False}
+
     meta_cls = type(
         "Meta",
         (),
@@ -92,6 +100,7 @@ def _build_serializer_for_spec(spec: ModelRouteSpec) -> type[AciBaseModelSeriali
             "model": model_cls,
             "fields": "__all__",
             "read_only_fields": tuple(read_only_names),
+            "extra_kwargs": extra_kwargs,
         },
     )
     attrs = {

@@ -1,0 +1,2 @@
+Changed discovery sources to remember the first cluster that answers, when no expected identity was entered. Later runs stop if a different cluster answers.
+Changed the first-run overview, the Design Wizard start page, and the source setup steps to start with a discovery source. Creating a fabric by hand is still offered for offline design.

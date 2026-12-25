@@ -114,6 +114,8 @@ class DecodedObservation:
     normalized_fields: dict[str, Any]
     resolved_intent_key: list[Any] | None = None
     is_unknown_class: bool = False
+    # Attributes that the controller generates. A new value is not a configuration change.
+    fact_names: frozenset[str] = frozenset()
 
     @property
     def external_key_digest(self) -> str:
@@ -122,8 +124,8 @@ class DecodedObservation:
 
     @property
     def content_digest(self) -> str:
-        """Return SHA-256 digest of the normalized fields."""
-        return sha256_canonical(self.normalized_fields)
+        """Return SHA-256 digest of the configured fields."""
+        return sha256_canonical({k: v for k, v in self.normalized_fields.items() if k not in self.fact_names})
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,10 @@ class IntentRecord:
     vendor_class: str
     # True when the controller only mentions the object, so the values here are stand-ins.
     is_placeholder: bool = False
+    # Identifiers and hardware facts that the controller generates. Stored on discovered records, never compared.
+    facts: dict[str, Any] = field(default_factory=dict)
+    # True when people own the record, so discovery may only complete its blank fields.
+    fill_blank: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,6 +172,8 @@ class BaseVendorAdapter:
     record_type_datasets: dict[str, frozenset[str]] = {}
     # (record type, field) -> value the controller reports when the field is not configured.
     vendor_defaults: dict[tuple[str, str], Any] = {}
+    # Intent record type -> classes without which its absence means nothing.
+    record_type_classes: dict[str, frozenset[str]] = {}
 
     def build_records(
         self,
@@ -173,6 +181,7 @@ class BaseVendorAdapter:
         observations: Iterable[tuple[str, str, dict[str, Any]]],
         *,
         known_vpc_pairs: dict[tuple[int, int], int] | None = None,
+        collected_classes: Iterable[str] | None = None,
     ) -> RecordSet:
         """Translate a whole snapshot into comparable intent records.
 
@@ -180,12 +189,18 @@ class BaseVendorAdapter:
             root_key: Document root key.
             observations: ``(vendor class, external key, attributes)`` for every collected object.
             known_vpc_pairs: Leaf pairs with a protection group in Nautobot, mapped to its group ID.
+            collected_classes: Classes that were read completely, so a missing object is known to be absent.
 
         Returns:
             Records, contributions and findings; empty when the adapter has no mapping.
         """
-        del root_key, observations, known_vpc_pairs
+        del root_key, observations, known_vpc_pairs, collected_classes
         return RecordSet()
+
+    def expected_classes(self, datasets: Iterable[str], scope_key: str = "all") -> list[str]:
+        """Return the object classes that a complete read of ``datasets`` covers."""
+        del datasets, scope_key
+        return []
 
     def decode(
         self,

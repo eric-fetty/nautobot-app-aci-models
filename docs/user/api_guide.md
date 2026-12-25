@@ -218,8 +218,13 @@ curl -sS -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
   "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/static-bindings/?encap_vid=120"
 ```
 
+- Filters for related records accept an ID or a name, as in `?fabric=east&tenant=shop`. Names can repeat across fabrics, so add the fabric or use IDs. `null` finds records without one.
+- `tenant`, `application`, `context`, `bridge_domain`, and `l3out` also work on records that only belong to them through a parent, such as static bindings.
+- `has_device`, `has_vrf`, `has_vlan`, `has_controller`, `has_software_version`, `has_interface`, `has_prefix`, and `has_ip_address` tell whether a record is linked to Nautobot inventory, on record types that have such a link.
 - Endpoint names match the list page addresses, such as `fabrics/`, `tenants/`, `contexts/`, `bridge-domains/`, `endpoint-groups/`, and `contracts/`. Nautobot's API browser at `/api/docs/` lists them all.
 - When you create a child record, you must also send its `fabric` or `orchestrator` ID.
+- `key` is optional. Without it, the key is made from the name: `East DC 1.0` becomes `east-dc-1-0`, and a second one becomes `east-dc-1-0-2`. Send your own key if you may repeat the request, because a repeated key is refused.
+- `status` of a fabric or orchestrator is optional and defaults to `Active`.
 - These requests save to Nautobot immediately, with no review. They never change a fabric, and are refused for records that follow a controller.
 - `sync-runs/`, `observations/`, `ownerships/`, `findings/`, `fabric-events/`, and `endpoint-samples/` are read-only.
 
@@ -275,7 +280,7 @@ To take over a whole tenant, it is easier to [put Nautobot in charge](what_chang
 | `GET changes/{id}/ticket/` | Write-up for a ticket, in Markdown | `200` |
 | `GET fabric-events/` | What changed on the fabric, with filters | `200` |
 | `GET fabrics/{id}/design/`, `GET orchestrators/{id}/design/` | Download a design | `200` |
-| `POST sources/{id}/test/` | Test a discovery source | `200` |
+| `POST sources/{id}/test/` | Test a discovery source. The first test finds or creates its fabric, and returns its key | `200` |
 | `POST sources/{id}/collect/` | Read the controller and compare. Responds when finished | `202` |
 | `GET runs/{id}/` | Read a discovery run | `200` |
 | `POST runs/{id}/adoption-preview/` | List records a run could track or adopt | `200` |

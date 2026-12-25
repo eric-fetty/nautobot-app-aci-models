@@ -403,6 +403,9 @@
         if (name === "domain") {
             refreshVlans();
         }
+        if (["domain", "paths"].includes(name) && event.target.value) {
+            one(`[data-missing="${name}"]`).hidden = true; // It may have just been created inline.
+        }
         onEdit(name);
     });
 

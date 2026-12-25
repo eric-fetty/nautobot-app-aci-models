@@ -16,7 +16,7 @@ For reading and changing a fabric, yes: Nautobot and its workers need HTTPS acce
 
 ### Can it import my existing fabric from APIC?
 
-Yes. See [Populate From an APIC](discovery.md). It reads the fabric, shows you what it would create, and then creates it. For other sources, write a script that converts your data to an [intent document](api_guide.md#how-documents-work).
+Yes. See [Populate From an APIC](discovery.md). You add the APIC's address and a discovery source. The app reads the fabric, shows you what it would create, and then creates it, including the fabric record itself. For other sources, write a script that converts your data to an [intent document](api_guide.md#how-documents-work).
 
 ### Will importing overwrite what I entered by hand?
 
@@ -50,11 +50,13 @@ An ACI tenant is a container for policy on one fabric. A Nautobot tenant records
 
 ### Can I rename a fabric key?
 
-No. The key identifies the fabric and everything in it. You can change the display name at any time.
+No. The key identifies the fabric and everything in it. You can change the display name at any time, and the key stays as it is.
 
-### Why does the checklist say "Unmapped Draft"?
+The key is filled in from the display name when you create the fabric, and you can type another one before you save. The same goes for the keys of orchestrators, sites, and other Multi-Site records.
 
-It means the record is not linked to a core Nautobot record, such as a device. Links are optional. This is not an error.
+### Do I have to link thousands of bindings by hand?
+
+No. The [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) links everything that matches exactly in one step, and asks only about what is unclear. Links are optional, so "No match" is not an error.
 
 ## Changes
 
