@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from django.db.models import Model
+from django.db.models import Field, JSONField, Model, UUIDField
 
 from nautobot_aci_models.models import (
     ALL_MODELS,
@@ -132,6 +132,18 @@ class ModelRouteSpec:
     section: str  # nav section
     read_only_api: bool = False
     search_fields: tuple[str, ...] = ("description",)
+
+
+def is_internal_field(field: Field) -> bool:
+    """Return whether a field only serves the app itself, so list columns and filter forms leave it out.
+
+    Args:
+        field: Model field.
+
+    Returns:
+        ``True`` for raw JSON, UUIDs, digests and canonical keys.
+    """
+    return isinstance(field, (JSONField, UUIDField)) or field.name.endswith("digest") or field.name == "canonical_key"
 
 
 MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (

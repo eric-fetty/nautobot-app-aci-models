@@ -183,7 +183,7 @@
                                         <td class="text-nowrap">{{ event.occurred_at|date:"M j, H:i" }}</td>
                                         <td>{{ event.summary }}</td>
                                         <td>{% if event.change %}<a href="{{ event.change.get_absolute_url }}">{{ event.change }}</a>{% else %}{{ event.person|default:"Unknown" }}{% endif %}</td>
-                                        <td>{{ event.fabric.key }}</td>
+                                        <td><a href="{{ event.fabric.get_absolute_url }}">{{ event.fabric.key }}</a></td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
@@ -258,7 +258,7 @@
                                                 <span class="badge bg-info">{{ item.severity|upper }}</span>
                                             {% endif %}
                                         </td>
-                                        <td><code>{{ item.code }}</code></td>
+                                        <td><a class="font-monospace" href="{{ item.get_absolute_url }}">{{ item.code }}</a></td>
                                         <td>{{ item.message }}</td>
                                     </tr>
                                 {% endfor %}

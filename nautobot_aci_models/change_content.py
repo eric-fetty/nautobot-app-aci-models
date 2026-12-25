@@ -9,6 +9,7 @@ from nautobot.apps.ui import KeyValueTablePanel, ObjectDetailContent, Panel, Sec
 
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices
+from nautobot_aci_models.intent.canonical import compute_key_digest
 from nautobot_aci_models.intent.describe import record_label, record_scope, sentence
 from nautobot_aci_models.models import Change
 from nautobot_aci_models.permissions import restrict_queryset
@@ -19,6 +20,7 @@ from nautobot_aci_models.services.describe_change import (
     change_source,
     headline,
     local_time,
+    record_urls,
 )
 from nautobot_aci_models.services.impact import impact_of_change
 
@@ -150,11 +152,14 @@ class _FabricPanel(Panel):
         """Add device operations, blockers and warnings."""
         change = context["object"]
         outcome = (change.result or {}).get("outcome", {})
+        shown = change.device_operations[:MAX_DEVICE_ROWS]
+        urls = record_urls([item["key"] for item in shown], context["request"].user)
         rows = [
             {
                 "action": item["action"],
                 "name": sentence(record_label(item["key"])),
                 "scope": record_scope(item["key"]),
+                "url": urls.get(compute_key_digest(item["key"])),
                 "dn": item["dn"],
                 "values": [
                     {"name": name, "before": item["was"].get(name), "after": value}
@@ -163,7 +168,7 @@ class _FabricPanel(Panel):
                 ],
                 "outcome": outcome.get(item["dn"]),
             }
-            for item in change.device_operations[:MAX_DEVICE_ROWS]
+            for item in shown
         ]
         return {
             "device_rows": rows,

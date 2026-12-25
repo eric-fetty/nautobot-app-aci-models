@@ -24,7 +24,7 @@
                             {% elif row.action == "restore" %}<span class="badge bg-success">Restore</span>
                             {% else %}<span class="badge bg-success">Add</span>{% endif %}
                         </td>
-                        <td>{{ row.name }}{% if row.scope %}<div class="small text-secondary">in {{ row.scope }}</div>{% endif %}<code class="small text-break">{{ row.dn }}</code></td>
+                        <td>{% if row.url %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}{% if row.scope %}<div class="small text-secondary">in {{ row.scope }}</div>{% endif %}<code class="small text-break">{{ row.dn }}</code></td>
                         <td class="small">
                             {% if row.action == "update" %}
                                 {% for item in row.values %}<div>{{ item.name }}: <del>{{ item.before|default:"blank" }}</del> <span class="visually-hidden">changes to</span> <span class="mdi mdi-arrow-right" aria-hidden="true"></span> <strong>{{ item.after|default:"blank" }}</strong></div>{% endfor %}

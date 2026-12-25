@@ -20,6 +20,29 @@ Each section is a separate task. The examples continue from [Getting Started](ap
 !!! warning "Zero blocking findings does not mean zero problems"
     This tile does not include design problems found by the Mapping Checklist, which are worked out when you open that page. In the screenshot, `west` has a blocking problem while the tile shows 0. Always open the checklist.
 
+## Find records in a list
+
+Every list links to the records it mentions, both ACI records and core ones such as devices, VRFs, and VLANs. The record's own name or number opens the record itself.
+
+**To narrow a list,** select the funnel icon. For example, to find the ports of one EPG that still have no VLAN record, open **Tenants & Policy > Static Path Bindings** and choose:
+
+1. The fabric. The other pickers then offer only records of that fabric.
+2. The tenant, then the EPG.
+3. **Has Linked VLAN:** No.
+
+| Filter | How it works |
+| --- | --- |
+| Related record | Choose one or more |
+| Tenant, application, VRF, or L3Out | Also works where the record is only indirectly part of it. The tenant of a static binding is the tenant of its EPG |
+| Has ... | Finds records with or without a related record. **Has Linked VLAN** and similar ones are about Nautobot inventory |
+| Name or key | Matches the whole name. Use the search box for part of a name |
+| (Contains) | Matches part of the text |
+| (From) and (Until) | Limits a date, in the time zone of your Nautobot |
+
+Use the **Advanced** tab to exclude values, or to find several numbers at once.
+
+**To add columns,** select the gear icon at the right of the column names. All settings of a record are available except internal ones. Nautobot remembers your choice for each list.
+
 ## Check a fabric for problems
 
 Select **Mapping Checklist** next to the fabric on the overview. The page has two parts.

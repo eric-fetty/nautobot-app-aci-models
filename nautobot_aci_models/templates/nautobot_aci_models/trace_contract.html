@@ -16,13 +16,17 @@
                     <dt class="col-sm-3">Contract Kind / Scope</dt>
                     <dd class="col-sm-9">{{ trace.kind }} / {{ trace.scope }}</dd>
                     <dt class="col-sm-3">Providers</dt>
-                    <dd class="col-sm-9">{{ trace.providers|join:", "|default:"None" }}</dd>
+                    <dd class="col-sm-9">{% for item in trace.links.providers %}<div><a href="{{ item.url }}">{{ item.name }}</a></div>{% empty %}None{% endfor %}</dd>
                     <dt class="col-sm-3">Consumers</dt>
-                    <dd class="col-sm-9">{{ trace.consumers|join:", "|default:"None" }}</dd>
+                    <dd class="col-sm-9">
+                        {% for item in trace.links.consumers %}<div><a href="{{ item.url }}">{{ item.name }}</a></div>{% endfor %}
+                        {% for item in trace.links.interface_consumers %}<div><a href="{{ item.url }}">{{ item.name }}</a> (via interface <a href="{{ item.interface_url }}">{{ item.interface }}</a>)</div>{% endfor %}
+                        {% if not trace.consumers %}None{% endif %}
+                    </dd>
                     <dt class="col-sm-3">Inherited EPGs</dt>
-                    <dd class="col-sm-9">{{ trace.inherited_targets|join:", "|default:"None" }}</dd>
+                    <dd class="col-sm-9">{% for item in trace.links.inherited %}<div><a href="{{ item.epg.url }}">{{ item.epg.name }}</a> &lt;- <a href="{{ item.source.url }}">{{ item.source.name }}</a></div>{% empty %}None{% endfor %}</dd>
                     <dt class="col-sm-3">Affected Sites</dt>
-                    <dd class="col-sm-9">{{ trace.affected_sites|join:", " }}</dd>
+                    <dd class="col-sm-9">{% for item in trace.links.sites %}<a href="{{ item.url }}">{{ item.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
                     <dt class="col-sm-3">Policy Verdict</dt>
                     <dd class="col-sm-9"><span class="badge bg-info">{{ trace.policy_verdict }}</span></dd>
                 </dl>

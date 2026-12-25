@@ -26,6 +26,7 @@ from nautobot_aci_models.models import (
     StaticBinding,
 )
 from nautobot_aci_models.permissions import has_model_perm, restrict_queryset
+from nautobot_aci_models.services.describe_change import record_urls
 from nautobot_aci_models.services.validation import resolve_effective_policy_groups_for_path
 
 # Record type -> (plain-language label, APIC class shown to people who know the object model).
@@ -294,15 +295,17 @@ def _changes(operation: dict[str, Any]) -> list[dict[str, str]]:
     return changes
 
 
-def describe_operations(change: Change) -> list[dict[str, Any]]:
+def describe_operations(change: Change, user: Any) -> list[dict[str, Any]]:
     """Describe each wizard change operation in plain language, with its APIC DN for experts.
 
     Args:
         change: Previewed or committed ``Change``.
+        user: Requesting user; only records they may view are linked.
 
     Returns:
-        Rows with ``op``, ``label``, ``apic_class``, ``name``, ``scope``, ``note``, ``changes``, and ``dn``.
+        Rows with ``op``, ``label``, ``apic_class``, ``name``, ``scope``, ``note``, ``changes``, ``dn``, and ``url``.
     """
+    urls = record_urls([operation["key"] for operation in change.operations], user)
     rows = []
     for operation in change.operations:
         record_type, key = operation["target"], operation["key"]
@@ -317,6 +320,7 @@ def describe_operations(change: Change) -> list[dict[str, Any]]:
                 "note": _record_note(record_type, operation["after"]),
                 "changes": _changes(operation) if operation["op"] == "update" else [],
                 "dn": _apic_dn(key),
+                "url": urls.get(compute_key_digest(key)),
             }
         )
     return rows

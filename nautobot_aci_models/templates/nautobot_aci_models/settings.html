@@ -95,7 +95,7 @@
                                     <td>{{ src.adapter_profile }}</td>
                                     <td>{{ src.get_schedule_preset_display }}</td>
                                     <td>{{ src.last_success_at|default:"Never" }}</td>
-                                    <td>{% if src.deploy_integration %}{{ src.deploy_integration }}{% else %}<span class="text-secondary">Read-only</span>{% endif %}</td>
+                                    <td>{% if src.deploy_integration %}<a href="{{ src.deploy_integration.get_absolute_url }}">{{ src.deploy_integration }}</a>{% else %}<span class="text-secondary">Read-only</span>{% endif %}</td>
                                     {% if can_edit %}
                                         <td>
                                             <form method="post" class="d-flex gap-2">

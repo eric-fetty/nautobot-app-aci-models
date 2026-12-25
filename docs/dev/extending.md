@@ -16,6 +16,8 @@ Keep `intent/` and `adapters/` free of Django imports. That lets them be tested 
 
 Tables, forms, filters, serializers, views, and routes are generated for each model from `registry_meta.py`. You will not find a hand-written form or view for each one.
 
+Lists follow the model too. Every relation becomes a link and a picker, and every other field becomes an optional column and a filter, unless `is_internal_field()` in `registry_meta.py` leaves it out.
+
 ## Add a field to a model
 
 1. Add the field in `models/`, with an explicit `verbose_name`.
@@ -35,6 +37,8 @@ Do everything above, and also:
 5. Add a menu entry in `navigation.py` if users will create it directly.
 6. Add a record to `RECORDS` in `tests/test_forms.py`, which saves one of every type through its form.
 7. Add it to the seeded permissions in a new data migration. Do not edit a migration that has been released.
+8. If its `__str__()` reads related records, name them in `_DISPLAY_RELATIONS` in `tables.py`, so that lists load them with the rows. `test_lists.py` fails until you do.
+9. If it belongs to a tenant, VRF, or L3Out only through a parent, add it to `_PARENT_SCOPES` in `filters.py`, so that people can filter by them.
 
 ## Add a recipe
 
