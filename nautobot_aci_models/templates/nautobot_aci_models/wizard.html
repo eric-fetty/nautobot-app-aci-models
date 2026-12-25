@@ -161,6 +161,7 @@
             </div>
         {% endif %}
     </div>
+    {% if form and has_fabric %}{% include "nautobot_aci_models/inc/inline_modal.html" %}{% endif %}
 {% endblock %}
 
 {% block javascript %}

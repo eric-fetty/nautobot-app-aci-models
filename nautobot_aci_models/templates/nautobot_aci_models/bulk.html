@@ -60,6 +60,7 @@ server12 eno1&#9;db</pre>
         </div>
         {% if rows %}</details>{% endif %}
     </form>
+    {% include "nautobot_aci_models/inc/inline_modal.html" %}
 {% endblock %}
 {% block javascript %}
     {{ block.super }}
