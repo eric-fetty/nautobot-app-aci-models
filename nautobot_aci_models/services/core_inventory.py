@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from dataclasses import dataclass
 from ipaddress import ip_interface
 from typing import Any
 
@@ -19,10 +19,11 @@ from nautobot.dcim.models import (
     DeviceType,
     Interface,
     InventoryItem,
+    Location,
     Manufacturer,
     SoftwareVersion,
 )
-from nautobot.extras.models import ObjectMetadata, Status
+from nautobot.extras.models import ObjectMetadata, Role, Status
 from nautobot.ipam.models import VLAN, VRF, IPAddress, IPAddressToInterface, Namespace, Prefix, VLANGroup
 from nautobot.tenancy.models import Tenant
 
@@ -33,46 +34,26 @@ from nautobot_aci_models.intent.canonical import CanonicalCodecError
 from nautobot_aci_models.intent.codes import REMEDIATION_GUIDE, FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.paths import parse_access_path_dn
 from nautobot_aci_models.models import (
-    AciTenant,
-    Context,
     ControllerMember,
-    CoreAlias,
-    ExternalSubnet,
+    Fabric,
     FabricNode,
     GatewaySubnet,
     ManagementAddress,
     NodeLink,
-    PathMember,
-    RoutedAddress,
     Source,
     StaticBinding,
-    TepPool,
-    VlanPool,
 )
-from nautobot_aci_models.permissions import has_model_perm, restrict_queryset, user_can_access_object
+from nautobot_aci_models.permissions import has_model_perm, user_can_access_object
+from nautobot_aci_models.services import core_matching as rules
+from nautobot_aci_models.services.core_matching import CoreMatcher, Match, short_interface_name
 from nautobot_aci_models.services.reconciliation import MetadataStamper, source_metadata_label
 
 _NODE_DN = re.compile(r"^topology/pod-\d+/node-(\d+)/")
 _INTERFACE_DN = re.compile(r"/(?:phys|mgmt|cphys|aggr|if)-\[([^\]]+)\]")
-_LONG_NAMES = (("port-channel", "po"), ("ethernet", "eth"), ("management", "mgmt"))
 _EXAMPLES = 3
 _BATCH = 500
-
-
-def short_interface_name(name: str) -> str:
-    """Return the name APIC uses for an interface, such as ``eth1/7`` for ``Ethernet1/7``.
-
-    Args:
-        name: Interface name in Nautobot or on the controller.
-
-    Returns:
-        Lowercase short name.
-    """
-    short = name.strip().lower().replace(" ", "")
-    for long_name, prefix in _LONG_NAMES:
-        if short.startswith(long_name):
-            return prefix + short[len(long_name) :]
-    return short
+# Classes that say which interfaces exist and how they are used.
+INTERFACE_CLASSES = ("mgmtMgmtIf", "pcAggrIf", "l1PhysIf", "cnwPhysIf", "ethpmPhysIf", "pcRsMbrIfs", "lldpAdjEp")
 
 
 def _long_interface_name(name: str) -> str:
@@ -82,50 +63,122 @@ def _long_interface_name(name: str) -> str:
     return f"port-channel{name[2:]}" if name.startswith("po") else name
 
 
-class CoreInventory:
-    """Work out which Nautobot objects the discovered records describe.
+@dataclass(frozen=True)
+class InventoryOptions:  # pylint: disable=too-many-instance-attributes
+    """What may be done with Nautobot's own objects, and what new ones need."""
 
-    Only exact matches count: a serial number, an address in its namespace, a VLAN in its group. Values that
-    are already set are never overwritten, nothing is deleted, and every object needs the user's own permission.
+    areas: frozenset[str] = frozenset(rules.AREAS)
+    # Create objects that are missing.
+    create: bool = False
+    # Fill in blank fields of objects that already exist.
+    complete: bool = False
+    # Leave out records that a person or an orchestrator owns.
+    is_discovery: bool = False
+    components: bool = False
+    namespace: Namespace | None = None
+    vrf_namespace: Namespace | None = None
+    leaf_role: Role | None = None
+    spine_role: Role | None = None
+    controller_role: Role | None = None
+    device_location: Location | None = None
+    vlan_group_location: Location | None = None
+
+    @classmethod
+    def from_source(cls, source: Source) -> InventoryOptions:
+        """Return what a discovery source asks for."""
+        is_filling = source.core_inventory == CoreInventoryModeChoices.FILL
+        return cls(
+            create=is_filling,
+            complete=is_filling,
+            is_discovery=True,
+            components=is_filling and source.core_components,
+            namespace=source.core_namespace,
+            leaf_role=source.leaf_role,
+            spine_role=source.spine_role,
+            controller_role=source.controller_role,
+            device_location=source.device_location,
+        )
+
+
+class CoreInventory:
+    """Link the records of a fabric to Nautobot objects, and create those objects on request.
+
+    ``CoreMatcher`` decides what belongs together. This class writes it: links that are already set stay as they
+    are, values are never overwritten, nothing is deleted, and every object needs the user's own permission.
     """
 
-    def __init__(self, user: Any, source: Source, snapshot: list[tuple[str, str, dict[str, Any]]]) -> None:
-        """Prepare for one population.
+    def __init__(
+        self,
+        user: Any,
+        fabric: Fabric,
+        options: InventoryOptions,
+        snapshot: list[tuple[str, str, dict[str, Any]]] | None = None,
+        *,
+        label: str = "",
+    ) -> None:
+        """Prepare for one run.
 
         Args:
             user: User whose permissions apply.
-            source: Discovery source with its inventory settings.
-            snapshot: ``(class, DN, attributes)`` of the objects that were read.
+            fabric: Fabric to link.
+            options: What may be written.
+            snapshot: ``(class, DN, attributes)`` of the objects that were read. The last collection when left out.
+            label: Metadata label of the discovery tool. That of APIC discovery when left out.
         """
         self.user = user
-        self.source = source
-        self.fabric = source.fabric
-        self.is_filling = source.core_inventory == CoreInventoryModeChoices.FILL
+        self.options = options
+        # Population may have completed the fabric since the caller loaded it.
+        self.fabric = Fabric.objects.select_related("controller__platform", "managed_group", "software_version").get(
+            pk=fabric.pk
+        )
+        self.label = label or source_metadata_label("apic")
         self.rows: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
-        for cls_name, dn, attrs in snapshot:
+        if snapshot is None:
+            self.rows.update(rules.last_collection(self.fabric, INTERFACE_CLASSES))
+        for cls_name, dn, attrs in snapshot or ():
             self.rows[cls_name][dn] = attrs
+        self.matcher = CoreMatcher(
+            user,
+            self.fabric,
+            action="change",
+            areas=options.areas,
+            is_discovery=options.is_discovery,
+            namespace=options.namespace,
+            port_channels=self.rows["pcAggrIf"],
+        )
         self.counts: Counter[str] = Counter()
         self.notes: dict[str, list[str]] = defaultdict(list)
         self.created: list[Any] = []
+        self.created_pks: set[Any] = set()
         self.statuses: dict[type, Status | None] = {}
-        self.devices: dict[int, Device] = {}
-        self.interfaces: dict[tuple[Any, str], Interface] = {}
 
     def update(self) -> Counter[str]:
-        """Link and, if the source asks for it, create and complete Nautobot objects.
+        """Link and, if asked, create and complete Nautobot objects.
 
         Returns:
             Counts such as ``{"devices linked": 4}``.
         """
-        self._update_devices()
-        self._update_interfaces()
-        self._link_by_alias()
-        self._update_vlans()
-        self._update_addresses()
-        self._update_cables()
-        if self.is_filling and self.source.core_components:
+        steps = (
+            (rules.DEVICES, self._update_devices),
+            (rules.CONTROLLER, self._update_controller),
+            (rules.SOFTWARE, self._update_software),
+            (rules.TENANTS, self._update_tenants),
+            (rules.VRFS, self._update_vrfs),
+            (rules.VLAN_GROUPS, self._update_vlan_groups),
+            (rules.VLAN_POOLS, self._update_vlan_pools),
+            (rules.VLANS, self._update_vlans),
+            (rules.INTERFACES, self._update_interfaces),
+            (rules.PORT_CHANNELS, self._update_port_channels),
+            (rules.PREFIXES, self._update_prefixes),
+            (rules.ADDRESSES, self._update_addresses),
+            (rules.INTERFACES, self._update_cables),
+        )
+        for area, step in steps:
+            if area in self.options.areas:
+                step()
+        if self.options.components:
             self._update_components()
-        stamper = MetadataStamper(source_metadata_label(self.source.adapter_profile))
+        stamper = MetadataStamper(self.label)
         stamper.stamp_created([(obj, []) for obj in self.created], names=("Discovered By",))
         return self.counts
 
@@ -149,14 +202,6 @@ class CoreInventory:
 
     # Shared steps
 
-    def _records(self, model: type) -> Any:
-        """Return the discovered records of this fabric that the user may change."""
-        queryset = model.objects.filter(fabric=self.fabric, authority=AuthorityChoices.DISCOVERED)
-        return restrict_queryset(queryset, self.user, "change")
-
-    def _visible(self, model: type) -> Any:
-        return restrict_queryset(model.objects.all(), self.user, "view")
-
     def _status(self, model: type, name: str = "Active") -> Status | None:
         if model not in self.statuses:
             self.statuses[model] = Status.objects.get_for_model(model).filter(name=name).first()
@@ -172,6 +217,7 @@ class CoreInventory:
         if not self._save(obj, "add", label, f"Could not create {model._meta.verbose_name}"):
             return None
         self.created.append(obj)
+        self.created_pks.add(obj.pk)
         self._count(model, "created")
         return obj
 
@@ -199,7 +245,8 @@ class CoreInventory:
     def _complete(self, obj: Any, values: dict[str, Any], label: str) -> None:
         """Fill in blank fields of an existing object. Another discovery tool's objects are left alone."""
         blanks = {name: value for name, value in values.items() if value not in (None, "") and not getattr(obj, name)}
-        if not self.is_filling or not blanks or self._is_managed_elsewhere(obj):
+        is_allowed = self.options.complete or obj.pk in self.created_pks
+        if not is_allowed or not blanks or self._is_managed_elsewhere(obj):
             return
         for name, value in blanks.items():
             setattr(obj, name, value)
@@ -216,78 +263,132 @@ class CoreInventory:
             assigned_object_type=ContentType.objects.get_for_model(type(obj)),
             assigned_object_id=obj.pk,
         )
-        return any(row.value != source_metadata_label(self.source.adapter_profile) for row in rows)
+        return any(row.value != self.label for row in rows)
 
-    def _link(self, links: Iterable[tuple[Any, str, Any]]) -> None:
-        """Point discovered records at Nautobot objects. This isn't an edit, so it adds no change-log entries."""
+    def _link(self, matches: list[Match]) -> None:
+        """Point ACI records at Nautobot objects. This isn't an edit, so it adds no change-log entries.
+
+        That also keeps records which follow the controller as they are: linking doesn't take them over.
+        """
         changed: dict[tuple[type, str], list[Any]] = defaultdict(list)
-        for record, name, target in links:
-            if target is not None and getattr(record, f"{name}_id") != target.pk:
-                setattr(record, name, target)
-                changed[(type(record), name)].append(record)
+        for match in matches:
+            if match.state == rules.READY:
+                setattr(match.record, match.name, match.target)
+                changed[(match.model, match.name)].append(match.record)
+        self._save_links(changed)
+
+    def _save_links(self, changed: dict[tuple[type, str], list[Any]]) -> None:
         for (model, name), records in changed.items():
             model.objects.bulk_update(records, [name], batch_size=_BATCH)
             self._count(model._meta.get_field(name).related_model, "linked", len(records))
 
-    # Devices
+    def _link_fabric(self, match: Match) -> None:
+        """Set a link on the fabric itself. People own fabrics, so this is an ordinary, logged edit."""
+        target = match.target
+        if match.state != rules.READY:
+            return
+        setattr(self.fabric, match.name, target)
+        self.fabric.allow_managed_write = True
+        if self._save(self.fabric, "change", str(self.fabric), "Could not link the fabric"):
+            self._count(type(target), "linked")
+        else:
+            setattr(self.fabric, match.name, None)
+
+    def _note_open(self, matches: list[Match], related: type) -> None:
+        """Say which records need a decision."""
+        for match in matches:
+            if match.state == rules.DECIDE:
+                self.notes[
+                    f"Choose the {related._meta.verbose_name} for these {match.model._meta.verbose_name_plural} on the "
+                    "Mapping Checklist of the fabric"
+                ].append(match.label)
+
+    # Controller, devices and software
+
+    def _update_controller(self) -> None:
+        for match in self.matcher.controller:
+            self._link_fabric(match)
 
     def _update_devices(self) -> None:
-        """Match switches and APICs to devices by serial number."""
-        nodes = [
-            *self._records(FabricNode).select_related("pod").order_by("node_id"),
-            *self._records(ControllerMember).select_related("pod").order_by("member_id"),
-        ]
-        serials = {node.pk: getattr(node, "planned_serial", "") or getattr(node, "serial", "") for node in nodes}
-        known: dict[str, list[Device]] = defaultdict(list)
-        for device in self._visible(Device).filter(serial__in={value for value in serials.values() if value}):
-            known[device.serial].append(device)
-        taken = dict(FabricNode.objects.filter(device__isnull=False).values_list("device_id", "pk"))
-        links = []
-        for node in nodes:
-            serial = serials[node.pk]
-            if not serial:
+        """Link switches and APICs to devices, and create devices that are missing."""
+        matches = self.matcher.devices
+        for match in matches:
+            if match.state == rules.MISSING and self.options.create and self.matcher.serial(match.record):
+                device = self._create_device(match.record, self.matcher.serial(match.record))
+                if device is not None:
+                    match.accept(device)
+            elif match.state == rules.DECIDE and self.options.create:
+                self.notes["Devices with these names have another serial number, or none"].append(match.label)
+        if not self.options.create:
+            self._note_open(matches, Device)
+        self._link(matches)
+
+    def _update_software(self) -> None:
+        """Link switches to the software version they run, and record it on devices that have none."""
+        matches = self.matcher.software
+        versions: dict[tuple[Any, str], SoftwareVersion | None] = {}
+        for match in matches:
+            if match.state != rules.MISSING or not self.options.create or match.parent is None:
                 continue
-            found = known.get(serial, [])
-            if len(found) > 1:
-                self.notes["Several devices have the same serial number"].append(serial)
+            key = (match.parent, match.key)
+            if key not in versions:
+                version = SoftwareVersion(
+                    platform_id=match.parent, version=match.key, status=self._status(SoftwareVersion)
+                )
+                versions[key] = self._create(version, match.key)
+            if versions[key] is not None:
+                match.accept(versions[key])
+        self._link([match for match in matches if match.model is FabricNode])
+        for match in matches:
+            if match.model is Fabric:
+                self._link_fabric(match)
+        if not self.options.complete:
+            return
+        for item in self.matcher.devices:
+            release = getattr(item.record, "running_release", "")
+            device = item.target
+            if device is None or not release:
                 continue
-            device = found[0] if found else self._create_device(node, serial)
-            if device is None:
+            if device.platform_id is None:
+                self.notes["Devices need a platform before their software version can be recorded"].append(str(device))
                 continue
-            if isinstance(node, FabricNode) and taken.get(device.pk, node.pk) != node.pk:
-                self.notes["Devices are already linked to another fabric node"].append(str(device))
+            version = self.matcher.find_version(device.platform_id, release)
+            if version is None:
+                version = versions.get((device.platform_id, release))
+            if version is None and item.model is ControllerMember:
+                version = versions[(device.platform_id, release)] = self._create(
+                    SoftwareVersion(
+                        platform_id=device.platform_id, version=release, status=self._status(SoftwareVersion)
+                    ),
+                    release,
+                )
+            if version is None:
                 continue
-            node_id = node.node_id if isinstance(node, FabricNode) else node.member_id
-            self.devices[node_id] = device
-            links.append((node, "device", device))
-            version = self._software_version(device, node.running_release)
-            if isinstance(node, FabricNode):
-                links.append((node, "software_version", version))
-        self._link(links)
+            if device.software_version_id and device.software_version_id != version.pk:
+                self.notes["Devices run another release than Nautobot says"].append(f"{device} runs {release}")
+            self._complete(device, {"software_version": version}, str(device))
 
     def _create_device(self, node: Any, serial: str) -> Device | None:
         """Create a device when everything Nautobot requires is known. Nothing is guessed."""
-        if not self.is_filling:
-            return None
+        options = self.options
         if isinstance(node, ControllerMember):
-            name, role, kind = node.node_name, self.source.controller_role, "an APIC"
+            name, role, kind = node.node_name, options.controller_role, "an APIC"
         elif node.role == NodeRoleChoices.SPINE:
-            name, role, kind = node.name, self.source.spine_role, "a spine"
+            name, role, kind = node.name, options.spine_role, "a spine"
         else:
-            name, role, kind = node.name, self.source.leaf_role, "a leaf"
+            name, role, kind = node.name, options.leaf_role, "a leaf"
+        # Discovery takes these from its source, and people choose them on the Mapping Checklist.
+        origin = "The discovery source has" if options.is_discovery else "You chose"
         if role is None:
-            self.notes[f"The discovery source has no device role for {kind}, so these were not created"].append(name)
+            self.notes[f"{origin} no device role for {kind}, so these were not created"].append(name)
             return None
         places = list(node.pod.locations.all()[:2]) if node.pod else []
-        location = places[0] if len(places) == 1 else self.source.device_location
+        location = places[0] if len(places) == 1 else options.device_location
         if location is None:
-            self.notes["The discovery source has no device location, so these were not created"].append(name)
-            return None
-        if self._visible(Device).filter(name=name).exists():
-            self.notes["Devices with these names have another serial number, or none"].append(name)
+            self.notes[f"{origin} no device location, so these were not created"].append(name)
             return None
         model = node.hardware_model
-        types = self._visible(DeviceType).filter(Q(model__iexact=model) | Q(part_number__iexact=model))[:2]
+        types = self.matcher.visible(DeviceType).filter(Q(model__iexact=model) | Q(part_number__iexact=model))[:2]
         if not model or len(types) != 1:
             self.notes["Nautobot has no single device type for these models"].append(model or name)
             return None
@@ -301,70 +402,35 @@ class CoreInventory:
         )
         return self._create(device, name)
 
-    def _software_version(self, device: Device, release: str) -> SoftwareVersion | None:
-        """Return the software version that a device runs, and record it on the device if it has none."""
-        if not release:
-            return None
-        if device.platform_id is None:
-            self.notes["Devices need a platform before their software version can be recorded"].append(str(device))
-            return None
-        version = self._visible(SoftwareVersion).filter(platform_id=device.platform_id, version=release).first()
-        if version is None and self.is_filling:
-            version = self._create(
-                SoftwareVersion(platform=device.platform, version=release, status=self._status(SoftwareVersion)),
-                release,
-            )
-        if version is None:
-            return None
-        if device.software_version_id and device.software_version_id != version.pk:
-            self.notes["Devices run another release than Nautobot says"].append(f"{device} runs {release}")
-        self._complete(device, {"software_version": version}, str(device))
-        return version
-
     # Interfaces
 
     def _update_interfaces(self) -> None:
-        """Match switch ports and port channels to interfaces by name."""
-        if not self.devices:
-            return
-        for interface in self._visible(Interface).filter(device__in=self.devices.values()).select_related("lag"):
-            self.interfaces[(interface.device_id, short_interface_name(interface.name))] = interface
-        for cls_name in ("mgmtMgmtIf", "pcAggrIf", "l1PhysIf", "cnwPhysIf"):
-            for dn, attrs in sorted(self.rows[cls_name].items()):
-                self._update_interface(cls_name, dn, attrs)
-        lags: dict[tuple[int, str], Interface] = {}
-        for dn, attrs in self.rows["pcAggrIf"].items():
-            node_id, lag = self._interface_at(dn)
-            if lag is not None and attrs.get("name"):
-                lags[(node_id, attrs["name"])] = lag
-        for dn, attrs in self.rows["pcRsMbrIfs"].items():
-            _node, lag = self._interface_at(dn.split("/rsmbrIfs-", 1)[0])
-            _node, port = self._interface_at(str(attrs.get("tDn") or ""))
-            if lag is not None and port is not None and port.lag_id is None:
-                self._complete(port, {"lag": lag}, str(port))
-        links = []
-        for member in self._records(PathMember).select_related("path", "node"):
-            device = self.devices.get(member.node.node_id)
-            if device is None or member.fex_id:
-                continue
-            name = f"eth{member.module}/{member.port}" + (f"/{member.subport}" if member.subport else "")
-            links.append((member, "interface", self.interfaces.get((device.pk, name))))
-            if member.path.bundle_name:
-                links.append((member, "lag", lags.get((member.node.node_id, member.path.bundle_name))))
-        self._link(links)
+        """Link the ports of access paths to interfaces, and create and complete interfaces on request."""
+        if (self.options.create or self.options.complete) and self.matcher.device_by_node:
+            for cls_name in ("mgmtMgmtIf", "pcAggrIf", "l1PhysIf", "cnwPhysIf"):
+                for dn, attrs in sorted(self.rows[cls_name].items()):
+                    self._update_interface(cls_name, dn, attrs)
+            for dn, attrs in self.rows["pcRsMbrIfs"].items():
+                _node, lag = self._interface_at(dn.split("/rsmbrIfs-", 1)[0])
+                _node, port = self._interface_at(str(attrs.get("tDn") or ""))
+                if lag is not None and port is not None and port.lag_id is None:
+                    self._complete(port, {"lag": lag}, str(port))
+        self._link(self.matcher.interfaces)
+
+    def _update_port_channels(self) -> None:
+        self._link(self.matcher.port_channels)
 
     def _interface_at(self, dn: str) -> tuple[int, Interface | None]:
         """Return the node ID and the interface that a DN names."""
         node, name = _NODE_DN.match(dn), _INTERFACE_DN.search(dn)
-        if node is None or name is None or int(node[1]) not in self.devices:
+        if node is None or name is None or int(node[1]) not in self.matcher.device_by_node:
             return 0, None
-        device = self.devices[int(node[1])]
-        return int(node[1]), self.interfaces.get((device.pk, short_interface_name(name[1])))
+        return int(node[1]), self.matcher.interface(int(node[1]), name[1])
 
     def _update_interface(self, cls_name: str, dn: str, attrs: dict[str, Any]) -> None:
         """Complete one interface, or create it."""
         node = _NODE_DN.match(dn)
-        device = self.devices.get(int(node[1])) if node else None
+        device = self.matcher.device_by_node.get(int(node[1])) if node else None
         name = short_interface_name(str(attrs.get("id") or ""))
         if device is None or not name:
             return
@@ -376,11 +442,11 @@ class CoreInventory:
             "mac_address": mac if re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac) else None,
         }
         label = f"{device} {name}"
-        existing = self.interfaces.get((device.pk, name))
-        if existing is not None:
-            self._complete(existing, values, label)
+        existing = self.matcher.interfaces_by_name.get((device.pk, name), [])
+        if existing:
+            self._complete(existing[0], values, label)
             return
-        if not self.is_filling:
+        if not self.options.create:
             return
         kind = {"pcAggrIf": InterfaceTypeChoices.TYPE_LAG, "mgmtMgmtIf": InterfaceTypeChoices.TYPE_1GE_FIXED}
         interface = Interface(
@@ -394,159 +460,189 @@ class CoreInventory:
             **values,
         )
         if self._create(interface, label) is not None:
-            self.interfaces[(device.pk, name)] = interface
+            self.matcher.interfaces_by_name[(device.pk, name)].append(interface)
 
     # VRFs, business tenants and VLANs
 
-    def _link_by_alias(self) -> None:
-        """Link VRFs and tenants that an administrator mapped. Names alone never prove that two are the same."""
-        targets: dict[tuple[str, str], Any] = {
-            (alias.core_model.lower(), alias.alias): alias.target_uuid
-            for alias in CoreAlias.objects.filter(fabric=self.fabric, target_uuid__isnull=False)
-        }
-        links = []
-        for context in self._records(Context).select_related("tenant"):
-            uuid = targets.get(("ipam.vrf", f"{context.tenant.name}/{context.name}"))
-            links.append((context, "vrf", self._visible(VRF).filter(pk=uuid).first() if uuid else None))
-        for tenant in self._records(AciTenant):
-            uuid = targets.get(("tenancy.tenant", tenant.name))
-            links.append((tenant, "business_tenant", self._visible(Tenant).filter(pk=uuid).first() if uuid else None))
-        self._link(links)
+    def _update_tenants(self) -> None:
+        """Link ACI tenants to business tenants. Discovery never creates these, because the link is optional."""
+        matches = self.matcher.tenants
+        if self.options.create and not self.options.is_discovery:
+            for match in matches:
+                if match.state == rules.MISSING:
+                    tenant = self._create(Tenant(name=match.label), match.label)
+                    if tenant is not None:
+                        match.accept(tenant)
+        self._note_open(matches, Tenant)
+        self._link(matches)
+
+    def _update_vrfs(self) -> None:
+        """Link VRFs, and create missing ones in a namespace that somebody chose."""
+        matches = self.matcher.vrfs
+        for match in matches:
+            if match.state != rules.MISSING or not self.options.create:
+                continue
+            namespace, name = match.parent or self.options.vrf_namespace, match.record.name
+            if namespace is None:
+                if not self.options.is_discovery:
+                    self.notes["Nobody chose a namespace for these VRFs, so they were not created"].append(match.label)
+                continue
+            if VRF.objects.filter(namespace=namespace, name=name).exists():
+                self.notes[f"Namespace {namespace} already has VRFs with these names"].append(match.label)
+                continue
+            vrf = self._create(VRF(name=name, namespace=namespace, status=self._status(VRF)), match.label)
+            if vrf is not None:
+                match.accept(vrf)
+        self._note_open(matches, VRF)
+        self._link(matches)
+
+    def _update_vlan_groups(self) -> None:
+        """Link tenants to VLAN groups, and create groups for tenants that have none."""
+        matches = self.matcher.vlan_groups
+        for match in matches:
+            if match.state == rules.MISSING and self.options.create:
+                name = f"{self.matcher.group_prefix}:{match.record.name}"
+                group = self._create(VLANGroup(name=name, location=self.options.vlan_group_location), name)
+                if group is not None:
+                    match.accept(group)
+        self._note_open(matches, VLANGroup)
+        self._link(matches)
+
+    def _update_vlan_pools(self) -> None:
+        matches = self.matcher.vlan_pools
+        self._note_open(matches, VLANGroup)
+        self._link(matches)
 
     def _update_vlans(self) -> None:
-        """Match VLAN pools to VLAN groups, and the VLANs that ports use to VLANs in those groups."""
-        links = []
-        for pool in self._records(VlanPool).prefetch_related("blocks").select_related("vlan_group"):
-            group = pool.vlan_group
-            if group is None:
-                # The fabric is part of the name, because every fabric can have a pool called "servers".
-                name = f"{self.fabric.key}-{pool.name}"
-                group = self._visible(VLANGroup).filter(name=name).first()
-                if group is None and self.is_filling:
-                    ranges = ",".join(f"{b.first}-{b.last}" for b in pool.blocks.all())
-                    group = self._create(VLANGroup(name=name, **({"range": ranges} if ranges else {})), name)
-                links.append((pool, "vlan_group", group))
-            if group is not None:
-                self._update_pool_vlans(pool, group)
-        self._link(links)
+        """Link static bindings to VLANs. Only VLANs in use are created, never a whole range."""
+        targets: dict[tuple[Any, Any, int], VLAN] = {}
+        made: dict[tuple[Any, int], VLAN | None] = {}
+        for match in self.matcher.vlans:
+            vid = match.record[2]
+            if match.state == rules.MISSING and self.options.create and match.parent is None:
+                self.notes[match.reason].append(match.label)
+            elif match.state == rules.MISSING and self.options.create:
+                key = (match.parent.pk, vid)
+                if key not in made:
+                    made[key] = self._create_vlan(match.parent, vid)
+                if made[key] is not None:
+                    match.accept(made[key])
+            if match.state == rules.READY:
+                targets[match.record] = match.target
+        if not targets:
+            return
+        # One statement per VLAN instead of one per binding, because fabrics have many ports for each VLAN.
+        bindings: dict[Any, list[Any]] = defaultdict(list)
+        rows = self.matcher.records(StaticBinding).order_by()
+        names = ("pk", "vlan_id", "authority", "epg__application__tenant_id", "domain__vlan_pool_id", "encap_vid")
+        for pk, linked, authority, *group in rows.values_list(*names):
+            target = targets.get(tuple(group))
+            is_open = linked is None or authority == AuthorityChoices.DISCOVERED
+            if target is not None and is_open and linked != target.pk:
+                bindings[target.pk].append(pk)
+        for vlan, pks in bindings.items():
+            for start in range(0, len(pks), _BATCH):
+                chunk = StaticBinding.objects.filter(pk__in=pks[start : start + _BATCH])
+                self._count(VLAN, "linked", chunk.update(vlan=vlan))
 
-    def _update_pool_vlans(self, pool: VlanPool, group: VLANGroup) -> None:
-        """Link the bindings of one pool. Only VLANs in use are created, never a whole range."""
-        bindings = self._records(StaticBinding).filter(domain__vlan_pool=pool)
-        known = {vlan.vid: vlan for vlan in self._visible(VLAN).filter(vlan_group=group)}
-        allowed = set(group.expanded_range)
-        for vid in sorted(set(bindings.order_by().values_list("encap_vid", flat=True))):
-            vlan = known.get(vid)
-            if vlan is None and self.is_filling and vid not in allowed:
-                self.notes["Ports use VLANs outside their VLAN pool, so these have no VLAN in Nautobot"].append(
-                    f"{pool.name} {vid}"
-                )
-            elif vlan is None and self.is_filling:
-                vlan = VLAN(vid=vid, name=f"VLAN{vid:04d}", vlan_group=group, status=self._status(VLAN))
-                vlan = self._create(vlan, f"{group} {vid}")
-            if vlan is not None:
-                unlinked = bindings.filter(encap_vid=vid).exclude(vlan=vlan)
-                self._count(VLAN, "linked", unlinked.update(vlan=vlan))
+    def _create_vlan(self, group: VLANGroup, vid: int) -> VLAN | None:
+        if vid not in group.expanded_range:
+            self.notes["These VLAN groups do not allow the VLANs that ports use"].append(f"{group} {vid}")
+            return None
+        vlan = VLAN(vid=vid, name=f"VLAN{vid:04d}", vlan_group=group, status=self._status(VLAN))
+        return self._create(vlan, f"{group} {vid}")
 
     # Addresses
 
-    def _update_addresses(self) -> None:
-        """Match gateways, routed addresses and management addresses to IPAM."""
-        subnets = list(
-            self._records(GatewaySubnet).select_related(
-                "bridge_domain__context__vrf__namespace", "epg__bridge_domain__context__vrf__namespace"
-            )
-        )
-        routed = list(
-            self._records(RoutedAddress).select_related(
-                "attachment__profile__node_profile__l3out__context__vrf__namespace"
-            )
-        )
-        contexts = {item.pk: item.resolved_context for item in subnets} | {
-            item.pk: item.attachment.profile.node_profile.l3out.context for item in routed
-        }
-        # One namespace can hold each network once, so the same network in two VRFs needs a mapping.
-        users: dict[Any, set[Any]] = defaultdict(set)
-        for item in (*subnets, *routed):
-            context = contexts[item.pk]
-            if context is None or context.vrf is None:
-                users[ip_interface(item.address_with_mask).network].add(context.pk if context else None)
-        links: list[tuple[Any, str, Any]] = []
-        for item in (*subnets, *routed):
-            context, network = contexts[item.pk], ip_interface(item.address_with_mask).network
-            if context is not None and context.vrf is not None:
-                namespace = context.vrf.namespace
-            elif len(users[network]) > 1:
-                self.notes["These networks are in several VRFs. Map each VRF first"].append(str(network))
+    def _update_prefixes(self) -> None:
+        """Link networks to prefixes. Only gateway networks are created, because route filters are no networks."""
+        matches = self.matcher.prefixes
+        for match in matches:
+            if match.state != rules.MISSING or match.model is not GatewaySubnet:
                 continue
-            else:
-                namespace = self.source.core_namespace
-            if namespace is None:
-                continue
-            prefix = self._prefix(namespace, network)
-            address = self._address(namespace, item.address_with_mask)
-            links.append((item, "ip_address", address))
-            if isinstance(item, GatewaySubnet):
-                links.append((item, "prefix", prefix))
-        if self.source.core_namespace is not None:
-            links.extend(self._management_links(self.source.core_namespace))
-            for subnet in self._records(ExternalSubnet).exclude(prefix__in=("0.0.0.0/0", "::/0")):
-                links.append((subnet, "prefix_obj", self._find_prefix(self.source.core_namespace, subnet.prefix)))
-            for pool in self._records(TepPool):
-                links.append((pool, "prefix_obj", self._find_prefix(self.source.core_namespace, pool.cidr)))
-        elif subnets or routed:
-            unmapped = [str(network) for network, owners in users.items() if owners]
-            if unmapped:
-                self.notes["The discovery source has no IPAM namespace, so these networks were skipped"].extend(
-                    unmapped
-                )
-        self._link(links)
+            network = ip_interface(match.record.address_with_mask).network
+            if match.parent is None:
+                self._note_homeless(match, str(network))
+            elif self.options.create:
+                prefix = self._prefix(match.parent, network)
+                if prefix is not None:
+                    match.accept(prefix)
+        self._link(matches)
 
-    def _find_prefix(self, namespace: Namespace, network: Any) -> Prefix | None:
-        return self._visible(Prefix).filter(namespace=namespace).net_equals(str(network)).first()
+    def _note_homeless(self, match: Match, label: str) -> None:
+        """Explain what an address needs before it can be found or created."""
+        if self.options.create:
+            self.notes[match.reason].append(label)
 
     def _prefix(self, namespace: Namespace, network: Any) -> Prefix | None:
         """Return the IPAM prefix of a network. Host routes are not networks, so they are never created."""
-        prefix = self._find_prefix(namespace, network)
-        if prefix is None and self.is_filling and network.num_addresses > 1:
+        prefix = self.matcher.find_prefix(namespace, network)
+        if prefix is None and self.options.create and network.num_addresses > 1:
             prefix = self._create(
                 Prefix(prefix=str(network), namespace=namespace, status=self._status(Prefix)), str(network)
             )
+            if prefix is not None:
+                self.matcher.add_prefix(prefix, network)
         return prefix
 
-    def _address(self, namespace: Namespace, value: str) -> IPAddress | None:
-        """Return the IPAM address with this host and mask."""
-        interface = ip_interface(value)
-        found = self._visible(IPAddress).filter(parent__namespace=namespace, host=str(interface.ip)).first()
-        if found is not None:
-            if found.mask_length != interface.network.prefixlen:
-                self.notes["IPAM has these addresses with another mask"].append(value)
-                return None
-            return found
-        if not self.is_filling:
-            return None
-        return self._create(IPAddress(address=value, namespace=namespace, status=self._status(IPAddress)), value)
+    def _update_addresses(self) -> None:
+        """Link gateways, routed addresses and management addresses to IPAM."""
+        matches = self.matcher.addresses
+        for match in matches:
+            if match.state != rules.MISSING:
+                continue
+            if match.parent is None:
+                if match.model is not GatewaySubnet or rules.PREFIXES not in self.options.areas:
+                    self._note_homeless(match, str(ip_interface(match.label).network))
+                continue
+            address = self._address(match.parent, match.label)
+            if address is not None:
+                match.accept(address)
+        self._link(matches)
+        self._link_controller_addresses(matches)
 
-    def _management_links(self, namespace: Namespace) -> list[tuple[Any, str, Any]]:
-        """Match management addresses, and assign them to the management port of their device."""
-        links: list[tuple[Any, str, Any]] = []
-        for item in self._records(ManagementAddress).select_related("node", "controller_member"):
-            self._prefix(namespace, ip_interface(item.address).network)
-            address = self._address(namespace, item.address)
-            links.append((item, "ip_address", address))
-            member = item.controller_member
-            if member is not None and item.family == "ipv4" and member.authority == AuthorityChoices.DISCOVERED:
-                links.append((member, "oob_ip" if item.kind == "oob" else "inband_ip", address))
-            if address is not None and item.kind == "oob":
-                self._assign_management_address(item, address)
-        return links
+    def _address(self, namespace: Namespace, value: str) -> IPAddress | None:
+        """Return the IPAM address with this host and mask, which may be new."""
+        interface = ip_interface(value)
+        for found in self.matcher.find_address(namespace, value):
+            if found.mask_length == interface.network.prefixlen:
+                return found
+            self.notes["IPAM has these addresses with another mask"].append(value)
+            return None
+        if not self.options.create:
+            return None
+        self._prefix(namespace, interface.network)
+        address = self._create(IPAddress(address=value, namespace=namespace, status=self._status(IPAddress)), value)
+        if address is not None:
+            self.matcher.add_address(namespace, address)
+        return address
+
+    def _link_controller_addresses(self, matches: list[Match]) -> None:
+        """Repeat management addresses on APICs, and assign them to the management port of their device."""
+        changed: dict[tuple[type, str], list[Any]] = defaultdict(list)
+        for match in matches:
+            if match.model is not ManagementAddress or match.record.ip_address is None:
+                continue
+            item, member = match.record, match.record.controller_member
+            name = "oob_ip" if item.kind == "oob" else "inband_ip"
+            if member is not None and item.family == "ipv4":
+                known = getattr(member, f"{name}_id")
+                is_ours = member.authority == AuthorityChoices.DISCOVERED
+                # On discovered APICs this only repeats the management address, so it follows that.
+                if known != item.ip_address_id if is_ours else known is None and not self.options.is_discovery:
+                    setattr(member, name, item.ip_address)
+                    changed[(ControllerMember, name)].append(member)
+            if item.kind == "oob":
+                self._assign_management_address(item, item.ip_address)
+        self._save_links(changed)
 
     def _assign_management_address(self, item: ManagementAddress, address: IPAddress) -> None:
         """Put an out-of-band address on ``mgmt0``, and make it the primary address if the device has none."""
-        device = self.devices.get(item.node.node_id if item.node else item.controller_member.member_id)
-        if not self.is_filling or device is None:
+        node_id = item.node.node_id if item.node else item.controller_member.member_id
+        device = self.matcher.device_by_node.get(node_id)
+        if not self.options.complete or device is None:
             return
-        port = self.interfaces.get((device.pk, "mgmt0"))
+        port = self.matcher.interface(node_id, "mgmt0")
         if port is None:
             return
         if not IPAddressToInterface.objects.filter(ip_address=address).exists():
@@ -558,10 +654,19 @@ class CoreInventory:
 
     def _update_cables(self) -> None:
         """Match fabric links to cables. Both ends must be known interfaces."""
-        links = []
-        for link in self._records(NodeLink).select_related("node_a", "node_b"):
-            ends = [self._port(link.node_a.node_id, link.port_a), self._port(link.node_b.node_id, link.port_b)]
-            links.append((link, "cable", self._cable(*ends)))
+        matches = []
+        for link in self.matcher.records(NodeLink).select_related("node_a", "node_b"):
+            if link.cable_id is not None:
+                continue
+            cable = self._cable(
+                self.matcher.interface(link.node_a.node_id, link.port_a),
+                self.matcher.interface(link.node_b.node_id, link.port_b),
+            )
+            if cable is not None:
+                match = Match(NodeLink, link, "cable", str(cable))
+                match.accept(cable)
+                matches.append(match)
+        self._link(matches)
         for dn, attrs in sorted(self.rows["lldpAdjEp"].items()):
             # Switches see APICs only as neighbors, so these cables come from what the APIC reports.
             node_id, end = self._interface_at(dn)
@@ -570,16 +675,14 @@ class CoreInventory:
             except CanonicalCodecError:
                 continue
             if end is not None and node_id and far.kind == "port" and end.device_id in self._controller_devices():
-                self._cable(end, self._port(far.node_id, f"eth{far.module}/{far.port}"))
-        self._link(links)
+                self._cable(end, self.matcher.interface(far.node_id, f"eth{far.module}/{far.port}"))
 
     def _controller_devices(self) -> set[Any]:
-        members = ControllerMember.objects.filter(fabric=self.fabric).values_list("member_id", flat=True)
-        return {self.devices[member_id].pk for member_id in members if member_id in self.devices}
-
-    def _port(self, node_id: int, name: str) -> Interface | None:
-        device = self.devices.get(node_id)
-        return self.interfaces.get((device.pk, short_interface_name(name))) if device else None
+        return {
+            match.target.pk
+            for match in self.matcher.devices
+            if match.model is ControllerMember and match.target is not None
+        }
 
     def _cable(self, end_a: Interface | None, end_b: Interface | None) -> Cable | None:
         """Return the cable between two ports, creating it when neither port has one."""
@@ -587,12 +690,12 @@ class CoreInventory:
             return None
         if end_a.cable_id or end_b.cable_id:
             if end_a.cable_id == end_b.cable_id:
-                return self._visible(Cable).filter(pk=end_a.cable_id).first()
+                return self.matcher.visible(Cable).filter(pk=end_a.cable_id).first()
             self.notes["Ports are cabled differently in Nautobot"].append(
                 f"{end_a.device} {end_a} to {end_b.device} {end_b}"
             )
             return None
-        if not self.is_filling:
+        if not self.options.complete:
             return None
         cable = Cable(termination_a=end_a, termination_b=end_b, status=self._status(Cable, "Connected"))
         if self._create(cable, f"{end_a.device} {end_a} to {end_b.device} {end_b}") is None:
@@ -608,13 +711,13 @@ class CoreInventory:
         names = {"eqptSupC": "Supervisor", "eqptLC": "Line Card", "eqptPsu": "Power Supply", "eqptFt": "Fan Tray"}
         known = {
             (item.device_id, item.name): item
-            for item in self._visible(InventoryItem).filter(device__in=self.devices.values())
+            for item in self.matcher.visible(InventoryItem).filter(device__in=self.matcher.device_by_node.values())
         }
-        makers = {maker.name.lower(): maker for maker in self._visible(Manufacturer)}
+        makers = {maker.name.lower(): maker for maker in self.matcher.visible(Manufacturer)}
 
         def _add(dn: str, name: str, attrs: dict[str, Any], keys: tuple[str, str, str, str]) -> None:
             node = _NODE_DN.match(dn)
-            device = self.devices.get(int(node[1])) if node else None
+            device = self.matcher.device_by_node.get(int(node[1])) if node else None
             if device is None:
                 return
             part, serial, description, vendor = (

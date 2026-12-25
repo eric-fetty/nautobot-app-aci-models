@@ -1,0 +1,2 @@
+Fixed the Mapping Checklist counting bridge domains without a subnet and VRFs that are built in to ACI as unmapped.
+Fixed a refreshed static binding losing its VLAN when something other than its VLAN ID or domain changed.

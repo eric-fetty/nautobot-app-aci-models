@@ -298,7 +298,7 @@ RECORD_SCHEMAS: dict[str, RecordSchema] = {
         "AciTenant",
         ("ref:Fabric", "str"),
         {"alias": "str?", "description": "str?"},
-        {"business_tenant": "core?"},
+        {"business_tenant": "core?", "vlan_group": "core?"},
         layer_hint=1,
     ),
     "Context": _s(
