@@ -12,7 +12,7 @@ Your account has no ACI permissions. Ask an administrator to assign a [permissio
 
 The Design Wizard offers only records that already exist and that you may view. If a list is empty:
 
-- **The records may not exist yet.** You need a fabric, a physical domain, and at least one access path. See [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation).
+- **The records may not exist yet.** You need a fabric, a physical domain, and at least one access path. See [step 2 of the tutorial](app_getting_started.md#step-2-create-the-foundation). With a fabric chosen, you can also create the domain and paths with the **+** next to each list.
 - **Your account may not be able to view them.** Ask an administrator for the Operator profile.
 
 ### The wizard says nothing was saved or sent

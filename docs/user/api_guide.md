@@ -220,6 +220,8 @@ curl -sS -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
 
 - Endpoint names match the list page addresses, such as `fabrics/`, `tenants/`, `contexts/`, `bridge-domains/`, `endpoint-groups/`, and `contracts/`. Nautobot's API browser at `/api/docs/` lists them all.
 - When you create a child record, you must also send its `fabric` or `orchestrator` ID.
+- `key` is optional. Without it, the key is made from the name: `East DC 1.0` becomes `east-dc-1-0`, and a second one becomes `east-dc-1-0-2`. Send your own key if you may repeat the request, because a repeated key is refused.
+- `status` of a fabric or orchestrator is optional and defaults to `Active`.
 - These requests save to Nautobot immediately, with no review. They never change a fabric, and are refused for records that follow a controller.
 - `sync-runs/`, `observations/`, `ownerships/`, `findings/`, `fabric-events/`, and `endpoint-samples/` are read-only.
 

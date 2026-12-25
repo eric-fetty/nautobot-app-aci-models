@@ -31,9 +31,11 @@ Choose **one** method. Both lead to the same result for this tutorial.
 
     Create these ten records in order. Each menu item has a **+** button. Leave any field not listed at its default.
 
+    Choose the fabric first, because the other lists then show only its records. If a record you need is missing, select **+** next to the list to create it without leaving the form.
+
     | # | Menu item | Values |
     | --- | --- | --- |
-    | 1 | Fabrics & Paths > Fabrics | Fabric Key `east`, Display Name `East`, APIC Release String `6.1(1f)`, APIC Cluster Kind `Physical` |
+    | 1 | Fabrics & Paths > Fabrics | Display Name `East`, Fabric Key `east` (filled in for you), APIC Release String `6.1(1f)`, APIC Cluster Kind `Physical` |
     | 2 | Fabrics & Paths > Pods | Fabric `east`, Pod ID `1`, Pod Name `Pod 1` |
     | 3 | Fabrics & Paths > Fabric Nodes | Fabric `east`, Pod `Pod 1`, Node ID `101`, Node Name `leaf-101`, Node Role `Leaf` |
     | 4 | Access > VLAN Pools | Fabric `east`, name `pool-static`, allocation `Static` |

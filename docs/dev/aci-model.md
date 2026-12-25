@@ -66,7 +66,7 @@ App records describe ACI configuration or relationships. Core links are optional
 
 | Model and key | Additional data and rules |
 | --- | --- |
-| `Fabric(key)` | Immutable lowercase ASCII slug, display name, `controller?` unique when set, managed group?, APIC software version?, raw release?, fabric ID?, infrastructure VLAN?, fabric ASN?, cluster kind `physical/virtual/mini/lab/unknown`, deployment `standard/stretched/legacy`. Numeric fabric ID is not globally unique. |
+| `Fabric(key)` | Immutable lowercase ASCII slug, made from the display name when left out, display name, status (default Active), `controller?` unique when set, managed group?, APIC software version?, raw release?, fabric ID?, infrastructure VLAN?, fabric ASN?, cluster kind `physical/virtual/mini/lab/unknown`, deployment `standard/stretched/legacy`. Numeric fabric ID is not globally unique. |
 | `Pod(fabric,number)` | Name, locations[], kind `physical/legacy_virtual`, managed group?, spine/leaf mesh `full/partial`. Derive single vs multi from pod count, not another editable flag. |
 | `ControllerMember(fabric,member_id)` | Pod?, active/standby, physical/virtual, Device? or VM?, in-band and out-of-band IP references?. Allow neither for planned members, never both. Check membership against mapped HA group for physical devices. |
 | `FabricNode(fabric,node_id)` | Pod, name, leaf/spine, tier `1/2` for leaves only, functions set `border/service/remote/route_reflector/external_rr/evpn_speaker/bgw`, Device? unique, planned serial?, software version?, observed release via observation, TEP?, remote location?. Node numbers are unique **across pods**, not across fabrics. APIC members are not switch nodes. |

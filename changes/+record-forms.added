@@ -1,0 +1,2 @@
+Added inline create and search, Nautobot's **+** and filter buttons, to every related record in the entry forms, the Design Wizard and the change builders. Inline forms start with the fabric and parent already chosen.
+Added support for webhooks, custom links, export templates and data validation rules on all ACI records.

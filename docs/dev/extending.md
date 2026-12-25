@@ -21,7 +21,8 @@ Tables, forms, filters, serializers, views, and routes are generated for each mo
 1. Add the field in `models/`, with an explicit `verbose_name`.
 2. Add it to the record's entry in `RECORD_SCHEMAS` in `intent/registry.py`. Without this, imports reject the field and exports drop it.
 3. Create the migration with `invoke makemigrations`. Check that it depends only on this app's previous migration, unless the field links to a core model.
-4. Test that a document using the field can be drafted, saved, and downloaded unchanged.
+4. If the field links to another record, the form offers every record of the chosen fabric or orchestrator. When the model accepts fewer, such as leaf switches only, add the filter to `_CHOICE_FILTERS` in `form_fields.py`.
+5. Test that a document using the field can be drafted, saved, and downloaded unchanged.
 
 ## Add a model
 
@@ -29,10 +30,11 @@ Do everything above, and also:
 
 1. Give the model an `intent_type`, and implement `get_intent_key()`. Follow a similar model in the same file.
 2. Export it from `models/__init__.py`.
-3. Add a `ModelRouteSpec` in `registry_meta.py`. The app refuses to start if a model has no route.
+3. Add a `ModelRouteSpec` in `registry_meta.py`. The app refuses to start if a model has no route. Set `read_only_api` for records that only workflows write, which also keeps them out of inline create.
 4. Map its key to fields in `_assign_key_parts_to_model()` in `services/planner.py`.
 5. Add a menu entry in `navigation.py` if users will create it directly.
-6. Add it to the seeded permissions in a new data migration. Do not edit a migration that has been released.
+6. Add a record to `RECORDS` in `tests/test_forms.py`, which saves one of every type through its form.
+7. Add it to the seeded permissions in a new data migration. Do not edit a migration that has been released.
 
 ## Add a recipe
 
