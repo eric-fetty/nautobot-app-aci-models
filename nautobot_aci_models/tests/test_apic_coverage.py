@@ -8,8 +8,9 @@ from unittest import TestCase
 
 from nautobot_aci_models.adapters import apic_coverage as coverage
 from nautobot_aci_models.adapters.apic import APIC_DATASET_CLASSES, ApicAdapter
+from nautobot_aci_models.intent.codes import FindingCode
 from nautobot_aci_models.intent.registry import RECORD_SCHEMAS, validate_intent_document
-from nautobot_aci_models.tests.full_apic import SHOP, full_snapshot
+from nautobot_aci_models.tests.full_apic import L3OUT, SHOP, full_snapshot
 from nautobot_aci_models.tests.test_population import EPG, FABRIC, VPC_PATH, mo
 
 
@@ -159,6 +160,40 @@ class TranslationTests(TestCase):
         )
         joint = one(self.full, "InterfacePolicy", "storm_control", "all").fields
         self.assertEqual((joint["storm_unit"], joint["storm_rate"], joint["storm_broadcast_rate"]), ("pps", 1000, None))
+
+    def test_storm_control_without_a_rate(self) -> None:
+        policy = "uni/infra/stormctrlifp-odd"
+        snapshot = {"odd": [mo("stormctrlIfPol", policy, name="odd", rate="unspecified", ratePps="unspecified")]}
+        self.assertEqual(one(records(snapshot), "InterfacePolicy", "odd").fields["storm_rate"], 100)
+
+    def test_spine_policy_groups_keep_their_policies(self) -> None:
+        """Spine groups use the same relation classes as leaf groups."""
+        snapshot = full_snapshot()
+        group, policy = "uni/infra/funcprof/spaccportgrp-uplink", "uni/infra/cdpIfP-spine-cdp"
+        snapshot["spine"] = [
+            mo("cdpIfPol", policy, name="spine-cdp", adminSt="enabled"),
+            mo("infraRsCdpIfPol", f"{group}/rscdpIfPol", tDn=policy, tnCdpIfPolName="spine-cdp"),
+        ]
+        policies = one(records(snapshot), "PolicyGroup", "uplink").refs["policies"]
+        self.assertEqual([key[-1] for key in policies], ["spine-cdp"])
+
+    def test_unusual_management_and_misplaced_objects_do_not_stop_a_run(self) -> None:
+        snapshot = full_snapshot()
+        inband, external = "uni/tn-mgmt/mgmtp-default/inb-unresolved", "uni/tn-mgmt/extmgmt-default/instp-ops"
+        broken = f"{L3OUT}/instP-any/extsubnet-[203.0.113.9/28]"
+        snapshot["unusual"] = [
+            mo("mgmtInB", inband, name="unresolved"),
+            mo("mgmtRsMgmtBD", f"{inband}/rsmgmtBD", tDn=""),
+            mo("mgmtSubnet", f"{external}/subnet-[203.0.113.17/28]", ip="203.0.113.17/28"),
+            mo("l3extSubnet", broken, ip="203.0.113.9/28"),
+            mo("l3extRsSubnetToProfile", f"{broken}/rssubnetToProfile-[partners]-export", tDn="", direction="export"),
+            mo("infraAccPortP", "uni/infra/unknown-place/accportprof-x", name="x"),
+        ]
+        result = records(snapshot)
+        self.assertIsNone(one(result, "ManagementEpg", "unresolved").refs["bridge_domain"])
+        skipped = [item.message for item in result.findings if item.code == FindingCode.INVALID_PATH]
+        self.assertTrue(any("mgmtSubnet" in message for message in skipped))
+        self.assertTrue(any("l3extSubnet" in message for message in skipped))
 
     def test_management_addresses(self) -> None:
         def _fields(node: list[Any], *slot: str) -> tuple[Any, Any]:

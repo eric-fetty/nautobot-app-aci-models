@@ -12,11 +12,12 @@ from nautobot_aci_models.adapters.apic_records import (
     Key,
     SnapshotReader,
     describe,
+    find_record,
     is_yes,
-    locate,
     number,
     vlan_id,
 )
+from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.intent.canonical import (
     CanonicalCodecError,
     canonical_json_bytes,
@@ -128,14 +129,14 @@ def read_management(reader: SnapshotReader) -> None:
         if key and key[0] == "ManagementEpg":
             reader.add(key, cls_name, dn, describe(attrs), {"bridge_domain": None} if cls_name == "mgmtInB" else {})
     for cls_name, dn, attrs, key in reader.each("mgmtRsMgmtBD"):
-        target = locate(reader.root, str(attrs.get("tDn") or ""))[0]
+        target = find_record(reader.root, str(attrs.get("tDn") or ""))[0]
         if key and key[0] == "ManagementEpg" and target and target[0] == "BridgeDomain" and reader.get(target):
             reader.add(key, cls_name, dn, refs={"bridge_domain": target})
     _read_external_management(reader)
     for cls_name, kind in _MANAGEMENT_NODES.items():
         for dn, attrs in sorted(reader.by_class.get(cls_name, {}).items()):
             node = _member(reader, str(attrs.get("tDn") or ""))
-            epg = locate(reader.root, dn)[0]
+            epg = find_record(reader.root, dn)[0]
             for family, address, gateway in (("ipv4", "addr", "gw"), ("ipv6", "v6Addr", "v6Gw")):
                 _add_address(
                     reader, node, (kind, family), (cls_name, dn), (attrs.get(address), attrs.get(gateway)), epg
@@ -202,12 +203,16 @@ def _read_external_management(reader: SnapshotReader) -> None:
         profile = dn.rsplit("/", 1)[0]
         for subnet_dn, subnet in reader.by_class.get("mgmtSubnet", {}).items():
             if subnet_dn.startswith(f"{profile}/") and subnet.get("ip"):
-                prefixes[str(attrs.get("tDn"))].add(normalize_strict_prefix(subnet["ip"]))
+                try:
+                    prefixes[str(attrs.get("tDn"))].add(normalize_strict_prefix(subnet["ip"]))
+                except CanonicalCodecError as exc:
+                    message = f"Skipped mgmtSubnet '{subnet_dn}': {redact_text(str(exc))}"
+                    reader.report(None, FindingCode.INVALID_PATH, message)
     for draft in reader.drafts.values():
         if draft["key"][0] == "ManagementEpg" and draft["key"][2] == "oob":
             draft["fields"]["external_prefixes"] = []
     for dn, attrs in reader.by_class.get("mgmtRsOoBProv", {}).items():
-        epg = reader.get(locate(reader.root, dn)[0])
+        epg = reader.get(find_record(reader.root, dn)[0])
         if epg is not None and epg["key"][0] == "ManagementEpg":
             known = set(epg["fields"]["external_prefixes"])
             epg["fields"]["external_prefixes"] = sorted(known | prefixes[str(attrs.get("tDn"))])
@@ -309,7 +314,7 @@ def read_port_overrides(reader: SnapshotReader) -> None:
     """
     for dn, attrs in sorted(reader.by_class.get("infraRsFuncToEpg", {}).items()):
         aaep = ["AttachableEntityProfile", reader.root, split_dn_segments(dn)[2][len("attentp-") :]]
-        epg, rest = locate(reader.root, str(attrs.get("tDn") or ""))
+        epg, rest = find_record(reader.root, str(attrs.get("tDn") or ""))
         vid = vlan_id(attrs.get("encap"))
         if vid is None or not epg or rest or not reader.get(epg) or not reader.get(aaep):
             continue

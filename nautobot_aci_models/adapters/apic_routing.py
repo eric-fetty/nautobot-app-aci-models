@@ -9,8 +9,8 @@ from nautobot_aci_models.adapters.apic_records import (
     Attrs,
     SnapshotReader,
     describe,
+    find_record,
     is_yes,
-    locate,
     named_target,
     number,
 )
@@ -61,7 +61,7 @@ def read_route_maps(reader: SnapshotReader) -> None:
     directions: dict[bytes, set[str]] = defaultdict(set)
     for cls_name, owner_type in _ASSIGNMENTS.items():
         for dn, attrs in sorted(reader.by_class.get(cls_name, {}).items()):
-            owner = locate(reader.root, dn)[0]
+            owner = find_record(reader.root, dn)[0]
             profile = named_target(reader.root, attrs, "RouteProfile")
             direction = attrs.get("direction")
             if not owner or owner[0] != owner_type or not profile or direction not in ("import", "export"):
@@ -85,7 +85,7 @@ def _read_bridge_domain_maps(reader: SnapshotReader) -> None:
     for draft in outsides:
         draft["refs"]["route_profile"] = None
     for dn, attrs in reader.by_class.get("fvRsBDToProfile", {}).items():
-        owner = locate(reader.root, dn)[0]
+        owner = find_record(reader.root, dn)[0]
         profile = named_target(reader.root, attrs, "RouteProfile")
         for draft in outsides:
             if draft["key"][1] == owner and draft["key"][2][2] == attrs.get("tnL3extOutName") and reader.get(profile):
@@ -104,7 +104,7 @@ def _read_terms(reader: SnapshotReader) -> None:
     }
     names: dict[bytes, str] = {}
     for dn, attrs in sorted(reader.by_class.get("rtctrlCtxP", {}).items()):
-        profile = locate(reader.root, dn)[0]
+        profile = find_record(reader.root, dn)[0]
         order = number(attrs.get("order"))
         if not profile or profile[0] != "RouteProfile" or reader.get(profile) is None or order is None:
             continue
@@ -164,7 +164,9 @@ def _set_actions(reader: SnapshotReader, action_dn: str) -> Attrs:
     fields["set_communities"] = sorted(set(communities))
     prepends = _below(reader, "rtctrlSetASPathASN", action_dn) if action_dn else []
     fields["as_prepends"] = [
-        int(row["asn"]) for row in sorted(prepends, key=lambda row: number(row.get("order")) or 0) if row.get("asn")
+        number(row.get("asn"))
+        for row in sorted(prepends, key=lambda row: number(row.get("order")) or 0)
+        if number(row.get("asn"))
     ]
     return fields
 
@@ -183,7 +185,7 @@ def read_relay_and_inheritance(reader: SnapshotReader) -> None:
     if reader.was_read("bgpRtTarget"):
         targets: dict[bytes, set[str]] = defaultdict(set)
         for dn, attrs in reader.by_class.get("bgpRtTarget", {}).items():
-            owner = locate(reader.root, dn)[0]
+            owner = find_record(reader.root, dn)[0]
             if owner and owner[0] == "Context" and attrs.get("rt"):
                 value = attrs["rt"].removeprefix("route-target:")
                 targets[canonical_json_bytes(owner)].add(f"{attrs.get('type') or 'import'} {value}")
@@ -192,7 +194,7 @@ def read_relay_and_inheritance(reader: SnapshotReader) -> None:
             if draft["key"][0] == "Context":
                 draft["fields"]["route_targets"] = sorted(targets[identity])
     for dn, attrs in sorted(reader.by_class.get("fvRsSecInherited", {}).items()):
-        epg, source = locate(reader.root, dn)[0], named_target(reader.root, attrs, "EndpointGroup")
+        epg, source = find_record(reader.root, dn)[0], named_target(reader.root, attrs, "EndpointGroup")
         if epg and epg[0] == "EndpointGroup" and reader.get(epg) and reader.get(source):
             reader.add(["ContractInheritance", epg, source], "fvRsSecInherited", dn)
 
@@ -203,7 +205,7 @@ def _read_relay(reader: SnapshotReader) -> None:
         if key and key[0] == "RelayPolicy":
             reader.add(key, cls_name, dn, {"dhcp_servers": [], **describe(attrs)}, {"provider_epgs": []})
     for dn, attrs in sorted(reader.by_class.get("dhcpRsProv", {}).items()):
-        policy = reader.get(locate(reader.root, dn)[0])
+        policy = reader.get(find_record(reader.root, dn)[0])
         if policy is None or policy["key"][0] != "RelayPolicy":
             continue
         try:
@@ -221,7 +223,7 @@ def _read_relay(reader: SnapshotReader) -> None:
         if draft["key"][0] == "BridgeDomain":
             draft["refs"]["relay_policies"] = []
     for dn, attrs in sorted(reader.by_class.get("dhcpLbl", {}).items()):
-        bridge_domain = reader.get(locate(reader.root, dn)[0])
+        bridge_domain = reader.get(find_record(reader.root, dn)[0])
         if bridge_domain is None or bridge_domain["key"][0] != "BridgeDomain":
             continue
         for tenant in (bridge_domain["key"][1], ["AciTenant", reader.root, "common"]):
@@ -268,7 +270,7 @@ def read_routing_options(reader: SnapshotReader) -> None:
 def _read_purposes(reader: SnapshotReader) -> None:
     """Recognize the L3Outs in tenant ``infra`` that connect pods or sites instead of carrying tenant traffic."""
     for dn, attrs in sorted(reader.by_class.get("l3extInfraNodeP", {}).items()):
-        node = locate(reader.root, dn)[0]
+        node = find_record(reader.root, dn)[0]
         l3out = reader.get(node[1][1]) if node and node[0] == "RoutedNode" else None
         if l3out is None:
             continue

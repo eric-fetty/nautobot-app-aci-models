@@ -194,6 +194,24 @@ def locate(root: Key, dn: str) -> tuple[Key | None, list[str]]:
     return key, []
 
 
+def find_record(root: Key, dn: str) -> tuple[Key | None, list[str]]:
+    """Find a record like :func:`locate`, but treat a blank or invalid DN as one that names nothing.
+
+    APIC leaves the target of an unresolved relation blank, and accepts subnets that are no valid networks.
+
+    Args:
+        root: Fabric key.
+        dn: Managed object DN, often the target of a relation.
+
+    Returns:
+        Record key or ``None``, and the remaining DN segments below that record.
+    """
+    try:
+        return locate(root, dn)
+    except CanonicalCodecError:
+        return None, []
+
+
 def _typed_name(segment: str, prefix: str) -> str:
     """Return the name from selector segments such as ``hports-web-typ-range``."""
     return segment[len(prefix) :].rsplit("-typ-", 1)[0]
@@ -416,6 +434,11 @@ def number(value: Any) -> int | None:
     return int(value) if str(value).isdigit() else None
 
 
+def _percent(value: Any) -> int:
+    """Return a storm control rate as a whole percentage. No limit, or a word such as "unspecified", means 100."""
+    return round(float(value)) if re.fullmatch(r"\d+(?:\.\d+)?", str(value or "")) else 100
+
+
 def vlan_id(value: Any) -> int | None:
     """Return the VLAN in ``vlan-100``, or ``None`` for other encapsulations."""
     prefix, _, digits = str(value or "").partition("-")
@@ -460,7 +483,7 @@ def _storm_fields(attrs: Attrs) -> dict[str, Any]:
         if prefix not in used:
             fields[name] = None
         else:
-            fields[name] = number(_attr(prefix, "Pps")) if in_packets else round(float(_attr(prefix, "") or 100))
+            fields[name] = number(_attr(prefix, "Pps")) if in_packets else _percent(_attr(prefix, ""))
     if "stormCtrlAction" in attrs:
         fields["storm_action"] = attrs["stormCtrlAction"]
     return fields
@@ -573,8 +596,12 @@ class SnapshotReader:
 
     # Record assembly
 
-    def add(self, key: Key, cls_name: str, dn: str, fields: Attrs | None = None, refs: Attrs | None = None) -> None:
-        """Create or extend the record that an object describes."""
+    def add(
+        self, key: Key | None, cls_name: str, dn: str, fields: Attrs | None = None, refs: Attrs | None = None
+    ) -> None:
+        """Create or extend the record that an object describes. Without a key, no record describes it."""
+        if key is None:
+            return
         identity = canonical_json_bytes(key)
         self._extend(key, cls_name, dn, fields, refs)
         self.contributions[(cls_name, dn)] = identity
@@ -812,7 +839,7 @@ class SnapshotReader:
         for cls_name, dn, attrs, key in self.each("infraSpAccPortGrp", "infraBrkoutPortGrp"):
             if key:
                 breakout = {"breakout_map": attrs.get("brkoutMap")} if cls_name == "infraBrkoutPortGrp" else {}
-                self.add(key, cls_name, dn, describe(attrs) | breakout)
+                self.add(key, cls_name, dn, describe(attrs) | breakout, {"policies": []})
                 groups[dn] = key
         self.groups = groups
         for cls_name in ("infraRsAttEntP", *sorted(_POLICY_RELATIONS)):
@@ -966,7 +993,7 @@ class SnapshotReader:
             fields: Attrs = {**describe(attrs), "comparison": "equals"}
             refs: Attrs = {}
             if cls_name == "fvEPgSelector":
-                refs["epg"] = locate(self.root, attrs["matchEpgDn"])[0]
+                refs["epg"] = find_record(self.root, attrs["matchEpgDn"])[0]
                 fields["inherit_contracts"] = True
             if cls_name == "fvTagSelector":
                 fields["match_value"] = attrs.get("matchValue")
