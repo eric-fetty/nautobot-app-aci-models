@@ -72,7 +72,6 @@ from nautobot_aci_models.services.planner import draft_change, save_design
 from nautobot_aci_models.services.reconciliation import purge_expired_data
 from nautobot_aci_models.services.schedules import sync_source_schedule
 from nautobot_aci_models.services.trace import trace_contract, trace_workload_path
-from nautobot_aci_models.services.validation import build_core_mapping_checklist, validate_fabric
 from nautobot_aci_models.services.wizard import (
     build_recipe_args,
     check_segment_design,
@@ -476,25 +475,6 @@ class FirstRunWizardView(LoginRequiredMixin, View):
             messages.error(request, f"Nothing was saved or sent. {error_text(exc)}")
             return self._render(request, form, step=3 if form.is_valid() else form.first_error_step)
         return redirect(f"{reverse('plugins:nautobot_aci_models:wizard')}?{urlencode({'saved': change.pk})}")
-
-
-class FabricChecklistView(LoginRequiredMixin, View):
-    """Core mapping checklist and live semantic validation findings for one Fabric."""
-
-    template_name = "nautobot_aci_models/fabric_checklist.html"
-
-    def get(self, request: HttpRequest, pk: Any) -> HttpResponse:
-        """Render core mapping checklist and validation results for a visible Fabric."""
-        fabric = restrict_queryset(Fabric.objects.filter(pk=pk), request.user, "view").first()
-        if fabric is None:
-            raise Http404("Fabric not found.")
-        checklist = build_core_mapping_checklist(fabric)
-        findings = [f.to_dict() for f in validate_fabric(fabric)]
-        return render(
-            request,
-            self.template_name,
-            {"fabric": fabric, "checklist": checklist, "findings": findings},
-        )
 
 
 class WorkloadTraceView(LoginRequiredMixin, View):

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Preview: {{ fabric.display_name }}{% endblock %}
+
+{% block content %}
+    <form method="post" action="{% url 'plugins:nautobot_aci_models:fabric_checklist' pk=fabric.pk %}">
+        {% csrf_token %}
+        {% for name, value in submitted %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+
+        {% if result %}
+            <div class="card mb-16">
+                <div class="card-header"><strong>What would change</strong></div>
+                {% if counts %}
+                    <ul class="list-group list-group-flush">
+                        {% for name, count in counts %}<li class="list-group-item">{{ count }} {{ name }}</li>{% endfor %}
+                    </ul>
+                {% else %}
+                    <div class="card-body">Nothing.</div>
+                {% endif %}
+            </div>
+            {% for kind, new in created.items %}
+                <details class="card mb-16">
+                    <summary class="card-header"><strong>New {{ kind }} ({{ new.1 }})</strong></summary>
+                    <ul class="list-group list-group-flush">
+                        {% for name in new.0 %}<li class="list-group-item">{{ name }}</li>{% endfor %}
+                    </ul>
+                </details>
+            {% endfor %}
+            {% if result.notes %}
+                <div class="card mb-16">
+                    <div class="card-header"><strong>What would be left out</strong></div>
+                    <ul class="list-group list-group-flush">
+                        {% for note in result.notes %}<li class="list-group-item">{{ note }}</li>{% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        {% else %}
+            <div class="card mb-16">
+                <div class="card-header"><strong>What would change</strong></div>
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">ACI records</th>
+                                <th scope="col" class="text-end">Links to existing objects</th>
+                                {% if is_creating %}<th scope="col" class="text-end">New objects, about</th>{% endif %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for area, links, new in estimates %}
+                                <tr>
+                                    <th scope="row">{{ area.spec.title }}</th>
+                                    <td class="text-end">{{ links }}</td>
+                                    {% if is_creating %}<td class="text-end">{{ new }}</td>{% endif %}
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="card-body">
+                    This is too much for one page, so a job does it.
+                    {% if is_creating %}Try the dry run first: its log lists every new object, and why anything is left out.{% endif %}
+                </div>
+            </div>
+        {% endif %}
+
+        <div class="d-flex gap-8">
+            {% if not result %}
+                <button type="submit" name="action" value="job" class="btn btn-primary">{% if is_creating %}Create and link{% else %}Link these{% endif %}</button>
+                <button type="submit" name="action" value="job_preview" class="btn btn-secondary">Dry run</button>
+            {% elif counts %}
+                <button type="submit" name="action" value="apply" class="btn btn-primary">{% if is_creating %}Create and link{% else %}Link these{% endif %}</button>
+            {% endif %}
+            <a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:fabric_checklist' pk=fabric.pk %}">Back to the checklist</a>
+        </div>
+    </form>
+{% endblock %}

@@ -5,15 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import transaction
-from nautobot.apps.jobs import BooleanVar, DryRunVar, Job, ObjectVar, StringVar, register_jobs
+from nautobot.apps.jobs import BooleanVar, DryRunVar, Job, MultiChoiceVar, ObjectVar, StringVar, register_jobs
+from nautobot.dcim.models import Location
+from nautobot.extras.models import Role
+from nautobot.ipam.models import Namespace
 
 from nautobot_aci_models.adapters.base import redact_text
 from nautobot_aci_models.app_settings import get_setting
 from nautobot_aci_models.choices import ChangeStatusChoices, SyncRunStatusChoices
 from nautobot_aci_models.intent.canonical import parse_strict_json
-from nautobot_aci_models.models import Change, Source, SyncRun
+from nautobot_aci_models.models import Change, Fabric, Source, SyncRun
 from nautobot_aci_models.permissions import can_manage_source
 from nautobot_aci_models.services.approvals import approval_obstacle
+from nautobot_aci_models.services.core_mapping import AREA_SPECS, map_fabric, mapping_options
 from nautobot_aci_models.services.deployer import deploy_change, is_current_request
 from nautobot_aci_models.services.planner import draft_change
 from nautobot_aci_models.services.population import OUTCOMES, populate_from_run
@@ -28,6 +32,9 @@ WAITING_STATUSES = (ChangeStatusChoices.AWAITING_APPROVAL, ChangeStatusChoices.S
 # Large fabrics hold tens of thousands of objects; Nautobot's default limit is 5 minutes.
 COLLECTION_SOFT_TIME_LIMIT = 2 * 60 * 60
 COLLECTION_TIME_LIMIT = COLLECTION_SOFT_TIME_LIMIT + 5 * 60
+# Names of new objects to log for each kind.
+_NAMES = 50
+_DEVICE_ROLES = {"content_types": "dcim.device"}
 _OUTCOME_LABELS = {
     "created": "Created",
     "updated": "Updated",
@@ -288,6 +295,89 @@ class AciPopulateFabricJob(_CollectionJob):
         return output
 
 
+class AciMapFabricJob(Job):
+    """Link a fabric to Nautobot's own objects, as the Mapping Checklist does."""
+
+    fabric = ObjectVar(model=Fabric, description="Fabric to link.")
+    areas = MultiChoiceVar(
+        choices=[(spec.key, spec.title) for spec in AREA_SPECS],
+        required=False,
+        description="What to work on. Leave empty for everything.",
+    )
+    create = BooleanVar(
+        default=False,
+        label="Create Missing Objects",
+        description="Also create Nautobot objects that don't exist yet. Without this, existing ones are only linked.",
+    )
+    vrf_namespace = ObjectVar(
+        model=Namespace,
+        required=False,
+        label="Namespace For New VRFs",
+        description="Not used for ACI tenants that have a namespace already. Without one, no VRF is created.",
+    )
+    namespace = ObjectVar(
+        model=Namespace,
+        required=False,
+        label="Namespace For Other Addresses",
+        description="For addresses whose VRF is not linked. The default is that of the discovery source.",
+    )
+    vlan_group_location = ObjectVar(
+        model=Location,
+        required=False,
+        label="Location Of New VLAN Groups",
+        query_params={"content_type": "ipam.vlangroup"},
+    )
+    device_location = ObjectVar(
+        model=Location,
+        required=False,
+        label="Location Of New Devices",
+        query_params={"content_type": "dcim.device"},
+    )
+    leaf_role = ObjectVar(model=Role, required=False, label="Role Of New Leaf Switches", query_params=_DEVICE_ROLES)
+    spine_role = ObjectVar(model=Role, required=False, label="Role Of New Spine Switches", query_params=_DEVICE_ROLES)
+    controller_role = ObjectVar(model=Role, required=False, label="Role Of New APICs", query_params=_DEVICE_ROLES)
+    dryrun = DryRunVar(default=True, label="Dry Run", description="Report what would change without saving anything.")
+
+    class Meta:
+        """Meta attributes."""
+
+        name = "ACI: Link Fabric To Nautobot Objects"
+        description = (
+            "Link the switches, VRFs, VLANs, addresses and ports of a fabric to the Nautobot objects that match "
+            "exactly, and create missing ones on request. Never overwrites or deletes anything."
+        )
+        has_sensitive_variables = False
+        dryrun_default = True
+        soft_time_limit = COLLECTION_SOFT_TIME_LIMIT
+        time_limit = COLLECTION_TIME_LIMIT
+
+    def run(  # pylint: disable=arguments-differ
+        self,
+        *,
+        fabric: Fabric,
+        areas: list[str] | None = None,
+        create: bool = False,
+        dryrun: bool = True,
+        **choices: Any,
+    ) -> dict[str, Any]:
+        """Link the fabric with the current user's permissions."""
+        chosen = {"areas": areas} if areas else {}
+        options = mapping_options(fabric, create=create, **chosen, **choices)
+        self.logger.info("Comparing %s with Nautobot.", fabric, extra={"object": fabric})
+        result = map_fabric(self.user, fabric, options, dry_run=dryrun)
+        for name, count in sorted(result.counts.items()):
+            self.logger.info("%s: %d", name[:1].upper() + name[1:], count)
+        for kind, names in result.created.items():
+            self.logger.info("New %s: %s", kind, ", ".join(names[:_NAMES]) + (" ..." if len(names) > _NAMES else ""))
+        for note in result.notes:
+            self.logger.warning("%s", note)
+        if not result.counts:
+            self.logger.info("Nothing to change.")
+        if dryrun:
+            self.logger.info("Preview only: nothing was saved. Run again without Dry Run to save.")
+        return {"dry_run": dryrun, "counts": dict(sorted(result.counts.items())), "left_out": len(result.notes)}
+
+
 class AciRetentionCleanupJob(Job):
     """Purge superseded snapshots, closed findings, unused drafts, and expired endpoint samples."""
 
@@ -322,5 +412,6 @@ register_jobs(
     AciTestSourceJob,
     AciCollectSourceJob,
     AciPopulateFabricJob,
+    AciMapFabricJob,
     AciRetentionCleanupJob,
 )
