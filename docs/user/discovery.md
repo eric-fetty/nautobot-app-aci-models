@@ -68,31 +68,49 @@ Both are off until an administrator turns them on.
 
 ## Step 4: Add a discovery source
 
-A discovery source connects one fabric to one APIC cluster.
+A discovery source connects one fabric to one APIC cluster. You do not have to add the fabric first: the APIC says what its fabric is called, and the [first connection](#where-the-fabric-comes-from) creates it.
 
-1. If the fabric is not in Nautobot yet, add it under **Cisco ACI > Fabrics**. It needs only a key, a display name, and a cluster kind. Leave the rest blank: the job fills in the release, fabric ID, infrastructure VLAN, and AS number. It never changes a value that you entered.
-2. Go to **Cisco ACI > Discovery Sources** and add a source:
+Go to **Cisco ACI > Discovery Sources** and add a source:
 
-    | Field | Value |
-    | --- | --- |
-    | Source Name | For example, `North APIC` |
-    | Root Kind | `Fabric` |
-    | Fabric | The fabric to fill |
-    | Adapter Profile | The APIC release, such as `Cisco APIC 6.0(x)` |
-    | Primary External Integration | The integration from step 2 |
-    | HA Peer Integrations | Integrations for the other APICs, if you added any |
-    | Expected Cluster / Controller Identity | Optional. The APIC's fabric domain name. Runs stop if a different cluster answers |
-    | Datasets | Leave empty to read everything population needs |
+| Field | Value |
+| --- | --- |
+| Source Name | For example, `North APIC` |
+| Root Kind | `Fabric` |
+| Fabric | Leave blank. Choose one only if you already [designed this fabric](app_getting_started.md) under another name |
+| Adapter Profile | The APIC release, such as `Cisco APIC 6.0(x)` |
+| Primary External Integration | The integration from step 2 |
+| HA Peer Integrations | Integrations for the other APICs, if you added any |
+| Expected Cluster / Controller Identity | Leave blank. The first connection fills in the APIC's fabric domain name, and later runs stop if a different cluster answers |
+| Datasets | Leave empty to read everything population needs |
 
 The source page lists anything still missing. When every step is done, the list goes away.
 
-![New discovery source with one setup step left](../images/discovery-source-setup.png)
+![New discovery source without a fabric, waiting for its first connection](../images/discovery-source-setup.png)
 
 ## Step 5: Test the connection
 
-Select **Test Connection**, then **Run Job Now**. The job log should say that the source was verified, and show the APIC version. Nothing is imported.
+Select **Test Connection**, then **Run Job Now**. The job log should say that the source was verified, and show the APIC version. The first test also finds or creates the fabric, and links it to the source. Nothing else is imported.
 
 If it fails, see [Troubleshooting](troubleshooting.md#discovery-problems).
+
+### Where the fabric comes from
+
+The first connection settles the fabric, whether you test, compare, or populate. The app looks for a fabric that is linked to the same Nautobot controller, or whose key or display name is the APIC's fabric domain name.
+
+| In Nautobot | What happens |
+| --- | --- |
+| No such fabric | A new one is created. Its display name is the fabric domain name, its key is made from that name, and its status is **Active**. Release and fabric ID come from the APIC |
+| Exactly one, without a discovery source | The source uses it. Nothing that you entered is changed |
+| More than one, one that another source reads, or one with a different fabric ID or controller | The run stops and says which. Edit the source and choose the fabric yourself |
+
+Population then fills in the infrastructure VLAN and AS number, and any other blank value of the fabric. It never changes a value that you entered.
+
+Creating a fabric needs permission to add and view it. The run uses the permissions of the person who started it, or who saved the schedule.
+
+If exactly one Nautobot controller uses the source's external integrations, the fabric is linked to it, unless either already has another link.
+
+!!! note "Two fabrics with the same name"
+    APIC suggests the same fabric name to everyone during its setup, so two of your fabrics can share it. The second source then stops with `FABRIC_IN_USE`. Add a fabric with its own key under **Cisco ACI > Fabrics**, and choose it on the second source.
 
 ## Step 6: Preview
 
@@ -103,6 +121,8 @@ If it fails, see [Troubleshooting](troubleshooting.md#discovery-problems).
 ![Populate job form with Dry Run selected](../images/discovery-populate-form.png)
 
 The job log lists how many records of each type would be created, and a warning for anything that cannot be imported. The preview makes every change and then undoes it, so the numbers are exact as long as the APIC does not change in between. It takes about as long as the real run.
+
+A preview never adds a fabric. If you skip step 5, the log says which fabric a real run would create or use, and nothing is kept, not even the collection run.
 
 ![Job result of a preview](../images/discovery-preview-result.png)
 

@@ -16,13 +16,19 @@ from nautobot_aci_models.permissions import can_manage_source
 from nautobot_aci_models.services.approvals import approval_obstacle
 from nautobot_aci_models.services.deployer import deploy_change, is_current_request
 from nautobot_aci_models.services.planner import draft_change
-from nautobot_aci_models.services.population import OUTCOMES, populate_from_run
+from nautobot_aci_models.services.population import (
+    OUTCOMES,
+    PopulationResult,
+    populate_from_run,
+    preview_first_run,
+)
 from nautobot_aci_models.services.reconciliation import (
     collect_source_snapshot,
     purge_expired_data,
     test_source_connection,
 )
-from nautobot_aci_models.services.transport import build_source_transport
+from nautobot_aci_models.services.source_fabric import SourceFabricError
+from nautobot_aci_models.services.transport import TransportError, build_source_transport
 
 WAITING_STATUSES = (ChangeStatusChoices.AWAITING_APPROVAL, ChangeStatusChoices.SCHEDULED)
 # Large fabrics hold tens of thousands of objects; Nautobot's default limit is 5 minutes.
@@ -58,10 +64,21 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
             )
         return source
 
-    def collect(self, source: Source, scope_key: str = "all") -> SyncRun:
+    def collect(self, source: Source, scope_key: str = "all", *, connect: bool = True) -> SyncRun:
         """Read the controller and store the snapshot."""
         self.logger.info("Reading %s. Nothing on the controller is changed.", source.name)
-        run = collect_source_snapshot(source, build_source_transport(source), user=self.user, scope_key=scope_key)
+        try:
+            run = collect_source_snapshot(
+                source,
+                build_source_transport(source),
+                user=self.user,
+                scope_key=scope_key,
+                connect=connect,
+                log=self.logger.info,
+            )
+        except SourceFabricError as exc:
+            self.logger.error("%s", exc.message)
+            raise
         SyncRun.objects.filter(pk=run.pk).update(job_result=self.job_result)
         if run.status == SyncRunStatusChoices.FAILED:
             self.fail("Collection failed (%s): %s", run.error_code, run.summary.get("error", ""))
@@ -89,7 +106,24 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
 
     def populate(self, run: SyncRun, *, dry_run: bool, tenants: list[str] | None = None) -> dict[str, Any]:
         """Create and refresh discovered records, log the detail, and return the totals."""
-        result = populate_from_run(self.user, run, dry_run=dry_run, tenants=tenants, progress=self.logger.info)
+        return self.report(
+            populate_from_run(self.user, run, dry_run=dry_run, tenants=tenants, progress=self.logger.info)
+        )
+
+    def preview_first(self, source: Source, tenants: list[str]) -> dict[str, Any]:
+        """Log what the first run of a source without a fabric would create, without saving a fabric or a run."""
+        self.logger.info("Reading %s. Nothing on the controller is changed.", source.name)
+        try:
+            result = preview_first_run(
+                self.user, source, build_source_transport(source), tenants=tenants, progress=self.logger.info
+            )
+        except TransportError as exc:
+            self.fail("Preview failed (%s): %s", exc.code, exc.message)
+            return {"run_id": None, "status": SyncRunStatusChoices.FAILED}
+        return {"run_id": None, "status": SyncRunStatusChoices.COMPLETE, "population": self.report(result)}
+
+    def report(self, result: PopulationResult) -> dict[str, Any]:
+        """Log the outcome of a population or preview, and return the totals."""
         for outcome in OUTCOMES:
             counts = getattr(result, outcome)
             if counts:
@@ -100,9 +134,9 @@ class _CollectionJob(Job):  # pylint: disable=abstract-method
             self.logger.info("Nautobot inventory: %s", detail)
         for finding in result.findings:
             self.logger.warning("%s", finding.message, extra={"grouping": finding.code})
-        if dry_run:
+        if result.dry_run:
             self.logger.info("Preview only: nothing was saved. Run again without Dry Run to save.")
-        return {"dry_run": dry_run, **result.totals(), "findings": len(result.findings)}
+        return {"dry_run": result.dry_run, **result.totals(), "findings": len(result.findings)}
 
 
 class AciDraftChangeJob(Job):
@@ -196,7 +230,8 @@ class AciTestSourceJob(Job):
 
         name = "ACI: Test Read-Only Discovery Source"
         description = (
-            "Authenticate read-only against a configured Source and verify cluster identity without importing."
+            "Authenticate read-only against a configured Source and verify cluster identity without importing. "
+            "The first test of an APIC source also finds or creates its fabric."
         )
         has_sensitive_variables = False
 
@@ -207,7 +242,13 @@ class AciTestSourceJob(Job):
             raise ValueError("Source is required.")
         if not can_manage_source(self.user, source):
             raise PermissionError("User lacks change permission on Source or view permission on its root.")
-        result = test_source_connection(source, build_source_transport(source))
+        try:
+            result = test_source_connection(
+                source, build_source_transport(source), user=self.user, log=self.logger.info
+            )
+        except SourceFabricError as exc:
+            self.logger.error("%s", exc.message)
+            raise
         self.logger.info("Verified source %s (version=%s).", source.name, result.get("version", ""))
         return result
 
@@ -226,7 +267,7 @@ class AciCollectSourceJob(_CollectionJob):
         name = "ACI: Collect Read-Only Controller Snapshot"
         description = (
             "Read a controller and compare it with Nautobot. Existing records change only when the source has "
-            "Populate After Collection turned on."
+            "Populate After Collection turned on. The first run of an APIC source also finds or creates its fabric."
         )
         is_singleton = True
         has_sensitive_variables = False
@@ -279,11 +320,13 @@ class AciPopulateFabricJob(_CollectionJob):
         """Collect a fresh snapshot and populate from it."""
         del args, kwargs
         source = self.check_access(source)
-        run = self.collect(source)
+        names = [name.strip() for name in (tenants or "").split(",") if name.strip()]
+        if dryrun and source.awaits_fabric:
+            return self.preview_first(source, names)
+        run = self.collect(source, connect=not dryrun)
         output = {"run_id": str(run.pk), "status": run.status, "object_count": run.object_count}
         if run.status == SyncRunStatusChoices.FAILED:
             return output
-        names = [name.strip() for name in (tenants or "").split(",") if name.strip()]
         output["population"] = self.populate(run, dry_run=dryrun, tenants=names)
         return output
 

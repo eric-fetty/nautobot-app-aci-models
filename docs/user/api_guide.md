@@ -280,7 +280,7 @@ To take over a whole tenant, it is easier to [put Nautobot in charge](what_chang
 | `GET changes/{id}/ticket/` | Write-up for a ticket, in Markdown | `200` |
 | `GET fabric-events/` | What changed on the fabric, with filters | `200` |
 | `GET fabrics/{id}/design/`, `GET orchestrators/{id}/design/` | Download a design | `200` |
-| `POST sources/{id}/test/` | Test a discovery source | `200` |
+| `POST sources/{id}/test/` | Test a discovery source. The first test finds or creates its fabric, and returns its key | `200` |
 | `POST sources/{id}/collect/` | Read the controller and compare. Responds when finished | `202` |
 | `GET runs/{id}/` | Read a discovery run | `200` |
 | `POST runs/{id}/adoption-preview/` | List records a run could track or adopt | `200` |

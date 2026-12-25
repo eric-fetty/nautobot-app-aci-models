@@ -191,6 +191,12 @@ class ApicTransportTests(TransportTestCase):
                 "PAGE_LIMIT_EXCEEDED", lambda: ApicHttpsTransport([integration()]).fetch_dataset_pages("tenant")
             )
 
+    def test_connection_reports_what_the_apic_calls_its_fabric(self) -> None:
+        attributes = {"fabricDomain": "East DC", "version": "6.0(9d)", "fabricId": "7"}
+        self.respond = lambda method, url: {"totalCount": "1", "imdata": [{"topSystem": {"attributes": attributes}}]}
+        result = ApicHttpsTransport([integration()]).test_connection()
+        self.assertEqual((result["identity"], result["version"], result["fabric_id"]), ("East DC", "6.0(9d)", 7))
+
     def test_identity_must_be_reported_and_match(self) -> None:
         self.assert_code(
             "IDENTITY_MISMATCH", ApicHttpsTransport([integration()], expected_identity="west").test_connection

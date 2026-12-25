@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,17 +21,24 @@ from nautobot_aci_models.intent.canonical import canonical_json_bytes, canonical
 from nautobot_aci_models.intent.codes import REMEDIATION_GUIDE, FindingCode, FindingItem, FindingSeverity
 from nautobot_aci_models.intent.graph import sort_records_topologically
 from nautobot_aci_models.intent.registry import DISCOVERED_MAY_LACK, RECORD_SCHEMAS, extract_record_dependencies
-from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Fabric, Finding, Ownership, SyncRun
+from nautobot_aci_models.models import INTENT_MODEL_REGISTRY, Fabric, Finding, Ownership, Source, SyncRun
 from nautobot_aci_models.permissions import can_manage_source, has_model_perm, user_can_access_object
 from nautobot_aci_models.services.core_inventory import CoreInventory
 from nautobot_aci_models.services.planner import CoreAliasResolver, apply_record_operation
 from nautobot_aci_models.services.reconciliation import (
     MetadataStamper,
     build_snapshot_records,
+    choose_datasets,
     compare_record,
+    connect_source,
     load_local_objects,
+    read_snapshot,
     source_metadata_label,
+    start_run,
+    store_snapshot,
 )
+from nautobot_aci_models.services.source_fabric import CREATED
+from nautobot_aci_models.services.transport import BaseControllerTransport
 
 PROGRESS_INTERVAL = 500
 # Findings that describe why part of a controller configuration could not be imported.
@@ -188,6 +196,63 @@ def populate_from_run(
     return result
 
 
+def preview_first_run(
+    user: Any,
+    source: Source,
+    transport: BaseControllerTransport,
+    *,
+    tenants: list[str] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> PopulationResult:
+    """Say what the first population of a source without a fabric would create, and save nothing at all.
+
+    The controller is read first, so the transaction that is rolled back does not wait for the network.
+
+    Args:
+        user: User whose permissions apply.
+        source: APIC source that has no fabric yet.
+        transport: Client for its controller.
+        tenants: Limit tenant records to these tenants and ``common``; all tenants when empty.
+        progress: Optional callback that receives progress messages.
+
+    Returns:
+        The same counts and findings that a real run would give.
+
+    Raises:
+        TransportError: When the controller cannot be read, or the source cannot be given a fabric.
+        PopulationError: When the snapshot or the user's permissions do not allow a population.
+    """
+    remote: dict[str, Any] = {}
+    # Work on copies, because the fabric they refer to is gone after the rollback.
+    draft = Source.objects.get(pk=source.pk)
+    datasets = choose_datasets(draft)
+
+    def _connected(connection_result: dict[str, Any]) -> None:
+        remote.update(connection_result)
+        if draft.fabric is None:
+            with contextlib.suppress(_Rollback), transaction.atomic():
+                connect_source(user, draft, remote)
+                raise _Rollback
+
+    try:
+        snapshot = read_snapshot(draft, transport, datasets, "all", on_connect=_connected)
+    finally:
+        transport.close()
+    if progress:
+        progress(f"Read {len(snapshot.observations)} objects in {snapshot.page_count} pages.")
+    with contextlib.suppress(_Rollback), transaction.atomic():
+        draft = Source.objects.get(pk=source.pk)
+        action = connect_source(user, draft, remote)
+        if progress:
+            verb = "create" if action == CREATED else "use the existing"
+            progress(f"A real run would {verb} fabric {draft.fabric}.")
+        run = start_run(draft, datasets, "all", user=user)
+        store_snapshot(run, snapshot)
+        result = populate_from_run(user, run, dry_run=True, tenants=tenants, progress=progress)
+        raise _Rollback
+    return result
+
+
 def _select(record_set: RecordSet, tenants: set[str]) -> list[IntentRecord]:
     """Return the records to write, in dependency order."""
     records = record_set.records
@@ -231,7 +296,7 @@ def _writable_types(user: Any, records: list[IntentRecord]) -> set[str]:
         rtype
         for rtype in types
         if has_model_perm(user, INTENT_MODEL_REGISTRY[rtype], "change")
-        # The fabric always exists already.
+        # The source's first connection settled the fabric.
         and (rtype == "Fabric" or has_model_perm(user, INTENT_MODEL_REGISTRY[rtype], "add"))
     }
     if types and not writable - {"Fabric"}:

@@ -78,7 +78,7 @@ def source_readiness(source: Source) -> list[dict[str, Any]]:
     populate = _collection_job("AciPopulateFabricJob")
     is_apic = source.adapter_profile in AdapterProfileChoices.APIC_PROFILES
     job = populate if is_apic else _collection_job("AciCollectSourceJob")
-    return [
+    steps = [
         {
             "label": "External integration with a secrets group",
             "done": bool(integration and integration.secrets_group_id),
@@ -99,11 +99,22 @@ def source_readiness(source: Source) -> list[dict[str, Any]]:
         },
         {
             "label": "Connection tested",
-            "done": source.last_tested_at is not None,
+            # A complete run proves the same thing.
+            "done": source.last_tested_at is not None or source.last_success_at is not None,
             "hint": "Use Test Connection.",
             "url": None,
         },
     ]
+    if is_apic:
+        steps.append(
+            {
+                "label": "Fabric found or created",
+                "done": not source.awaits_fabric,
+                "hint": "The first connection does this for you. There is nothing to fill in.",
+                "url": None,
+            }
+        )
+    return steps
 
 
 def population_rows(run: SyncRun, user: Any) -> list[dict[str, Any]]:
