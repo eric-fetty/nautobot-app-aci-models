@@ -23,6 +23,7 @@ from nautobot.ipam.models import Namespace
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, BindingModeChoices, DomainKindChoices, ImmediacyChoices
+from nautobot_aci_models.filter_forms import build_filter_form
 from nautobot_aci_models.intent.canonical import CanonicalCodecError, normalize_ip_interface
 from nautobot_aci_models.models import (
     STATUS_BEARING_MODELS,
@@ -122,37 +123,6 @@ def _build_model_form(spec: ModelRouteSpec) -> type[NautobotModelForm]:
     )
 
 
-def _build_filter_form(spec: ModelRouteSpec) -> type[NautobotFilterForm]:
-    """Build a ``NautobotFilterForm`` subclass with explicit acronym labels.
-
-    Args:
-        spec: ``ModelRouteSpec``.
-
-    Returns:
-        Concrete ``NautobotFilterForm`` subclass.
-    """
-    model_cls = spec.model
-    attrs: dict[str, object] = {
-        "__module__": __name__,
-        "__doc__": f"Filter form for {model_cls._meta.verbose_name}.",
-        "model": model_cls,
-        "q": forms.CharField(required=False, label="Search"),
-    }
-    if hasattr(model_cls, "authority"):
-        attrs["authority"] = forms.ChoiceField(
-            required=False,
-            label="Authority",
-            choices=[
-                ("", "---------"),
-                ("local", "Local"),
-                ("discovered", "Discovered"),
-                ("orchestrated", "Orchestrated"),
-                ("system", "System"),
-            ],
-        )
-    return type(f"{model_cls.__name__}FilterForm", (NautobotFilterForm,), attrs)
-
-
 def _build_bulk_edit_form(spec: ModelRouteSpec) -> type[NautobotBulkEditForm]:
     """Build a ``NautobotBulkEditForm`` subclass for ``spec.model``.
 
@@ -186,7 +156,7 @@ BULK_FORMS_BY_MODEL: dict[type, type[NautobotBulkEditForm]] = {}
 
 for _spec in MODEL_ROUTE_SPECS:
     _mf = _build_model_form(_spec)
-    _ff = _build_filter_form(_spec)
+    _ff = build_filter_form(_spec)
     _bf = _build_bulk_edit_form(_spec)
     FORMS_BY_MODEL[_spec.model] = _mf
     FILTER_FORMS_BY_MODEL[_spec.model] = _ff
