@@ -154,7 +154,11 @@ MODEL_ROUTE_SPECS: tuple[ModelRouteSpec, ...] = (
         ControllerMember, "controller-members", "Fabrics & Paths", False, ("fabric__key", "role", "description")
     ),
     ModelRouteSpec(
-        FabricNode, "fabric-nodes", "Fabrics & Paths", False, ("name", "node_id", "fabric__key", "planned_serial", "tep")
+        FabricNode,
+        "fabric-nodes",
+        "Fabrics & Paths",
+        False,
+        ("name", "node_id", "fabric__key", "planned_serial", "tep"),
     ),
     ModelRouteSpec(NodeLink, "node-links", "Fabrics & Paths", False, ("endpoint_a", "endpoint_b", "role")),
     ModelRouteSpec(
