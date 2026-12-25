@@ -50,7 +50,9 @@ An ACI tenant is a container for policy on one fabric. A Nautobot tenant records
 
 ### Can I rename a fabric key?
 
-No. The key identifies the fabric and everything in it. You can change the display name at any time.
+No. The key identifies the fabric and everything in it. You can change the display name at any time, and the key stays as it is.
+
+The key is filled in from the display name when you create the fabric, and you can type another one before you save. The same goes for the keys of orchestrators, sites, and other Multi-Site records.
 
 ### Why does the checklist say "Unmapped Draft"?
 

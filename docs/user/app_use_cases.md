@@ -33,7 +33,7 @@ To fix this example, either add a VLAN block that includes 250, or change the bi
 
 ## Link ACI records to Nautobot inventory
 
-Linking lets people move between a device or VRF and its ACI role. Create the core record first, then edit the ACI record. Records in a tenant that follows the APIC are read-only, so [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of it before you link them. For switches and ports, [adopt the record](api_guide.md#track-or-adopt-discovered-records).
+Linking lets people move between a device or VRF and its ACI role. Edit the ACI record and choose the core record. If it does not exist yet, create it with the **+** next to the list. The filter button next to that searches by more than the name. Records in a tenant that follows the APIC are read-only, so [put Nautobot in charge](what_changed.md#choose-who-is-in-charge) of it before you link them. For switches and ports, [adopt the record](api_guide.md#track-or-adopt-discovered-records).
 
 | To link | Edit this ACI record | Set this field |
 | --- | --- | --- |

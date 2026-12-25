@@ -33,6 +33,7 @@
             <div class="d-flex gap-8"><button type="submit" class="btn btn-primary">Review as a change</button><a class="btn btn-secondary" href="{% url 'plugins:nautobot_aci_models:copy' %}">Start over</a></div>
         </form>
     {% endif %}
+    {% include "nautobot_aci_models/inc/inline_modal.html" %}
 {% endblock %}
 {% block javascript %}
     {{ block.super }}

@@ -87,7 +87,7 @@ topology/pod-1/paths-101/pathep-[eth1/7]
 | Term | Meaning |
 | --- | --- |
 | **Intent** | What you want the fabric to look like, as recorded in Nautobot |
-| **Fabric key** | A short, permanent name such as `east`. It cannot be changed later |
+| **Fabric key** | A short, permanent name such as `east`. It is made from the display name, and cannot be changed later |
 | **Intent document** | A JSON file that describes a fabric. The format is called `nautobot-aci/intent/v1` |
 | **Recipe** | A shortcut that expands a few inputs into many records |
 | **Change** | One reviewed piece of work, from draft to deployed. See [Change Your Fabric](changes.md) |

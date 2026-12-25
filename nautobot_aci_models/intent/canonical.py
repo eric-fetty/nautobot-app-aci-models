@@ -41,16 +41,18 @@ def validate_slug_key(value: str, field_name: str = "key") -> str:
     return value
 
 
-def make_slug_key(text: str) -> str:
+def make_slug_key(text: str, suffix: str = "") -> str:
     """Return a slug key for a display name, using the same rules as Nautobot's own slugs.
 
     Args:
-        text: Name to convert, such as ``DFW ACI 1.0``.
+        text: Name to convert, such as ``East DC 1.0``.
+        suffix: Text to end the key with, which the name makes room for.
 
     Returns:
         Key that ``validate_slug_key`` accepts, or an empty string when the name has no usable characters.
     """
-    return slugify(text.replace(".", "-"))[:_MAX_SLUG_LENGTH].strip("-_")
+    slug = slugify(text.replace(".", "-"))[: _MAX_SLUG_LENGTH - len(suffix)].strip("-_")
+    return f"{slug}{suffix}" if slug else ""
 
 
 def validate_aci_name(value: str, field_name: str = "name", allow_empty: bool = False) -> str:

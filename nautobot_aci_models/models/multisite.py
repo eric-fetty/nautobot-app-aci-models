@@ -7,6 +7,7 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from nautobot.apps.models import extras_features
 
 from nautobot_aci_models.choices import (
     AddressFamilyChoices,
@@ -33,7 +34,6 @@ from nautobot_aci_models.models.base import (
     clean_aci_name,
     clean_ip_address,
     clean_ip_interface,
-    clean_slug_key,
     clean_strict_prefix,
     ensure_exactly_one,
     ensure_same_fabric,
@@ -45,8 +45,9 @@ class RemoteLocation(AciFabricScopedModel):
     """Remote Leaf physical location paired with a logical parent Pod (never creates an artificial Pod)."""
 
     intent_type = "RemoteLocation"
+    key_source = ("name",)
 
-    key = models.CharField(max_length=63, verbose_name="Remote Location Key")
+    key = models.CharField(max_length=63, blank=True, verbose_name="Remote Location Key")
     name = models.CharField(max_length=255, verbose_name="Remote Location Name")
     parent_pod = models.ForeignKey(
         to="nautobot_aci_models.Pod",
@@ -94,9 +95,7 @@ class RemoteLocation(AciFabricScopedModel):
         return ["RemoteLocation", ["Fabric", self.fabric.key], self.key]
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and name."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the name, which the key is made from."""
         if self.name is not None:
             self.name = clean_aci_name(self.name, "name")
         super().clean_fields(exclude=exclude)
@@ -151,12 +150,14 @@ class ResiliencyGroup(AciFabricScopedModel):
         super().clean_fields(exclude=exclude)
 
 
+@extras_features("statuses")
 class Orchestrator(AciRootModel):
     """Multi-Site orchestrator root (Cisco NDO or Unified Nexus Dashboard)."""
 
     intent_type = "Orchestrator"
+    key_source = ("display_name",)
 
-    key = models.CharField(max_length=63, unique=True, verbose_name="Orchestrator Key")
+    key = models.CharField(max_length=63, blank=True, unique=True, verbose_name="Orchestrator Key")
     display_name = models.CharField(max_length=255, verbose_name="Display Name")
     manager = models.CharField(
         max_length=16,
@@ -201,9 +202,7 @@ class Orchestrator(AciRootModel):
         return ["Orchestrator", self.key]
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and display name."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the display name, which the key is made from."""
         if self.display_name is not None:
             self.display_name = clean_aci_name(self.display_name, "display_name")
         super().clean_fields(exclude=exclude)
@@ -213,8 +212,9 @@ class CloudSite(AciOrchestratorScopedModel):
     """Cloud Network Controller / public cloud site without fabricated physical pods or switches."""
 
     intent_type = "CloudSite"
+    key_source = ("provider", "account_ref")
 
-    key = models.CharField(max_length=63, verbose_name="Cloud Site Key")
+    key = models.CharField(max_length=63, blank=True, verbose_name="Cloud Site Key")
     provider = models.CharField(
         max_length=16, choices=CloudProviderChoices, default=CloudProviderChoices.AWS, verbose_name="Cloud Provider"
     )
@@ -254,12 +254,6 @@ class CloudSite(AciOrchestratorScopedModel):
     def get_intent_key(self) -> list[Any]:
         """Return canonical CloudSite key."""
         return ["CloudSite", ["Orchestrator", self.orchestrator.key], self.key]
-
-    def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
-        super().clean_fields(exclude=exclude)
 
 
 class CloudMapping(AciOrchestratorScopedModel):
@@ -314,8 +308,9 @@ class ExternalDomain(AciFabricScopedModel):
     """Explicit external domain handoff (EVPN BGW, GOLF, SD-Access, SR-MPLS, legacy DCI); inventory-only outside ACI."""
 
     intent_type = "ExternalDomain"
+    key_source = ("external_identifier",)
 
-    key = models.CharField(max_length=63, verbose_name="External Domain Key")
+    key = models.CharField(max_length=63, blank=True, verbose_name="External Domain Key")
     kind = models.CharField(
         max_length=20,
         choices=ExternalDomainKindChoices,
@@ -352,9 +347,7 @@ class ExternalDomain(AciFabricScopedModel):
         return ["ExternalDomain", ["Fabric", self.fabric.key], self.key]
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and external identifier."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the external identifier, which the key is made from."""
         if self.external_identifier is not None:
             self.external_identifier = clean_aci_name(self.external_identifier, "external_identifier")
         super().clean_fields(exclude=exclude)
@@ -450,8 +443,9 @@ class Site(AciOrchestratorScopedModel):
     """Site registered under an Orchestrator (backing exactly one ACI Fabric, CloudSite, or ExternalDomain)."""
 
     intent_type = "Site"
+    key_source = ("display_name",)
 
-    key = models.CharField(max_length=63, verbose_name="Site Key")
+    key = models.CharField(max_length=63, blank=True, verbose_name="Site Key")
     display_name = models.CharField(max_length=255, verbose_name="Site Display Name")
     external_id = models.CharField(max_length=128, blank=True, default="", verbose_name="Orchestrator External Site ID")
     site_number = models.PositiveIntegerField(null=True, blank=True, verbose_name="Numeric Site ID")
@@ -504,9 +498,7 @@ class Site(AciOrchestratorScopedModel):
         return ["Site", ["Orchestrator", self.orchestrator.key], self.key]
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and display name."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the display name, which the key is made from."""
         if self.display_name is not None:
             self.display_name = clean_aci_name(self.display_name, "display_name")
         super().clean_fields(exclude=exclude)
@@ -1092,8 +1084,9 @@ class OrchestratedTenant(AciOrchestratorScopedModel):
     """Multi-Site tenant identity mapped explicitly onto participating Sites."""
 
     intent_type = "OrchestratedTenant"
+    key_source = ("policy_name",)
 
-    key = models.CharField(max_length=63, verbose_name="Orchestrated Tenant Key")
+    key = models.CharField(max_length=63, blank=True, verbose_name="Orchestrated Tenant Key")
     policy_name = models.CharField(max_length=255, verbose_name="Policy Tenant Name")
 
     class Meta:
@@ -1116,9 +1109,7 @@ class OrchestratedTenant(AciOrchestratorScopedModel):
         return ["OrchestratedTenant", ["Orchestrator", self.orchestrator.key], self.key]
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and policy name."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the policy name, which the key is made from."""
         if self.policy_name is not None:
             self.policy_name = clean_aci_name(self.policy_name, "policy_name")
         super().clean_fields(exclude=exclude)

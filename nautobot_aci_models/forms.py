@@ -10,6 +10,7 @@ from nautobot.apps.forms import (
     BootstrapMixin,
     DynamicModelChoiceField,
     DynamicModelMultipleChoiceField,
+    EmbeddedActionsFormMixin,
     NautobotBulkEditForm,
     NautobotFilterForm,
     NautobotModelForm,
@@ -23,6 +24,7 @@ from nautobot.ipam.models import Namespace
 
 from nautobot_aci_models.adapters import get_adapter
 from nautobot_aci_models.choices import AdapterProfileChoices, BindingModeChoices, DomainKindChoices, ImmediacyChoices
+from nautobot_aci_models.form_fields import AciModelForm, build_form_field
 from nautobot_aci_models.intent.canonical import CanonicalCodecError, normalize_ip_interface
 from nautobot_aci_models.models import (
     STATUS_BEARING_MODELS,
@@ -107,17 +109,28 @@ def _build_model_form(spec: ModelRouteSpec) -> type[NautobotModelForm]:
     model_cls = spec.model
     # Operational records are written by workflows; closing a finding is the only edit users make to them.
     fields: object = ["resolved"] if model_cls is Finding else "__all__"
-    meta_cls = type("Meta", (), {"model": model_cls, "fields": fields, "exclude": ["authority"]})
+    meta_cls = type(
+        "Meta",
+        (),
+        {
+            "model": model_cls,
+            "fields": fields,
+            "exclude": ["authority"],
+            "formfield_callback": staticmethod(build_form_field),
+        },
+    )
     if model_cls is Source:
         # Written by connection tests and collection runs.
         meta_cls.exclude = ["last_success_at", "last_tested_at", "last_verified_version"]
     return type(
         f"{model_cls.__name__}Form",
-        (_SourceFormMixin, NautobotModelForm) if model_cls is Source else (NautobotModelForm,),
+        (_SourceFormMixin, AciModelForm) if model_cls is Source else (AciModelForm,),
         {
             "__module__": __name__,
             "__doc__": f"Create/edit form for {model_cls._meta.verbose_name}.",
             "Meta": meta_cls,
+            # The scope decides what the other pickers offer, and the name suggests the key.
+            "field_order": (getattr(model_cls, "scope_field", ""), *getattr(model_cls, "key_source", ()), "key"),
         },
     )
 
@@ -261,8 +274,13 @@ class AciSettingsForm(forms.Form):
     )
 
 
-class NetworkSegmentWizardForm(BootstrapMixin, forms.Form):
+class NetworkSegmentWizardForm(BootstrapMixin, EmbeddedActionsFormMixin, forms.Form):
     """Design Wizard form that places one network on existing fabric ports."""
+
+    class Meta:
+        """Pickers that can create what is missing. A new fabric has no switches yet, so it would be of no use here."""
+
+        embedded_create = ("domain", "paths")
 
     WHERE_FIELDS = ("fabric", "domain", "paths")
     NETWORK_FIELDS = ("tenant", "context", "application", "segment", "bd_name", "epg_name")

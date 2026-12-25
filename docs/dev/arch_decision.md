@@ -42,6 +42,8 @@ This replaces the original decision that the app never writes to a controller, a
 
 **Why:** The app has more than 100 models. Generating these keeps them consistent and avoids thousands of lines of repeated code.
 
+**Keys:** Nautobot's `AutoSlugField` fills a slug while saving, which is too late here, because a record's identity is computed from its key and checked before that. `fill_key()` in `models/base.py` therefore does it during validation, by the same rules. The form has its own script for the same reason: Nautobot's suggests `a1_east` where the server makes `1-east`, and does not work in inline forms.
+
 **Cost:** The classes are harder to find by searching, and pages are generic unless they are customized.
 
 ## 6. Unsupported objects block a deployment

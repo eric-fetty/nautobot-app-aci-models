@@ -7,6 +7,7 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from nautobot.apps.models import extras_features
 
 from nautobot_aci_models.choices import (
     AuthorityChoices,
@@ -35,17 +36,18 @@ from nautobot_aci_models.models.base import (
     AciRootModel,
     clean_aci_name,
     clean_ip_address,
-    clean_slug_key,
     ensure_same_fabric,
 )
 
 
+@extras_features("statuses")
 class Fabric(AciRootModel):
     """One APIC policy domain root (standalone or Multi-Pod)."""
 
     intent_type = "Fabric"
+    key_source = ("display_name",)
 
-    key = models.CharField(max_length=63, unique=True, verbose_name="Fabric Key")
+    key = models.CharField(max_length=63, blank=True, unique=True, verbose_name="Fabric Key")
     display_name = models.CharField(max_length=255, verbose_name="Display Name")
     controller = models.OneToOneField(
         to="dcim.Controller",
@@ -122,9 +124,7 @@ class Fabric(AciRootModel):
         return self.pods.count() > 1
 
     def clean_fields(self, exclude: Any = None) -> None:
-        """Validate slug key and display name before field validation."""
-        if self.key is not None:
-            self.key = clean_slug_key(self.key, "key")
+        """Validate the display name, which the key is made from."""
         if self.display_name is not None:
             self.display_name = clean_aci_name(self.display_name, "display_name")
         super().clean_fields(exclude=exclude)
