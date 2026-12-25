@@ -1,0 +1,5 @@
+Added filters for nearly every field to all list pages, with pickers that follow the chosen fabric.
+Added filters for the tenant, application, VRF, bridge domain, and L3Out that a record belongs to through its parent.
+Added yes/no filters for every optional relation, such as links to devices, VRFs, VLANs, interfaces, and prefixes.
+Added all other settings of a record as optional list columns.
+Added the IPAM VLAN column to the list of static path bindings.

@@ -1,0 +1,3 @@
+Changed list pages to link every related record, and the record's own name or number.
+Changed filters for related records to accept a name or key as well as an ID.
+Changed the trace, change, impact, overview, and settings pages to link the records they mention.

@@ -218,6 +218,9 @@ curl -sS -H "Authorization: Token ${NAUTOBOT_TOKEN}" \
   "${NAUTOBOT_URL}/api/plugins/nautobot-aci-models/static-bindings/?encap_vid=120"
 ```
 
+- Filters for related records accept an ID or a name, as in `?fabric=east&tenant=shop`. Names can repeat across fabrics, so add the fabric or use IDs. `null` finds records without one.
+- `tenant`, `application`, `context`, `bridge_domain`, and `l3out` also work on records that only belong to them through a parent, such as static bindings.
+- `has_device`, `has_vrf`, `has_vlan`, `has_controller`, `has_software_version`, `has_interface`, `has_prefix`, and `has_ip_address` tell whether a record is linked to Nautobot inventory, on record types that have such a link.
 - Endpoint names match the list page addresses, such as `fabrics/`, `tenants/`, `contexts/`, `bridge-domains/`, `endpoint-groups/`, and `contracts/`. Nautobot's API browser at `/api/docs/` lists them all.
 - When you create a child record, you must also send its `fabric` or `orchestrator` ID.
 - These requests save to Nautobot immediately, with no review. They never change a fabric, and are refused for records that follow a controller.
