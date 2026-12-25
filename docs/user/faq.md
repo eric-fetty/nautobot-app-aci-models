@@ -52,9 +52,9 @@ An ACI tenant is a container for policy on one fabric. A Nautobot tenant records
 
 No. The key identifies the fabric and everything in it. You can change the display name at any time.
 
-### Why does the checklist say "Unmapped Draft"?
+### Do I have to link thousands of bindings by hand?
 
-It means the record is not linked to a core Nautobot record, such as a device. Links are optional. This is not an error.
+No. The [Mapping Checklist](app_use_cases.md#link-aci-records-to-nautobot-inventory) links everything that matches exactly in one step, and asks only about what is unclear. Links are optional, so "No match" is not an error.
 
 ## Changes
 
