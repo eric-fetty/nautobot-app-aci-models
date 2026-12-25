@@ -81,7 +81,12 @@ The source page shows the last error, and the job log has the detail.
 | `UNAUTHORIZED` | The APIC refused the login, both in its default login domain and as a local account | Check the username and password. For any other login domain, put it in the username, as `apic:<domain>\<user>` |
 | `TIMEOUT`, `CONNECTION_ERROR` | The APIC could not be reached, or its certificate was not trusted | Test from the worker, not from your computer. See [Use a private certificate authority](discovery.md#use-a-private-certificate-authority) |
 | `TLS_VERIFICATION_REQUIRED` | The integration turns certificate checks off | Turn **Verify SSL** back on and set **CA File Path** |
-| `IDENTITY_MISMATCH` | A different cluster answered | Check the address and the source's expected identity |
+| `IDENTITY_MISMATCH` | A different cluster answered | Check the address. If the cluster was replaced or renamed on purpose, clear the source's expected identity |
+| `FABRIC_AMBIGUOUS` | More than one fabric in Nautobot could be this APIC's | Edit the source and choose the fabric. The job log names them |
+| `FABRIC_IN_USE` | The matching fabric already has a discovery source | Use that source. If this is another fabric with the same name, add a fabric by hand and choose it on the source |
+| `FABRIC_MISMATCH` | A fabric has this APIC's name, but another fabric ID or controller | Edit the source and choose the right fabric, or correct the fabric |
+| `FABRIC_FORBIDDEN` | You may not add or view this APIC's fabric | Ask an administrator to run the job once, or to choose the fabric on the source |
+| `FABRIC_UNKNOWN`, `FABRIC_INVALID` | The APIC's fabric domain name is missing or cannot be used | Add a fabric by hand and choose it on the source |
 | `INCOMPLETE_RESULT`, `COUNT_DRIFT` | The configuration changed during the read | Run the job again |
 | `DEADLINE_EXCEEDED` | The read took more than 15 minutes | Read fewer datasets, or run it when the APIC is less busy |
 
@@ -202,6 +207,7 @@ Rejected requests include a `code` and `message`, or a list of `findings`. Inval
 | `403` | `FORBIDDEN` | You lack a permission. The message says which |
 | `403` | `COLLECTION_DISABLED` | Discovery is turned off in settings |
 | `404` | `NOT_FOUND` | It does not exist, or you are not allowed to see it |
+| `403`, `409` | `FABRIC_FORBIDDEN`, `FABRIC_IN_USE`, and other `FABRIC_` codes | A discovery source could not be given a fabric. See [Discovery problems](#discovery-problems) |
 | `409` | `STALE_REVISION` | Records changed after you drafted the change. Draft it again |
 | `409` | `DIGEST_MISMATCH` | The digest is not the one from the latest review. Read the change again |
 | `409` | `CHANGE_BLOCKED` | The change has blockers. Read `blockers` and `findings` |

@@ -21,6 +21,8 @@ Go to **Cisco ACI > ACI Overview**. With no fabrics yet, you see the first-run p
 
 ![First-run overview page with four starting options](../images/overview-first-run.png)
 
+If your fabric already runs, choose **Add Discovery Source** and follow [Populate From an APIC](discovery.md) instead. This tutorial designs a fabric by hand.
+
 ## Step 2: Create the foundation
 
 The foundation is the physical side: the fabric, a switch, a port, and the VLANs allowed there. The Design Wizard in step 3 offers these records as choices, so create them first.

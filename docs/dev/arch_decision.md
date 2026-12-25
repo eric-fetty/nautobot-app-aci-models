@@ -121,3 +121,11 @@ There are exceptions, because real fabrics need them:
 **Why:** Earlier versions ignored settings silently, so people could not tell a missing value from a blank one.
 
 **Cost:** Adding a field takes one more decision. Runs have to record which classes they read, because releases differ.
+
+## 15. The first connection gives a source its fabric
+
+**Decision:** An APIC source can be saved without a fabric. Its first verified connection links the fabric that is clearly the same, or creates one, and remembers the cluster's identity. It takes no fabric that another source reads, and does not choose between two. A dry run creates nothing: it reads the APIC, does the first run in a transaction, and undoes it.
+
+**Why:** The APIC already states its fabric's name, release, and ID. Asking people to type them first was extra work, and invited mistakes.
+
+**Cost:** Everything that reads a source has to expect one without a fabric. Fabrics that share the APIC's default name need one manual step. A run that stops for such a reason stores no names, because people who may not see those fabrics can open the run. The names are in the job log.

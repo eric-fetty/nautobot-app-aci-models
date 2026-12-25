@@ -16,7 +16,7 @@ For reading and changing a fabric, yes: Nautobot and its workers need HTTPS acce
 
 ### Can it import my existing fabric from APIC?
 
-Yes. See [Populate From an APIC](discovery.md). It reads the fabric, shows you what it would create, and then creates it. For other sources, write a script that converts your data to an [intent document](api_guide.md#how-documents-work).
+Yes. See [Populate From an APIC](discovery.md). You add the APIC's address and a discovery source. The app reads the fabric, shows you what it would create, and then creates it, including the fabric record itself. For other sources, write a script that converts your data to an [intent document](api_guide.md#how-documents-work).
 
 ### Will importing overwrite what I entered by hand?
 
