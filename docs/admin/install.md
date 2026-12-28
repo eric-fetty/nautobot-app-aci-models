@@ -4,7 +4,7 @@ This page is for the person who runs the Nautobot server.
 
 ## Before you start
 
-- **Nautobot 3.1 or later** in the 3.x series, on Python 3.10 or later. Check the [Compatibility Matrix](compatibility_matrix.md).
+- **Nautobot 3.1 or later** in the 3.x series, on Python 3.11 or later. Check the [Compatibility Matrix](compatibility_matrix.md).
 - PostgreSQL or MySQL, whichever Nautobot already uses.
 - Shell access to every server or container that runs Nautobot, its workers, and its scheduler.
 - A current database backup.
