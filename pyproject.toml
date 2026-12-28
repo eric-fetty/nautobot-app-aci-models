@@ -12,6 +12,7 @@ keywords = ["nautobot", "nautobot-app", "nautobot-plugin"]
 classifiers = [
     "Intended Audience :: Developers",
     "Development Status :: 5 - Production/Stable",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -22,10 +23,32 @@ classifiers = [
 packages = [
     { include = "nautobot_aci_models" },
 ]
+exclude = [
+    "**/.env",
+    "**/*.env",
+    "**/*.sql",
+    "**/*.sql.*",
+    "**/*.dump",
+    "**/*.log",
+    "**/__pycache__/**",
+    "**/*.pyc",
+    "dist/**",
+    "build/**",
+    "dev/**",
+    ".VSCodeCounter/**",
+    ".ruff_cache/**",
+    "compose.yaml",
+    "invoke.yml",
+    "nautobot.code-workspace",
+]
 include = [
     # Poetry by default will exclude files that are in .gitignore
     { path = "nautobot_aci_models/static/nautobot_aci_models/docs/**/*", format = ["sdist", "wheel"] }
 ]
+
+[tool.poetry.urls]
+"Bug Tracker" = "https://github.com/eric-fetty/nautobot-app-aci-models/issues"
+"Changelog" = "https://github.com/eric-fetty/nautobot-app-aci-models/blob/main/docs/admin/release_notes/index.md"
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.15"

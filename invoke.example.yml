@@ -1,0 +1,15 @@
+---
+nautobot_aci_models:
+  nautobot_ver: "3.1.0"
+  python_ver: "3.12"
+  # local: false
+  # compose_dir: "/full/path/to/nautobot-app-aci-models/development"
+
+# The following is an example of using MySQL as the database backend
+# ---
+# nautobot_aci_models:
+#   compose_files:
+#     - "docker-compose.base.yml"
+#     - "docker-compose.redis.yml"
+#     - "docker-compose.mysql.yml"
+#     - "docker-compose.dev.yml"

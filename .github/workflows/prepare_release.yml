@@ -34,11 +34,24 @@ jobs:
     name: "Prepare Release"
     runs-on: "ubuntu-latest"
     steps:
+      - name: "Choose the source branch"
+        id: "source"
+        run: |
+          # If target_branch is 'main' and a 'develop' branch exists, use 'develop' as the source branch.
+          # Otherwise (including repositories whose only long-lived branch is 'main'), the source and target branch are the same.
+          TARGET="${{ github.event.inputs.target_branch }}"
+          SOURCE="$TARGET"
+          # This step runs before checkout, so query the repository URL rather than a local remote.
+          if [ "$TARGET" = "main" ] && git ls-remote --exit-code --heads "${{ github.server_url }}/${{ github.repository }}" develop > /dev/null 2>&1; then
+            SOURCE="develop"
+          fi
+          echo "Using $SOURCE as the source branch for a release into $TARGET."
+          echo "branch=$SOURCE" >> "$GITHUB_OUTPUT"
+
       - name: "Checkout code"
         uses: "actions/checkout@v4"
         with:
-          # If target_branch is 'main', use 'develop' as the source branch. Otherwise, the source and target branch are the same.
-          ref: "${{ github.event.inputs['target_branch'] == 'main' && 'develop' || github.event.inputs['target_branch'] }}"
+          ref: "${{ steps.source.outputs.branch }}"
           fetch-depth: 0  # Fetch all history for git tags
 
       - name: "Setup environment"
@@ -136,7 +149,7 @@ jobs:
           # 2. Call GitHub API to generate raw notes
           RAW_GH_NOTES=$(gh api /repos/${{ github.repository }}/releases/generate-notes \
             -f tag_name="v${{ env.NEW_VERSION }}" \
-            -f target_commitish="${{ github.event.inputs['target_branch'] == 'main' && 'develop' || github.event.inputs['target_branch'] }}" \
+            -f target_commitish="${{ steps.source.outputs.branch }}" \
             -f previous_tag_name="${{ env.PREVIOUS_TAG }}" --jq '.body')
 
           # 3. Parse usernames (Regex match)
