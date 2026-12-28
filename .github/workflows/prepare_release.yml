@@ -26,6 +26,9 @@ on: # yamllint disable-line rule:truthy rule:comments
         required: false
         default: ""
 
+permissions:
+  contents: "read"
+
 jobs:
   prepare-release:
     permissions:
