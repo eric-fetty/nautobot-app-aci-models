@@ -6,6 +6,9 @@ on:  # yamllint disable-line rule:truthy rule:comments
     - cron: "0 4 */2 * *"  # every other day at 4 AM
   workflow_dispatch:
 
+permissions:
+  contents: "read"
+
 jobs:
   upstream-test:
     strategy:

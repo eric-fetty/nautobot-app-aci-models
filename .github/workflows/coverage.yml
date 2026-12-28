@@ -7,6 +7,9 @@ on: # yamllint disable-line rule:truthy rule:comments
     types:
       - "completed"
 
+permissions:
+  contents: "read"
+
 jobs:
   test:
     name: "Post coverage comment to PR"
