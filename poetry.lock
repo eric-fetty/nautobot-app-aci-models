@@ -373,6 +373,26 @@ files = [
 dev = ["freezegun (>=1.0,<2.0)", "jinja2 (>=3.0)", "pytest (>=6.0)", "pytest-cov", "pytz", "setuptools", "tzdata ; sys_platform == \"win32\""]
 
 [[package]]
+name = "backrefs"
+version = "8.3.3"
+description = "A wrapper around re and regex that adds additional back references."
+optional = false
+python-versions = ">=3.11"
+groups = ["docs"]
+files = [
+    {file = "backrefs-8.3.3-py310-none-any.whl", hash = "sha256:a0fd93af4a275bebd07ec91d6777a12122a9e15ec866546d2fb0e2d1e05064e7"},
+    {file = "backrefs-8.3.3-py311-none-any.whl", hash = "sha256:ccc0f0bc65435a6124f0e933837596a1a511e6b227dfc014da129d14ea6c1daa"},
+    {file = "backrefs-8.3.3-py312-none-any.whl", hash = "sha256:a779bb55fb61925ad989ae34bef41c5fceafa146dc6da82f3966cf2447ef34ea"},
+    {file = "backrefs-8.3.3-py313-none-any.whl", hash = "sha256:acd8c9901e86da90dab889f6f0d7837335ffee79d9feada2c5d201c24f0320e6"},
+    {file = "backrefs-8.3.3-py314-none-any.whl", hash = "sha256:6f8a17d3303bdb747ee506d035fd88c765c6adacca973f61c7b3c3f0bb4e9fda"},
+    {file = "backrefs-8.3.3-py315-none-any.whl", hash = "sha256:2ae21e21912d3d0e0d10178624fd8ea070788b9040573fee6220b4faff536b03"},
+    {file = "backrefs-8.3.3.tar.gz", hash = "sha256:bf5bf8f813456d7bf8890334559a7d926885bb67dfdb06279042fb3ed5b6f808"},
+]
+
+[package.extras]
+extras = ["regex"]
+
+[[package]]
 name = "billiard"
 version = "4.3.2"
 description = "Python multiprocessing fork with improvements and bugfixes"
@@ -2737,33 +2757,33 @@ selectolax = ">=0.3.29"
 
 [[package]]
 name = "mkdocs-material"
-version = "9.5.32"
+version = "9.7.7"
 description = "Documentation that simply works"
 optional = false
 python-versions = ">=3.8"
 groups = ["docs"]
 files = [
-    {file = "mkdocs_material-9.5.32-py3-none-any.whl", hash = "sha256:f3704f46b63d31b3cd35c0055a72280bed825786eccaf19c655b44e0cd2c6b3f"},
-    {file = "mkdocs_material-9.5.32.tar.gz", hash = "sha256:38ed66e6d6768dde4edde022554553e48b2db0d26d1320b19e2e2b9da0be1120"},
+    {file = "mkdocs_material-9.7.7-py3-none-any.whl", hash = "sha256:8ea9bb1737a5b524a5f9dcf2e1b4ebda8274ae3008aa7845720a97083bef708f"},
+    {file = "mkdocs_material-9.7.7.tar.gz", hash = "sha256:c0649c065b1b0512d60aad8c10f947f8e455284475239b364b610f2deb4d0855"},
 ]
 
 [package.dependencies]
-babel = ">=2.10,<3.0"
-colorama = ">=0.4,<1.0"
-jinja2 = ">=3.0,<4.0"
-markdown = ">=3.2,<4.0"
-mkdocs = ">=1.6,<2.0"
-mkdocs-material-extensions = ">=1.3,<2.0"
-paginate = ">=0.5,<1.0"
-pygments = ">=2.16,<3.0"
-pymdown-extensions = ">=10.2,<11.0"
-regex = ">=2022.4"
-requests = ">=2.26,<3.0"
+babel = ">=2.10"
+backrefs = ">=5.7.post1"
+colorama = ">=0.4"
+jinja2 = ">=3.1"
+markdown = ">=3.2"
+mkdocs = ">=1.6,<2"
+mkdocs-material-extensions = ">=1.3"
+paginate = ">=0.5"
+pygments = ">=2.16"
+pymdown-extensions = ">=10.2"
+requests = ">=2.30"
 
 [package.extras]
-git = ["mkdocs-git-committers-plugin-2 (>=1.1,<2.0)", "mkdocs-git-revision-date-localized-plugin (>=1.2.4,<2.0)"]
-imaging = ["cairosvg (>=2.6,<3.0)", "pillow (>=10.2,<11.0)"]
-recommended = ["mkdocs-minify-plugin (>=0.7,<1.0)", "mkdocs-redirects (>=1.2,<2.0)", "mkdocs-rss-plugin (>=1.6,<2.0)"]
+git = ["mkdocs-git-committers-plugin-2 (>=1.1)", "mkdocs-git-revision-date-localized-plugin (>=1.2.4)"]
+imaging = ["cairosvg (>=2.6)", "pillow (>=10.2)"]
+recommended = ["mkdocs-minify-plugin (>=0.7)", "mkdocs-redirects (>=1.2)", "mkdocs-rss-plugin (>=1.6)"]
 
 [[package]]
 name = "mkdocs-material-extensions"
@@ -4643,14 +4663,14 @@ typing-extensions = ">=4.15.0"
 
 [[package]]
 name = "pymdown-extensions"
-version = "10.21.3"
+version = "11.0.2"
 description = "Extension pack for Python Markdown."
 optional = false
-python-versions = ">=3.9"
+python-versions = ">=3.10"
 groups = ["docs"]
 files = [
-    {file = "pymdown_extensions-10.21.3-py3-none-any.whl", hash = "sha256:d7a5d08014fc571e80ca21dd6f854e31f94c489800350564d55d15b3c41e76b6"},
-    {file = "pymdown_extensions-10.21.3.tar.gz", hash = "sha256:72cfcf55f07aea0d4af2c4f11dd4e52466ddfb1bb819673146398e0bd3a77354"},
+    {file = "pymdown_extensions-11.0.2-py3-none-any.whl", hash = "sha256:259910762019732caa1dfd76f3faa62c59f191d46573e80bcb1d13c0f675bbe5"},
+    {file = "pymdown_extensions-11.0.2.tar.gz", hash = "sha256:9506fcbe66fa355a775b768084334238dd6805020ac4b92bea0c0dda6f8f223d"},
 ]
 
 [package.dependencies]
@@ -4958,7 +4978,7 @@ version = "2026.12.23"
 description = "Alternative regular expression module, to replace re."
 optional = false
 python-versions = ">=3.11"
-groups = ["main", "dev", "docs"]
+groups = ["main", "dev"]
 files = [
     {file = "regex-2026.12.23-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:5a7a6789e9b6c5fcb6b479507d35fb14263f780fd4c73788ae57928fb6e6b677"},
     {file = "regex-2026.12.23-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:859b938a5030803e94573924c0aff4f18d431598b8bcf323602eb56521a68afe"},
@@ -6202,4 +6222,4 @@ all = []
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "cc80ba1d893deb91a46e5a0e5d1d24f5edbeef2eb85f395f4d2b9ff536ecbc01"
+content-hash = "0f529947fdb7968c0d1a67e95b803a621fea31cc115d975a4bb4a67d21981be0"

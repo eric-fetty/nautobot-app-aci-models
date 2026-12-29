@@ -1,0 +1,1 @@
+Upgraded the documentation toolchain (`mkdocs-material` 9.7.7 and `pymdown-extensions` 11.0.2) to clear the docs dependency security alerts.
