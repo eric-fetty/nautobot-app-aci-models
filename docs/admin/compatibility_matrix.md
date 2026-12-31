@@ -4,14 +4,15 @@
 
 | App version | Nautobot | Python |
 | --- | --- | --- |
-| 1.0.x | 3.1.0 up to, not including, 4.0 | 3.10 to 3.14 |
+| 1.0.x | 3.1.0 up to, not including, 4.0 | 3.11 to 3.14 |
 
 These are the versions the package lets you install on. Not every combination is tested. The project's automated tests are set up for these:
 
 | Nautobot | Python | Database |
 | --- | --- | --- |
-| 3.1.0 | 3.10 | PostgreSQL |
-| Latest stable | 3.10 | PostgreSQL |
+| 3.1.0 | 3.11 | PostgreSQL |
+| Latest stable | 3.11 | PostgreSQL |
+| Latest stable | 3.12 | PostgreSQL |
 | Latest stable | 3.14 | PostgreSQL and MySQL |
 
 Check the [latest test results](https://github.com/eric-fetty/nautobot-app-aci-models/actions/workflows/ci.yml) before you upgrade, and try other combinations on a copy first. [Issue #2](https://github.com/eric-fetty/nautobot-app-aci-models/issues/2) tracks wider testing.
